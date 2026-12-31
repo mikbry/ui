@@ -12,10 +12,11 @@
 //! scrolls to a sentinel that a Tab reaches, and there `position: fixed` is
 //! the window's also inside a box with a `transform`.
 
-use super::{keyboard_focus_rect, CanvasApp, CanvasHandle};
+use super::{keyboard_focus_rect, CanvasApp, CanvasHandle, PendingKeyOp};
 use mikui_graphics::{Point, Rect, Size};
 use mikui_runtime::{NodeId, NodeKind};
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{
     Element, HtmlCanvasElement, HtmlElement, ScrollBehavior, ScrollIntoViewOptions,
@@ -34,6 +35,9 @@ pub(super) struct PageReveal {
     /// A button other than the primary is down on the canvas. The focus that
     /// it gives the canvas looks like any other that no primary press gave.
     holding: bool,
+    /// A Tab is on its way: what gets the focus before its control, as the
+    /// trigger of the list that it closes, is not to show.
+    tabbing: bool,
     pending: Option<Target>,
 }
 
@@ -83,6 +87,24 @@ impl PageReveal {
         // A press let go outside the canvas leaves no other sign.
         self.holding = false;
         self.by_pointer = self.pressed.take() == Some(node);
+    }
+
+    /// A key is a Tab, which is now to find its control.
+    pub(super) fn tab(&mut self) -> Option<PendingKeyOp> {
+        self.tabbing = true;
+        Some(PendingKeyOp::Tab)
+    }
+
+    /// The Tab has its control, or leaves the canvas.
+    pub(super) fn arrive(&mut self) {
+        if std::mem::take(&mut self.tabbing) {
+            self.pending = None;
+        }
+    }
+
+    /// The request that is due.
+    fn take(&mut self) -> Option<Target> {
+        self.pending.take_if(|_| !self.tabbing)
     }
 
     /// `node` has the focus, or is the row that the keys are on.
@@ -211,7 +233,7 @@ thread_local! {
     static REVEALS: Cell<u32> = const { Cell::new(0) };
 }
 
-fn scroll_to(canvas: &HtmlCanvasElement, rect: Rect) {
+fn scroll_to(canvas: &HtmlCanvasElement, size: (f32, f32), rect: Rect) {
     let Some(window) = canvas
         .owner_document()
         .and_then(|document| document.default_view())
@@ -222,7 +244,7 @@ fn scroll_to(canvas: &HtmlCanvasElement, rect: Rect) {
     let reveal = REVEALS.get().wrapping_add(1);
     REVEALS.set(reveal);
     let glides = halt_glides(canvas);
-    probe_reporting(canvas, rect, reduced);
+    probe_reporting(canvas, size, rect, reduced);
     // Only there: the second look also undoes a scroll that the program does
     // in the same frames.
     if glides && !reduced {
@@ -231,7 +253,7 @@ fn scroll_to(canvas: &HtmlCanvasElement, rect: Rect) {
         let canvas = canvas.clone();
         after_frames(&window, 2, move || {
             if REVEALS.get() == reveal {
-                probe_reporting(&canvas, rect, reduced);
+                probe_reporting(&canvas, size, rect, reduced);
             }
         });
     }
@@ -247,13 +269,28 @@ fn after_frames(window: &web_sys::Window, frames: u8, then: impl FnOnce() + 'sta
     let _ = window.request_animation_frame(callback.unchecked_ref());
 }
 
-fn probe_reporting(canvas: &HtmlCanvasElement, rect: Rect, reduced: bool) {
-    if let Err(error) = scroll_probe(canvas, rect, reduced) {
+fn probe_reporting(canvas: &HtmlCanvasElement, size: (f32, f32), rect: Rect, reduced: bool) {
+    if let Err(error) = scroll_probe(canvas, size, rect, reduced) {
         web_sys::console::error_1(&error);
     }
 }
 
-fn scroll_probe(canvas: &HtmlCanvasElement, rect: Rect, reduced: bool) -> Result<(), JsValue> {
+/// How many of `own` pixels' size `shown` is. Whole-pixel rounding is none.
+fn ratio(shown: f64, own: f64) -> f64 {
+    if own > 0. && shown > 0. && (shown - own).abs() >= 1. {
+        shown / own
+    } else {
+        1.
+    }
+}
+
+/// `size` is what the canvas was laid out in, the pixels of `rect`.
+fn scroll_probe(
+    canvas: &HtmlCanvasElement,
+    size: (f32, f32),
+    rect: Rect,
+    reduced: bool,
+) -> Result<(), JsValue> {
     let (Some(document), Some(parent)) = (canvas.owner_document(), canvas.parent_node()) else {
         return Ok(());
     };
@@ -275,16 +312,24 @@ fn scroll_probe(canvas: &HtmlCanvasElement, rect: Rect, reduced: bool) -> Result
         .map(|style| style.get_property_value("scroll-margin"))
         .transpose()?
         .unwrap_or_default();
-    parent.insert_before(&holder, canvas.next_sibling().as_ref())?;
-    // Measured with the box in place, which a gap around it can move.
+    // The canvas before the box goes in, which a parent that shares out its
+    // room moves it for, and the box in place: the probe stands where the
+    // control is once the box is gone.
     let at = canvas.get_bounding_client_rect();
+    parent.insert_before(&holder, canvas.next_sibling().as_ref())?;
     let origin = holder.get_bounding_client_rect();
+    // The probe is placed in the pixels inside a scaled ancestor. What is
+    // measured here is the screen's.
+    let scale_x = ratio(at.width(), f64::from(canvas.offset_width()));
+    let scale_y = ratio(at.height(), f64::from(canvas.offset_height()));
+    let x = ratio(at.width(), f64::from(size.0)) / scale_x;
+    let y = ratio(at.height(), f64::from(size.1)) / scale_y;
     probe.style().set_css_text(&format!(
         "position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;scroll-margin:{margin}",
-        at.left() - origin.left() + f64::from(rect.origin.x),
-        at.top() - origin.top() + f64::from(rect.origin.y),
-        rect.size.width,
-        rect.size.height,
+        (at.left() - origin.left()) / scale_x + f64::from(rect.origin.x) * x,
+        (at.top() - origin.top()) / scale_y + f64::from(rect.origin.y) * y,
+        f64::from(rect.size.width) * x,
+        f64::from(rect.size.height) * y,
     ));
     // Without the preference, the page's own `scroll-behavior` applies.
     let options = ScrollIntoViewOptions::new();
@@ -374,14 +419,33 @@ impl CanvasApp {
 
     /// Carries out the request, once the frame that holds its node is drawn.
     pub(super) fn reveal_in_page(owner: &RefCell<Self>) {
-        let Some((canvas, rect)) = owner.try_borrow_mut().ok().and_then(|mut app| {
-            let target = app.reveal.pending.take()?;
-            Some((app.canvas.clone(), app.reveal_rect(target)?))
+        let Some((canvas, size, rect)) = owner.try_borrow_mut().ok().and_then(|mut app| {
+            let target = app.reveal.take()?;
+            Some((
+                app.canvas.clone(),
+                app.logical_size,
+                app.reveal_rect(target)?,
+            ))
         }) else {
             return;
         };
         // Scrolling runs listeners of the page, which find the app free.
-        scroll_to(&canvas, rect);
+        scroll_to(&canvas, size, rect);
+    }
+
+    /// [`CanvasApp::tab_to`] for the focus that the canvas got and hands on to
+    /// a control's native element. A right or middle press that gave it stays
+    /// the pointer's there.
+    pub(super) fn hand_focus_on(owner: &Rc<RefCell<Self>>, node: NodeId) {
+        if let Ok(mut app) = owner.try_borrow_mut() {
+            if app.reveal.holding {
+                app.reveal.press(node);
+            }
+        }
+        Self::tab_to(owner, node);
+        if let Ok(mut app) = owner.try_borrow_mut() {
+            app.reveal.release(node);
+        }
     }
 }
 
@@ -528,6 +592,21 @@ mod tests {
         reveal.native_focus(node);
         reveal.request(node);
         assert_eq!(reveal.pending, Some(Target::Focus(node)));
+    }
+
+    #[wasm_bindgen_test]
+    fn a_tab_reveals_only_where_it_ends() {
+        let node = mikui_runtime::AppTree::new().root();
+        let mut reveal = PageReveal::default();
+        assert!(matches!(reveal.tab(), Some(PendingKeyOp::Tab)));
+        reveal.request(node);
+        assert_eq!(reveal.take(), None, "on the way");
+        reveal.arrive();
+        assert_eq!(reveal.take(), None, "it left the canvas");
+        reveal.request(node);
+        // No Tab is under way: the request holds.
+        reveal.arrive();
+        assert_eq!(reveal.take(), Some(Target::Focus(node)));
     }
 
     #[wasm_bindgen_test]

@@ -89,6 +89,7 @@ export const CHECKS = [
   check('canvas-focus-caret', 80, 'webgpu', 'verify-canvas-focus.mjs', ['caret']),
   check('canvas-focus-motion', 40, 'webgpu', 'verify-canvas-focus.mjs', ['motion']),
   check('canvas-focus-ends', 45, 'webgpu', 'verify-canvas-focus.mjs', ['ends']),
+  check('canvas-focus-layout', 60, 'webgpu', 'verify-canvas-focus.mjs', ['layout']),
   // Measured on a developer machine: real input methods and keys through DevTools.
   check('canvas-text-input', 18),
   // Measured on a developer machine: the waits between attempts are real time.

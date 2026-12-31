@@ -21,13 +21,19 @@ const AREAS = ['ScrollArea', 'Select', 'Button: one', 'Button: two', 'TextField:
 const CODES = { Tab: 9, Enter: 13, ' ': 32, Escape: 27, ArrowUp: 38, ArrowDown: 40, Backspace: 8, Home: 36, End: 35 };
 
 /** `areas`: the canvas's scroll areas and a dialog. `caret`: typing. `motion`:
- * reduced motion. `ends`: the ends of the canvas, and panels. Else: the focus. */
+ * reduced motion. `ends`: the ends of the canvas, and panels. `layout`: the
+ * parents and ancestors of the canvas. Else: the focus. */
 const part = process.argv[2];
 const failures = [];
 let passed = 0;
 
 /** Reads in the document that has the canvas: the page's, or its frame's. */
 function driver(cdp) {
+  /** The screen's pixels for one of the canvas's, which a transform changes. */
+  const unit = `const unit = canvas => {
+    const shown = canvas.getBoundingClientRect().width, own = canvas.width / devicePixelRatio;
+    return Math.abs(shown - own) < 1 ? 1 : shown / own;
+  };`;
   const run = expression => evaluate(cdp, expression, { awaitPromise: true });
   const inner = body => run(`(() => {
     const win = document.getElementById('frame')?.contentWindow ?? window;
@@ -55,6 +61,7 @@ function driver(cdp) {
   /** What has the focus, or the line of its caret, is out of view in a scroll
    * area, in `scroller` or behind the header: how far. */
   const hidden = (margin = 0, caret = false, ringed = RING) => inner(`(win, doc) => {
+    ${unit}
     const active = doc.activeElement;
     const canvas = doc.getElementById('mikui-canvas');
     let box;
@@ -71,7 +78,9 @@ function driver(cdp) {
         found = [x, y + row * line, 2, line];
         ring = 0;
       }
-      const [x, y, width, height] = found;
+      const k = unit(canvas);
+      const [x, y, width, height] = found.map(value => value * k);
+      ring *= k;
       const c = canvas.getBoundingClientRect();
       box = { left: c.left + x - ring, top: c.top + y - ring, right: c.left + x + width + ring, bottom: c.top + y + height + ring };
     }
@@ -85,7 +94,7 @@ function driver(cdp) {
       const c = canvas.getBoundingClientRect();
       const areas = [...win.mikui.debug_focused_clips()];
       for (let i = 0; i < areas.length; i += 4) {
-        const [x, y, width, height] = areas.slice(i, i + 4);
+        const [x, y, width, height] = areas.slice(i, i + 4).map(value => value * unit(canvas));
         inside('area ' + i / 4, { left: c.left + x, top: c.top + y, right: c.left + x + width, bottom: c.top + y + height });
       }
     }
@@ -109,6 +118,13 @@ function driver(cdp) {
       view = view.parent;
     }
     return out.join(', ');
+  }`);
+  /** The canvas's place and size in what scrolls, whatever the scroll. */
+  const stands = () => inner(`(win, doc) => {
+    const canvas = doc.getElementById('mikui-canvas');
+    const c = canvas.getBoundingClientRect(), scroller = doc.getElementById('scroller');
+    const from = scroller ? scroller.getBoundingClientRect().top - scroller.scrollTop : -win.scrollY;
+    return [Math.round(c.left + win.scrollX + (scroller?.scrollLeft ?? 0)), Math.round(c.top - from), Math.round(c.width), Math.round(c.height)];
   }`);
   /** Every scroll position there is. */
   const scrolls = () => inner(`(win, doc) => [scrollX, scrollY, win.scrollX, win.scrollY, doc.getElementById('scroller')?.scrollTop ?? 0, ...[...(win.mikui?.debug_scroll_offsets() ?? [])].filter(Boolean)].map(Math.round)`);
@@ -160,9 +176,10 @@ function driver(cdp) {
   /** Puts the canvas's `y` at `at` under the top of its nearest scroller, by scrolling that. */
   const place = async (y, at) => {
     await inner(`(win, doc) => {
+      ${unit}
       const canvas = doc.getElementById('mikui-canvas');
       const scroller = doc.getElementById('scroller');
-      const off = () => canvas.getBoundingClientRect().top - (scroller?.getBoundingClientRect().top ?? 0) + ${y} - ${at};
+      const off = () => canvas.getBoundingClientRect().top - (scroller?.getBoundingClientRect().top ?? 0) + ${y} * unit(canvas) - ${at};
       if (scroller) {
         window.scrollTo({ top: 600 - 100, behavior: 'instant' });
         scroller.scrollBy({ top: off(), behavior: 'instant' });
@@ -177,9 +194,11 @@ function driver(cdp) {
   const height = () => inner(`(win, doc) => doc.getElementById('scroller')?.clientHeight ?? win.innerHeight`);
   /** A point of the canvas, in the window. */
   const at = (x, y) => inner(`(win, doc) => {
-    const c = doc.getElementById('mikui-canvas').getBoundingClientRect();
+    ${unit}
+    const canvas = doc.getElementById('mikui-canvas');
+    const c = canvas.getBoundingClientRect(), k = unit(canvas);
     const f = win.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
-    return { x: f.left + c.left + ${x}, y: f.top + c.top + ${y} };
+    return { x: f.left + c.left + ${x} * k, y: f.top + c.top + ${y} * k };
   }`);
   /** A real click at a point of the canvas. */
   const click = async (x, y) => {
@@ -217,7 +236,7 @@ function driver(cdp) {
     }
   };
   const rect = () => inner(`win => [...win.mikui.debug_focused_rect()]`);
-  return { cdp, run, inner, frames, focused, settles, hidden, scrolls, press, to, inView, caretInView, type, reach, wheel, at, rect, boxes, place, height, click, load, start, measure };
+  return { cdp, run, inner, frames, focused, settles, hidden, stands, scrolls, press, to, inView, caretInView, type, reach, wheel, at, rect, boxes, place, height, click, load, start, measure };
 }
 
 async function check(label, run) {
@@ -238,13 +257,27 @@ async function traversal(page, label, query, controls = CONTROLS) {
       await page.load(query);
       await page.start(ends[0]);
       const hidden = [];
+      const stands = await page.stands();
       for (const name of [...names, ends[1]]) {
         await page.to(name, 'Tab', way === 'backwards');
         const found = await page.hidden();
         if (found) hidden.push(`${name}: ${found}`);
+        assert.deepEqual(await page.stands(), stands, `the canvas stays in its place at ${name}`);
       }
       assert.deepEqual(hidden, [], 'out of view');
     });
+  }
+}
+
+/** A parent that shares out its room, and an ancestor that scales. */
+async function layout(page, label, shape) {
+  for (const [what, query] of [
+    ['last in a flex column with space between', 'parent=between'],
+    ['in a centred flex column with a gap', 'parent=centred'],
+    ['at half size', 'scale=0.5'],
+    ['at one and a half times its size', 'scale=1.5'],
+  ]) {
+    await traversal(page, `${label} canvas ${what},`, `${shape}&${query}`);
   }
 }
 
@@ -336,6 +369,34 @@ async function clicks(page, label, query) {
     await page.settles(() => page.focused(), 'Select', 'the press closes the list');
     assert.deepEqual(await page.scrolls(), before, 'after the press that closes');
   });
+}
+
+/** The canvas hands the focus on to a native element of its first control. */
+async function firsts(page, label, shape) {
+  for (const [kind, name] of [['link', 'Button: link'], ['slider', 'slider'], ['file', 'TextField: picture'], ['field', 'TextField: name']]) {
+    await check(`${label} a right or middle press on a canvas whose first control is a ${kind} moves nothing`, async () => {
+      for (const [button, buttons] of [['right', 2], ['middle', 4]]) {
+        await page.load(`${shape}&content=first-${kind}`);
+        await page.start('before');
+        await page.place(600, 0);
+        const before = await page.scrolls();
+        const point = await page.at(700, 700);
+        const recorded = await record(page);
+        for (const type of ['mousePressed', 'mouseReleased']) {
+          await page.cdp.send('Input.dispatchMouseEvent', { type, ...point, button, buttons: type === 'mousePressed' ? buttons : 0, clickCount: 1 });
+        }
+        await page.frames();
+        await page.settles(() => page.focused(), name, `the ${button} press gives the focus`);
+        await rest(page);
+        const seen = values(await recorded());
+        assert.ok(seen.every(axis => axis.length === 1), `the ${button} press moved: ${JSON.stringify(seen)}`);
+        assert.deepEqual(await page.scrolls(), before, `after the ${button} press`);
+        // And the next Tab brings its control into view as ever.
+        await page.to('Button: last');
+        await page.inView();
+      }
+    });
+  }
 }
 
 /** Focus that no key of the canvas and no press gave. */
@@ -861,6 +922,33 @@ async function theirs(page, label, shape) {
   });
 }
 
+/** Tab out of an open Select closes it, which gives the trigger the focus on
+ * the way. Only where the Tab ends counts. */
+async function leaves(page, label, shape) {
+  // Shift+Tab from an open list stops at its trigger, which is then shown.
+  for (const [way, content, shift, to, edge, then] of [
+    ['Tab to the next control', 'select', false, 'Button: below', 'upper', 'moves nothing'],
+    ['Shift+Tab to the trigger', 'select', true, 'Select', 'lower', 'shows it without a detour'],
+    ['Tab out of the canvas', 'select-last', false, 'after', 'upper', 'moves nothing'],
+  ]) {
+    await check(`${label} ${way}, from an open Select cut at the ${edge} edge, ${then}`, async () => {
+      await page.load(`${shape}&content=${content}`);
+      await page.start('before');
+      for (const name of ['Button: above', 'Select']) await page.to(name);
+      const [, y, , height] = await page.rect();
+      await page.to('option: Apple', 'Enter');
+      await page.place(edge === 'upper' ? y + 10 : y + height - 10, edge === 'upper' ? 0 : await page.height());
+      assert.equal(await page.focused(), 'option: Apple', 'the list is open');
+      const recorded = await record(page);
+      await page.to(to, 'Tab', shift);
+      await rest(page);
+      const seen = values(await recorded());
+      assert.ok(seen.every(axis => axis.length <= (to === 'Select' ? 2 : 1)), `moved: ${JSON.stringify(seen)}`);
+      if (to !== 'after') await page.inView();
+    });
+  }
+}
+
 /** Panels that move the focus. Their lists follow the window, so a row that the
  * keys are on stays in view also after the page scrolled away from it. */
 async function panels(page, label, shape) {
@@ -985,6 +1073,10 @@ try {
       for (const [label, shape] of shapes) await reducedMotion(page, label, shape);
       return;
     }
+    if (part === 'layout') {
+      for (const [label, shape] of shapes) await layout(page, label, shape);
+      return;
+    }
     if (part === 'ends') {
       await ends(page, 'tall frame', 'shape=tall', -1200, 100);
       await ends(page, 'transform in the page', 'shape=page&transform=1', -1200, 100);
@@ -992,6 +1084,7 @@ try {
       await sentinels(page);
       for (const [label, shape] of shapes) await theirs(page, label, shape);
       for (const [label, shape] of shapes) await panels(page, label, shape);
+      for (const [label, shape] of shapes) await leaves(page, label, shape);
       return;
     }
     if (part) {
@@ -1011,6 +1104,7 @@ try {
       await given(page, label, query);
       await arrows(page, label, query);
     }
+    for (const [label, shape] of shapes) await firsts(page, label, shape);
     await margins(page);
   });
 } finally {

@@ -3169,6 +3169,7 @@ impl CanvasApp {
     /// Leave default Tab navigation to the browser if focus did not move.
     fn apply_tab_press(&mut self, new_focus: NodeId) -> bool {
         self.interaction.keyboard_input();
+        self.reveal.arrive();
         self.reveal.keyboard();
         // Also where the focus stays, out of view.
         self.reveal.request(new_focus);
@@ -3263,16 +3264,22 @@ impl CanvasApp {
                 return focus;
             }
         }
-        if current.is_none() {
-            return tab_in_entry(&order, reverse);
+        let target = if current.is_none() {
+            tab_in_entry(&order, reverse)
+        } else {
+            let app = owner.borrow();
+            if !app.overlay_modal_open()
+                && tab_escapes_canvas(app.core.tree(), &order, current, reverse)
+            {
+                None
+            } else {
+                next_tab_focus(&order, current, reverse)
+            }
+        };
+        if target.is_none() {
+            owner.borrow_mut().reveal.arrive();
         }
-        let app = owner.borrow();
-        if !app.overlay_modal_open()
-            && tab_escapes_canvas(app.core.tree(), &order, current, reverse)
-        {
-            return None;
-        }
-        next_tab_focus(&order, current, reverse)
+        target
     }
 
     /// Every enclosing `ScrollArea` ancestor of `target`, innermost first,
@@ -3946,7 +3953,7 @@ impl CanvasApp {
                     if let Some(trigger) = self.overlay.tab_from_panel(self.core.tree_mut(), node) {
                         self.focus_overlay_target(trigger);
                         self.rebuild_and_render();
-                        return Some(PendingKeyOp::Tab);
+                        return self.reveal.tab();
                     }
                 }
                 let routed = mikui_core::components::overlay::routed(self.core.tree(), node);
@@ -3970,7 +3977,7 @@ impl CanvasApp {
                     }
                     self.rebuild_and_render();
                     if dom_key == "Tab" {
-                        return Some(PendingKeyOp::Tab);
+                        return self.reveal.tab();
                     }
                     event.prevent_default();
                     return None;
@@ -4272,7 +4279,7 @@ impl CanvasApp {
         }
 
         if key == Key::Tab {
-            return Some(PendingKeyOp::Tab);
+            return self.reveal.tab();
         }
 
         // Review (#672 round 4): the focused node's own key-repeat
@@ -9495,7 +9502,7 @@ fn wire_listeners(
                         .and_then(file_input::props)
                         .is_some()
                 {
-                    CanvasApp::tab_to(&app, entry);
+                    CanvasApp::hand_focus_on(&app, entry);
                 } else {
                     // Focus reached the canvas without a press: by Tab.
                     CanvasApp::update(&app, |app| {

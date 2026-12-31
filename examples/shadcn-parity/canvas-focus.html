@@ -43,12 +43,27 @@
     // its own elements beside it.
     const canvas = element('canvas', { id: 'mikui-canvas' });
     if (params.has('margin')) canvas.style.scrollMargin = '40px';
+    // At half size the canvas paints only what fits the box as it shows.
+    if (params.get('scale') === '0.5') canvas.style.minHeight = '7000px';
     // Its textarea is taller than the window.
     if (params.get('content') === 'editor') canvas.style.height = '1900px';
     if (params.has('fill')) canvas.style.height = 'calc(100vh - 100px)';
     let content = [element('button', { id: 'before' }, 'before'), canvas, element('button', { id: 'after' }, 'after')];
     // A transform: `position: fixed` in it is relative to this box.
     if (params.has('transform')) content = [element('div', { style: 'transform: translate(0px)' }, ...content)];
+    // A flex column with room to spare, which a box put in it would share out.
+    const parent = params.get('parent');
+    if (parent) {
+      // As in a browser without scroll anchoring, which would undo a scroll
+      // made while the column was shared out otherwise.
+      document.head.append(element('style', {}, '* { overflow-anchor: none; }'));
+      const spread = parent === 'between' ? 'justify-content: space-between' : 'justify-content: center; gap: 80px';
+      // `between`: the canvas is the last of the column.
+      const rest = parent === 'between' ? content.splice(2) : [];
+      content = [element('div', { style: `display: flex; flex-direction: column; height: 7000px; ${spread}` }, ...content), ...rest];
+    }
+    const scale = Number(params.get('scale'));
+    if (scale) content = [element('div', { style: `transform: scale(${scale}); transform-origin: 0 0; width: ${100 / scale}%` }, ...content)];
     if (shape === 'scroller') document.body.append(space('lead'), element('div', { id: 'scroller' }, ...content), space());
     else if (shape === 'framed') document.body.append(...content);
     else document.body.append(space(), ...content, space());

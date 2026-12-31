@@ -163,6 +163,49 @@ fn links() -> View {
     around(NavigationMenu::new("pages").group(NavigationMenuGroup::new("things").links(pages)))
 }
 
+/// A control of `kind` first, far above the rest.
+fn first(kind: &str) -> View {
+    let column = View::new().class("flex flex-col items-start p-6");
+    let column = match kind {
+        "link" => column.child(Button::new("link").link("#elsewhere")),
+        "slider" => column.child(Slider::new().max(100.0).values([50.0]).class("w-64")),
+        "file" => column.child(
+            TextField::new("")
+                .placeholder("picture")
+                .accessible_name("picture")
+                .kind(TextFieldKind::File)
+                .class("w-64"),
+        ),
+        _ => column.child(field("name")),
+    };
+    column
+        .child(gap())
+        .child(gap())
+        .child(gap())
+        .child(button("last"))
+        .child(gap())
+        .child(gap())
+}
+
+/// A Select between two buttons that show with it, or with nothing after it.
+fn select(last: bool) -> View {
+    let column = View::new()
+        .class("flex flex-col items-start gap-6 p-6")
+        .child(gap())
+        .child(gap())
+        .child(gap())
+        .child(button("above"))
+        .child(fruit());
+    if last {
+        return column;
+    }
+    column
+        .child(button("below"))
+        .child(gap())
+        .child(gap())
+        .child(gap())
+}
+
 pub(super) fn examples() -> View {
     let query = web_sys::window()
         .and_then(|window| window.location().search().ok())
@@ -181,6 +224,9 @@ pub(super) fn examples() -> View {
         Some("combobox") => combobox(),
         Some("popover") => popover(),
         Some("links") => links(),
+        Some("select") => select(false),
+        Some("select-last") => select(true),
+        Some(content) if content.starts_with("first-") => first(&content["first-".len()..]),
         _ => controls(),
     }
 }
