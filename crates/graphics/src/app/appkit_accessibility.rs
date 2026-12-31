@@ -131,6 +131,9 @@ pub struct AppKitAccessibility<'window> {
     // Keep the last successful projection across empty turns. The attachment
     // fences native actions while its publication is invalidated.
     published: Option<Published>,
+    /// A view has run since that projection. The tree cannot tell: a run that
+    /// swaps two rows that look the same changes only their handlers.
+    overtaken: bool,
     idle: super::appkit_idle::IdleSchedule,
     // The window's Copy and Select all, with or without accessibility.
     commands: Option<AppKitCommandAttachment<'window>>,
@@ -152,6 +155,7 @@ impl<'window> AppKitAccessibility<'window> {
             attachment: None,
             tree_identity,
             published: None,
+            overtaken: false,
             idle: Default::default(),
             commands: window.attach_commands(),
         }
@@ -306,6 +310,12 @@ impl<'window> AppKitAccessibility<'window> {
         see_tree(&self.app.borrow(), &mut self.tree_identity);
     }
 
+    /// For a shell whose views ran: an action asked of the last publication is
+    /// dropped until the next one.
+    pub(crate) fn views_ran(&mut self) {
+        self.overtaken = true;
+    }
+
     /// The input half of a turn: the action, `change`, then the queued commands
     /// and writes. Nothing is walked or drawn; [Self::frame] must follow. Returns
     /// whether an action was applied.
@@ -381,6 +391,9 @@ impl<'window> AppKitAccessibility<'window> {
                     && WgpuApp::present_owner_frame(app, present)
             },
         );
+        if result.published {
+            self.overtaken = false;
+        }
         // Both launchers share this owner, so both show the shell's cursor.
         {
             use crate::pointer::PointerCursor;
@@ -404,6 +417,9 @@ impl<'window> AppKitAccessibility<'window> {
 
     pub(crate) fn resolve_action(&self) -> Option<ResolvedAction> {
         let (id, action) = self.attachment.as_ref()?.take_action()?;
+        if self.overtaken {
+            return None;
+        }
         self.published
             .as_ref()?
             .resolve_action(&self.app.borrow(), id, action)

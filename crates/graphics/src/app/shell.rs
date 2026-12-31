@@ -76,6 +76,9 @@ pub(super) trait ShellHost {
     fn tree_replaced(&mut self) {
         self.with_app(WgpuApp::tree_replaced);
     }
+    /// A view has run: what the last frame told a client is of the run before,
+    /// also when nothing in the tree differs.
+    fn views_ran(&mut self) {}
     /// Hand over what the window code asked for, with the tree in place.
     fn settle(&mut self, _: WindowId, _: &mut dyn Platform) {}
     fn start(&mut self, window: WindowId) -> Result<(), MikuiError>;
@@ -213,6 +216,7 @@ impl<H: ShellHost> Shell<H> {
                     self.asked = false;
                     // They have run for this frame, so they wait for the next.
                     if window.take_views_ran() {
+                        self.host.views_ran();
                         wait_for_redraw(window, context.platform);
                     }
                 }
@@ -233,6 +237,9 @@ impl<H: ShellHost> Shell<H> {
                 let dirty = window.tree.is_dirty();
                 self.outdated |= dirty;
                 let ran = window.take_views_ran();
+                if ran {
+                    self.host.views_ran();
+                }
                 if ran || window.views_waiting() {
                     if !std::mem::replace(&mut self.asked, true) {
                         context.platform.request_redraw(id);

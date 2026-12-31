@@ -129,7 +129,12 @@ impl RetainedHost {
         };
         // A commit can come with no event of the window, and the text session
         // cannot follow the frame before it is applied.
-        if host.has_waiting() && host.apply_input()? {
+        let applied = if host.has_waiting() {
+            host.apply_input()?
+        } else {
+            host.apply_action()
+        };
+        if applied {
             self.retry = false;
         }
         let fresh = !std::mem::take(&mut self.retry);
@@ -156,6 +161,12 @@ impl ShellHost for RetainedHost {
         self.with_app(WgpuApp::tree_replaced);
         if let Some(host) = self.host.as_mut() {
             host.tree_replaced();
+        }
+    }
+
+    fn views_ran(&mut self) {
+        if let Some(host) = self.host.as_mut() {
+            host.views_ran();
         }
     }
 

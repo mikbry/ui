@@ -248,6 +248,11 @@ impl<'a> AppKitHost<'a> {
         self.owner.tree_replaced();
     }
 
+    /// A view has run since the last publication.
+    pub(crate) fn views_ran(&mut self) {
+        self.owner.views_ran();
+    }
+
     /// The queued input and commands, then a frame that nothing shows, for a
     /// window that cannot be seen: later input must not get ahead of a command.
     pub(crate) fn run_unshown_commands(&mut self) -> Result<(), MikuiError> {
@@ -325,6 +330,14 @@ impl<'a> AppKitHost<'a> {
             changed = apply_queued(app, dark, &mut self.input, &mut self.keyboard);
         });
         changed.map(|()| queued || acted)
+    }
+
+    /// The queued action of a client alone, which the next frame would discard;
+    /// [`Self::draw_frame`] must follow. One that a view run or a change of the tree overtook is
+    /// dropped: its element may stand for another one now.
+    pub(crate) fn apply_action(&mut self) -> bool {
+        let dispatch = self.owner.resolve_action();
+        dispatch.is_some() && self.owner.apply(dispatch, |_| {})
     }
 
     /// Draw and publish what the app holds. The caller has taken the redraw

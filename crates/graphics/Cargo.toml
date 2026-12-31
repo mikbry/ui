@@ -271,6 +271,14 @@ required-features = ["appkit-host"]
 harness = false
 path = "tests/appkit_application.rs"
 
+# The accessibility tree of that window after runs of its views: one process
+# for each case.
+[[test]]
+name = "appkit_view_accessibility"
+required-features = ["appkit-host"]
+harness = false
+path = "tests/appkit_view_accessibility.rs"
+
 # These examples drive the winit shell or compare against winit events.
 [[example]]
 name = "appkit_input_probe"
