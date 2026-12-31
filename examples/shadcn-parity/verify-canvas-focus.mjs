@@ -844,6 +844,23 @@ async function sentinels(page) {
   });
 }
 
+/** A scroll of the program right after its focus is the last word. */
+async function theirs(page, label, shape) {
+  await check(`${label} a page that the program scrolls after focus() stays there`, async () => {
+    await page.load(shape);
+    await page.place(200, 0);
+    const there = await page.inner(`(win, doc) => {
+      const scroller = doc.getElementById('scroller') ?? win;
+      doc.getElementById('mikui-canvas').focus();
+      scroller.scrollBy({ top: 700, behavior: 'instant' });
+      return [win.scrollY, scroller.scrollTop ?? 0];
+    }`);
+    // Past the frames in which the focus is brought into view.
+    for (let frames = 0; frames < 3; frames += 1) await page.frames();
+    assert.deepEqual(await page.inner(`(win, doc) => [win.scrollY, doc.getElementById('scroller')?.scrollTop ?? 0]`), there);
+  });
+}
+
 /** Panels that move the focus. Their lists follow the window, so a row that the
  * keys are on stays in view also after the page scrolled away from it. */
 async function panels(page, label, shape) {
@@ -982,6 +999,7 @@ try {
       await ends(page, 'transform in the page', 'shape=page&transform=1', -1200, 100);
       await ends(page, 'transform in the scrolling div', 'shape=scroller&transform=1', -1200, 0);
       await sentinels(page);
+      for (const [label, shape] of shapes) await theirs(page, label, shape);
       for (const [label, shape] of shapes) await panels(page, label, shape);
       return;
     }

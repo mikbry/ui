@@ -80,6 +80,8 @@ impl PageReveal {
 
     /// The native element of `node` got the focus.
     pub(super) fn native_focus(&mut self, node: NodeId) {
+        // A press let go outside the canvas leaves no other sign.
+        self.holding = false;
         self.by_pointer = self.pressed.take() == Some(node);
     }
 
@@ -159,15 +161,18 @@ pub(super) fn raise(sentinels: &[HtmlElement]) {
 }
 
 /// Stops a glide that is under way. The browser would go on with it when what
-/// is to show next is in view where the page is now.
-fn halt_glides(canvas: &HtmlCanvasElement) {
+/// is to show next is in view where the page is now. Returns whether one of the
+/// scrollers around the canvas is styled to glide.
+fn halt_glides(canvas: &HtmlCanvasElement) -> bool {
     let here = ScrollToOptions::new();
     here.set_top(0.);
     here.set_left(0.);
     here.set_behavior(ScrollBehavior::Instant);
+    let mut glides = false;
     let mut next: Option<Element> = Some(canvas.clone().into());
     while let Some(element) = next {
         element.scroll_by_with_scroll_to_options(&here);
+        glides |= is_smooth(&element);
         next = element.parent_element().or_else(|| {
             // The host of a shadow tree, or the frame around the document.
             match element.get_root_node().dyn_into::<ShadowRoot>() {
@@ -180,6 +185,16 @@ fn halt_glides(canvas: &HtmlCanvasElement) {
             }
         });
     }
+    glides
+}
+
+fn is_smooth(element: &Element) -> bool {
+    element
+        .owner_document()
+        .and_then(|document| document.default_view())
+        .and_then(|window| window.get_computed_style(element).ok().flatten())
+        .and_then(|style| style.get_property_value("scroll-behavior").ok())
+        .is_some_and(|behavior| behavior == "smooth")
 }
 
 fn reduced_motion(window: &web_sys::Window) -> bool {
@@ -206,9 +221,11 @@ fn scroll_to(canvas: &HtmlCanvasElement, rect: Rect) {
     let reduced = reduced_motion(&window);
     let reveal = REVEALS.get().wrapping_add(1);
     REVEALS.set(reveal);
-    halt_glides(canvas);
+    let glides = halt_glides(canvas);
     probe_reporting(canvas, rect, reduced);
-    if !reduced {
+    // Only there: the second look also undoes a scroll that the program does
+    // in the same frames.
+    if glides && !reduced {
         // A glide goes on for up to a frame after it was told to stop, so what
         // was in view then may not be now.
         let canvas = canvas.clone();
@@ -488,6 +505,10 @@ mod tests {
         reveal.let_go();
         reveal.request(node);
         assert_eq!(reveal.pending.take(), Some(Target::Focus(node)));
+        reveal.hold();
+        reveal.native_focus(node);
+        reveal.request(node);
+        assert_eq!(reveal.pending, Some(Target::Focus(node)));
     }
 
     #[wasm_bindgen_test]
