@@ -42,6 +42,8 @@ mod viewer_bubble;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_button;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_button_examples;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_button_specimens;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_calendar;

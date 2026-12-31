@@ -59,7 +59,7 @@ the pinned revision.
 
 Button covers the [15 Base UI examples](https://ui.shadcn.com/docs/components/base/button)
 in documentation order. The middle pane uses [pinned Base Nova recipes](viewer-reference/README.md).
-Mik/ui uses one [shared Button example](src/viewer_button.rs) for DOM and WebGPU.
+Mik/ui uses [one set of Button examples](src/viewer_button_examples.rs) for DOM and WebGPU.
 Try More Options, the Label As submenu, and the RTL language picker.
 In WebGPU, the ellipsis opens a canvas-rendered command menu. Choose
 Label As with the arrow keys or pointer. Escape returns to the parent menu

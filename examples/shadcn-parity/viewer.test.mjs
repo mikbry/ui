@@ -132,9 +132,14 @@ test('source excerpts are exact slices of the build inputs, including each Butto
   }
   for (const { id } of readJson('./viewer-button-rows.json')) {
     const { rust, ref } = examples['button/' + id];
-    const call = sources[rust.Example].code;
-    assert.ok(call.includes('"' + id + '"'));
-    assert.equal(call.match(/\.child\(row\(/g).length, 1);
+    const example = sources[rust.Example];
+    assert.equal(example.path, 'examples/shadcn-parity/src/viewer_button_examples.rs');
+    const [signature, ...body] = example.code.split('\n');
+    assert.match(signature, new RegExp('^pub fn ' + id.replaceAll('-', '_') + '\\(.*\\) -> mikui::\\w+ \\{$'));
+    assert.match(body[0], /^    use mikui::/);
+    const code = body.join('\n');
+    assert.doesNotMatch(code, /\b(?:button|icon_button|with_icon|svg_source|pair)\(|pub\(super\)|super::|crate::|::\*/);
+    assert.doesNotMatch(code, /\.variant\((?!ButtonVariant::)|\.loading\((?!ButtonIconPosition::)|\.size\((?!ButtonSize::|size\)|icon_size\))/);
     assert.ok(sources[ref.Example].path.includes('viewer-reference/examples/button-'));
     assert.ok(sources[ref.Example].code.includes(id === 'as-link' ? 'buttonVariants(' : '<Button'));
     for (const label of ['DOM styles', 'DOM renderer', 'WebGPU renderer', 'Size metrics']) {

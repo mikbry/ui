@@ -10,6 +10,7 @@ const fixture = 'examples/shadcn-parity/';
 const shared = 'examples/showcase-common/src/';
 const button = fixture + 'src/viewer_button.rs';
 const rtl = fixture + 'src/viewer_rtl.rs';
+const buttonExamples = fixture + 'src/viewer_button_examples.rs';
 const reference = fixture + 'viewer-reference/';
 
 export function collectSources() {
@@ -85,38 +86,21 @@ export function collectSources() {
   }
   for (const [index, { id }] of rows.entries()) {
     const name = ({ 'as-link': 'render', 'button-group': 'group-demo' })[id] ?? id;
-    const rust = {};
-    const line = read(button).slice(0, calls[index].index).split('\n').length;
-    const call = excerpt(button, line, /^        (?:\.child\(row\(.*)?\)\)$/);
-    rust['Example'] = call;
-    if (id === 'size') rust['Sizes'] = fn(button, 'sizes');
+    const rust = { Example: fn(buttonExamples, id.replaceAll('-', '_')) };
     if (id === 'as-link') {
-      rust['Login link'] = fn(button, 'styled_link');
       rust['WebGPU native link'] = excerpt('crates/web/src/canvas_links.rs');
     }
     if (id === 'button-group') {
-      rust['Button groups'] = fn(button, 'grouped');
-      rust['Menu'] = fn(button, 'more_options');
-      rust['Menu icons'] = excerpt(button, /^const MENU_ICONS:/, /^\];/);
       rust['DOM group styles'] = excerpt('crates/web/styles.css', /^  :where\(\[data-slot="button-group"\]/, /^\/\* Keep the compact action/, -2);
       rust['Dropdown menu'] = excerpt('crates/core/src/components/dropdown_menu.rs');
     }
     if (id === 'rtl') {
       rust['Language example'] = fn(rtl, 'examples');
       rust['Language selection'] = fn(rtl, 'rtl');
-      rust['Languages'] = excerpt(rtl, /^const ARROW_RIGHT/, /^\];/);
+      rust['Languages'] = excerpt(rtl, /^const DEFAULT_LANGUAGE/, /^\];/);
       rust['WebGPU fonts'] = fn(rtl, 'configure_bidi_labels');
       rust['Language changes'] = fn(rtl, 'select_language');
     }
-    const code = Object.values(rust).map(key => sources[key].code).join('\n');
-    if (code.includes('icon_button(')) rust['Icon button'] = fn(button, 'icon_button');
-    if (id !== 'as-link') rust['Button helper'] = fn(button, 'button');
-    if (code.includes('icon_button(') || code.includes('with_icon(')) {
-      rust['Icon helper'] = fn(button, 'with_icon');
-      rust['SVG wrapper'] = fn(button, 'svg_source');
-      rust['Icon paths'] = excerpt(button, /^const ARROW_UP:/, /^\];/);
-    }
-    if (code.includes('pair()')) rust['Pair layout'] = fn(button, 'pair');
     const ref = { Example: tsx('examples/button-' + name), Button: tsx(id === 'rtl' ? 'ui/button-rtl' : 'ui/button') };
     if (id === 'button-group') {
       ref['Button group'] = tsx('ui/button-group');
