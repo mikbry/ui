@@ -162,7 +162,9 @@ fn near_black_storage_and_present_comparison() {
     let calibrated = linear_alpha_for_srgb_blend(white, theme.tokens.surface, 0.03);
     // Preserve both shipped layers' full-coverage alphas. This does not model
     // their distinct spatial falloffs, only the maximum combined opacity.
-    let layers = theme.card_elevated().shadow.unwrap();
+    let layers = super::card_shadow_fixture::shadowed_card(&theme)
+        .shadow
+        .unwrap();
     let shipped = 1.0
         - layers
             .iter()

@@ -512,7 +512,7 @@ pub struct ShadowStyle {
 /// where pre-#507 it shipped the calibration value itself — but a future
 /// dark theme author raising `card_shadow`'s alpha well past its default
 /// should know this ceiling exists.
-fn elevation_shadow_color(surface: Color, alpha: f32) -> Color {
+pub(crate) fn elevation_shadow_color(surface: Color, alpha: f32) -> Color {
     let luma = 0.2126 * surface.r + 0.7152 * surface.g + 0.0722 * surface.b;
     if luma < 0.5 {
         // See this function's own doc for the analytic derivation of this

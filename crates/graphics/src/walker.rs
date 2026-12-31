@@ -181,6 +181,8 @@ mod field_text_tests;
 mod hover_presentation_tests;
 #[cfg(test)]
 mod hover_underline_tests;
+#[cfg(test)]
+mod popover_body_paint_tests;
 pub(crate) mod preformatted;
 #[cfg(test)]
 mod scroll_x_tests;
