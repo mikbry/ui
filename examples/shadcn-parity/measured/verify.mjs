@@ -8,11 +8,18 @@
 // Needs Chrome and a build (../build.sh). Each part's spec says how to find
 // its instances: "every" on the reference pane, "web" in the DOM pane and
 // "node" in the WebGPU pane. A spec with "verify" instead has every stored
-// cell driven on the pages of its specimens: "renderers" says which are
+// cell driven on the pages of its specimens (a part's "dom" finds it there
+// where "web", the selector of its rules, matches others too): "renderers" says which are
 // checked, "control" what takes the pointer and the keyboard in the DOM, and
 // "skip" the axis values that are not on the page. verify-canvas.mjs says what
 // "webgpu" also needs, among it "unhovered": the axis values of the instances
-// the canvas cannot hover. "canvasCheck" names a module that replaces it. For an open panel, "verify.canvas" names what
+// the canvas cannot hover. "canvasCheck" names a module that replaces it.
+// "border" names the component and part whose cells hold the border's width,
+// for a module that needs it where its own cells hold none. "ours" lists what
+// ours has on purpose in place of the reference's: a part, "when" (axis values),
+// a property, its exact "value" and the "reason", which only DOM reads. A value
+// stored as "inherit" holds in DOM if ours follows its parent to the value that
+// "inheritable" (beside "verify") gives the property. For an open panel, "verify.canvas" names what
 // verify-panel-canvas.mjs reads. Every difference is printed, then the exit
 // code is 1.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -23,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
-import { boxes, cellValues, drive, easing, expand, fill, layers, pages, round } from './measure.mjs';
+import { boxes, cellValues, drive, easing, expand, fill, layers, lost, pages, round } from './measure.mjs';
 
 import { PLACE, contentOf, targets } from './content.mjs';
 import { canvasPage } from './verify-canvas.mjs';
@@ -137,7 +144,7 @@ function readStyles(selector) {
 }
 
 const inPage = (fn, ...args) =>
-  `(() => { ${rgba}; const instances = ${instances}; const exampleOf = ${exampleOf}; return (${fn})(...${JSON.stringify(args)}); })()`;
+  `(() => { ${rgba}; const instances = ${instances}; const exampleOf = ${exampleOf}; ${lost}; return (${fn})(...${JSON.stringify(args)}); })()`;
 
 // Waits for a page expression to hold.
 async function until(cdp, expression, what) {
@@ -314,7 +321,7 @@ function candidates(part, theme, dir) {
   ]);
 }
 
-const wanted = value => value?.token !== undefined || value?.factor !== undefined ? value.value : value;
+const wanted = value => ['token', 'factor', 'mix'].some(name => value?.[name] !== undefined) ? value.value : value;
 const own = value => !MARKS.some(mark => value?.[mark] !== undefined);
 // A shadow is stored as its layers, or "none". A layer with no length stays
 // under the box and draws nothing.
@@ -361,6 +368,10 @@ function compareStyle(at, data, cell, reference, ours, said = new Set([...cell.d
       continue;
     }
     const want = wanted(value);
+    if (want === 'inherit') {
+      if (!ours.follows?.includes(property)) differ(at, 'dom', property, want, `${found}, not its parent's`);
+      continue;
+    }
     if (matches(want, found, property)) continue;
     // No minimum is declared: `auto` resolves to 0px outside a flex box.
     if (want === 'auto' && property.startsWith('min-') && found === '0px') {
@@ -572,10 +583,9 @@ async function verifyPart(system, data, id, spec, theme, dir) {
 // Each part of an instance: its style and its animations, with what the
 // state it is driven into must match.
 function readParts(parts, holds) {
-  for (const [selector, state, expected] of holds) {
-    if (document.querySelector(selector).matches(state) !== expected) {
-      throw new Error(`${selector} is${expected ? ' not' : ''} ${state}`);
-    }
+  for (const [selector, state, expected, point] of holds) {
+    const element = document.querySelector(selector);
+    if (element.matches(state) !== expected) throw lost(element, selector, state, expected, point);
   }
   for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
   return parts.map(({ selector, pseudo }) => {
@@ -586,6 +596,29 @@ function readParts(parts, holds) {
     const animations = element.getAnimations({ subtree: !!pseudo })
       .filter(a => (a.effect.pseudoElement ?? null) === pseudo).length;
     return { style, animations };
+  });
+}
+
+// Which of the probes' properties each part takes from its parent: it has the
+// value the parent is given, and its own again when that is taken back.
+function readFollows(parts, probes) {
+  const finish = () => {
+    for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
+  };
+  return parts.map(({ selector, pseudo }) => {
+    const element = document.querySelector(selector);
+    const holder = pseudo ? element : element.parentElement;
+    const read = name => getComputedStyle(element, pseudo).getPropertyValue(name);
+    const before = holder.getAttribute('style');
+    return Object.entries(probes).filter(([name, value]) => {
+      const rest = read(name);
+      holder.style.setProperty(name, value);
+      finish();
+      const moved = read(name);
+      before === null ? holder.removeAttribute('style') : holder.setAttribute('style', before);
+      finish();
+      return rest !== value && moved === value && read(name) === rest;
+    }).map(([name]) => name);
   });
 }
 
@@ -656,6 +689,10 @@ function compareContent(at, spec, theirs, ours) {
   }
 }
 
+// What "verify.ours" keeps for one cell.
+const kept = (spec, part, key) => (spec.verify.ours ?? []).filter(entry => entry.part === part
+  && Object.entries(entry.when).every(([axis, value]) => cellValues(key)[axis] === value));
+
 // Every cell of every part on one theme and direction, each found by its axes
 // and state and reached with real input. Returns the cells it compared.
 async function verifyCells(system, spec, data, page) {
@@ -665,7 +702,7 @@ async function verifyCells(system, spec, data, page) {
   const url = `${origin}/mikui.html${new URL(address, origin).search}`;
   const skipped = values => Object.entries(skip).some(([axis, value]) => values[axis] === value);
   const parts = Object.entries(spec.parts).map(([id, part]) => {
-    const [selector, pseudo] = part.web.split('::');
+    const [selector, pseudo] = (part.dom ?? part.web).split('::');
     // A part that is an element of its own in the reference and a pseudo
     // element here has a `content` only to exist.
     const made = !!pseudo && !part.pseudo;
@@ -712,6 +749,10 @@ async function verifyCells(system, spec, data, page) {
         const { key } = cellOf(instance.axis);
         const stored = state === 'pressed' && data.pressed ? key.replace('state=pressed', 'state=hover') : key;
         const styles = await evaluate(cdp, inPage(readParts, instance.parts, holds));
+        if (spec.inheritable) {
+          const follows = await evaluate(cdp, inPage(readFollows, instance.parts, spec.inheritable));
+          styles.forEach((style, i) => { style.follows = follows[i]; });
+        }
         if (theirs) {
           const ours = await contentOf(cdp, evaluate, `${instance.specimen} ${root.web}`,
             targets(spec, instance.specimen, 'web'), page.dir !== 'ltr');
@@ -734,7 +775,13 @@ async function verifyCells(system, spec, data, page) {
           visited.add(`${part.id} ${key}`);
           count(states, data.component);
           const { content, ...rest } = cell.style;
-          compareStyle(here, data, part.made ? { ...cell, style: rest } : cell, { style: { direction: page.dir } }, { ...styles[i], bare: instance.bare[i] }, part.said);
+          const style = { ...(part.made ? rest : cell.style) };
+          for (const { property, value } of kept(spec, part.id, key)) {
+            delete style[property];
+            const found = styles[i].style[property];
+            if (found !== value) differ(here, 'dom', property, value, found);
+          }
+          compareStyle(here, data, { ...cell, style }, { style: { direction: page.dir } }, { ...styles[i], bare: instance.bare[i] }, part.said);
           if (styles[i].animations !== cell.animations.length) {
             differ(here, 'dom', 'animations', cell.animations.length, styles[i].animations);
           }
@@ -765,6 +812,12 @@ async function verifyPage(system, spec, data, page, skipped) {
   const read = await Promise.all(page.states.map(state =>
     pooled(() => verifyCells(system, spec, data, { ...page, states: [state] }))));
   const visited = new Set(read.flatMap(set => [...set]));
+  for (const entry of spec.verify.ours ?? []) {
+    if (![...visited].some(cell => kept(spec, ...cell.split(' ')).includes(entry))) {
+      differ({ component: data.component, part: entry.part, cell: `theme=${page.theme},dir=${page.dir}` },
+        'data', `cells that keep our ${entry.property}`, 'some', 'none');
+    }
+  }
   for (const id of Object.keys(spec.parts)) {
     for (const key of new Map(expand(data.parts[id])).keys()) {
       const values = cellValues(key);
@@ -780,7 +833,7 @@ const began = Date.now();
 const progress = (data, page, renderer) => console.log(`[${Math.round((Date.now() - began) / 1000)} s] `
   + `${data.component} ${page.theme} ${page.dir}: ${renderer} done`);
 
-async function verifySpecimens(system, spec, data, list, beneath) {
+async function verifySpecimens(system, spec, data, list, beneath, sizes) {
   const renderers = new Set(spec.verify.renderers);
   const stored = Object.values(data.parts).flatMap(part => Object.keys(part.cells)).filter(key => {
     const { theme, dir } = cellValues(key);
@@ -796,7 +849,7 @@ async function verifySpecimens(system, spec, data, list, beneath) {
     // A component whose WebGPU parts are read in its own way names the module.
     const own = spec.verify.canvasCheck;
     const canvasCheck = own ? (await import(new URL(`../${own}`, import.meta.url))).canvasCheck : canvasPage;
-    const check = canvasCheck({ origin, system, spec, data, page, beneath, report: differ });
+    const check = canvasCheck({ origin, system, spec, data, page, beneath, sizes, report: differ });
     await Promise.all(check.before.map(pooled));
     await Promise.all(check.tasks.map(pooled));
     progress(data, page, 'WebGPU');
@@ -808,6 +861,9 @@ async function verifySpecimens(system, spec, data, list, beneath) {
     const read = states.get(data.component) ?? 0;
     if (spec.ring) {
       console.log(`${data.component}: ${spec.ring.part} with the keyboard focus compared with its ${spec.ring.as} cells: ${spec.ring.reason}`);
+    }
+    for (const { part, when, property, value, reason } of spec.verify.ours ?? []) {
+      console.log(`${data.component}: ${part} where ${JSON.stringify(when)} has ${property} ${value} on purpose: ${reason}`);
     }
     console.log(`${data.component}: compared ${read} part states in DOM: ${here} stored cells`
       + `${data.pressed ? ` and ${read - here} pressed ones against hover` : ''}; ${offPage}`);
@@ -879,10 +935,11 @@ async function main(args) {
         const unknown = spec.verify.renderers.filter(renderer => !['dom', 'webgpu'].includes(renderer));
         if (unknown.length) throw new Error(`${component}: no check for ${unknown}`);
         const list = pages(system, spec).filter(mine);
-        const { under } = spec.verify;
-        const beneath = under
-          && new Map(expand(json(join(folder, `${under.component}.json`)).parts[under.part]));
-        if (list.length) specimens.push(() => verifySpecimens(system, spec, data, list, beneath));
+        const { under, border } = spec.verify;
+        const cellsOf = named => named
+          && new Map(expand(json(join(folder, `${named.component}.json`)).parts[named.part]));
+        const beneath = cellsOf(under), sizes = cellsOf(border);
+        if (list.length) specimens.push(() => verifySpecimens(system, spec, data, list, beneath, sizes));
         // Once, with the first page.
         const { positions } = spec.verify;
         if (positions && part[0] === 1) {

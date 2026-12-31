@@ -525,15 +525,6 @@
     scrollbar-width: none;
     border: 0;
   }
-  :where(.command-panel .command-option.btn) {
-    width: 100%;
-    justify-content: flex-start;
-    font-weight: 400;
-    border-radius: .25rem;
-  }
-  :where(.command-panel .command-option.command-item-highlighted) {
-    background-color: var(--muted);
-  }
   :where(.command-panel .command-separator) {
     height: 1px;
     background: var(--border);
@@ -843,11 +834,8 @@
   :where(button.btn) {
     opacity: var(--mikui-disabled-opacity, 1);
   }
-  :where(button.btn:disabled) {
+  :where(button.btn:disabled, a.btn[data-size][aria-disabled="true"]) {
     --mikui-disabled-opacity: 0.5;
-    /* Native disabled buttons block the painted surface without activating.
-       pointer-events:none would expose enabled controls underneath. */
-    pointer-events: auto;
   }
 
   /* #312: a real <input>, styled through the same opt-in recipe as .card
@@ -1285,6 +1273,7 @@
   :where(.input-group-row > :first-child:has(~ button ~ [data-slot="input-group-control"]),
          .input-group-row > button:first-child) { margin-inline-start: 0.3rem; }
   /* A picker that takes over an action button stands around it. */
+  :where(.input-group-row > .mikui-date-picker) { display: flex; }
   :where(.input-group-row > :is(input,textarea) ~ button:last-child,
          .input-group-row > :is(input,textarea) ~ .mikui-date-picker:last-child > button:first-child) { margin-inline-end: 0.3rem; }
   :where([data-slot="input-group-addon"], [data-input-group-addon]) {
@@ -1352,6 +1341,8 @@
   @media (width < 48rem) {
     :where(.text-field:not([data-slot="input-group-control"], .text-xs, .text-sm, .text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl)) { box-sizing: border-box; height: 2rem; }
   }
+  /* In a Button Group it is `h-8` at every width: a taller group does not stretch it. */
+  :where([data-slot="button-group"] > .text-field:not(.text-xs, .text-sm, .text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl)) { box-sizing: border-box; height: 2rem; }
   /* The input among the chips is small at every width. */
   :where(.combobox[data-combobox-multiple] .combobox-input) { font-size: 0.875rem; line-height: 1.25rem; }
   :where(.combobox[data-combobox-multiple] .combobox-input)::placeholder { color: color-mix(in oklab, currentColor 50%, transparent); }
@@ -1385,6 +1376,7 @@
   :where(.input-group:has([aria-invalid="true"])) {
     border-color: var(--destructive, oklch(0.577 0.245 27.325));
     --group-ring: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+    box-shadow: 0 0 0 3px var(--group-ring), var(--group-shadow);
   }
   :where(.dark .input-group:has([aria-invalid="true"])) {
     --group-ring: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
@@ -2190,13 +2182,6 @@
     flex-direction: column;
   }
 
-  :where([data-slot="button-group"] > button:focus-visible,
-         [data-slot="button-group"] > [data-group-member]:focus-within,
-         [data-slot="button-group"] > [data-slot="dropdown"] > [data-slot="dropdown-trigger"]:focus-visible) {
-    position: relative;
-    z-index: 1;
-  }
-
   :where([data-slot="button-group-separator"]) {
     align-self: stretch;
     margin: 0;
@@ -2212,34 +2197,50 @@
   flex: 1;
 }
 
+/* A menu's trigger stretches across the group as a Button does, and without
+   a size of its own it is as high as its neighbours. */
+[data-slot="button-group"] > :has(> [data-slot="dropdown-menu-trigger"]) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+:where([data-slot="button-group"][data-orientation="horizontal"] > *) > [data-slot="dropdown-menu-trigger"]:where(:not([data-size]), [data-size="inline"]) {
+  flex: 1 0 auto;
+}
+
 /* Join only the inner edges, including when a host's unlayered .btn
-   variant sets a border and radius on all four sides. */
+   variant sets a border and radius on all four sides. A sized Button's inner
+   edges are among the generated rules below, outside the layer too. */
 :where([data-slot="button-group"][data-orientation="horizontal"]) > input:not(:first-child),
-:where([data-slot="button-group"][data-orientation="horizontal"]) > button.btn:not(:first-child),
+:where([data-slot="button-group"][data-orientation="horizontal"]) > button.btn:where(:not([data-size]), [data-size="inline"]):not(:first-child),
 :where([data-slot="button-group"][data-orientation="horizontal"] > [data-slot="dropdown"]:not(:first-child)) > [data-slot="dropdown-trigger"],
+:where([data-slot="button-group"][data-orientation="horizontal"] > :not(:first-child)) > [data-slot="dropdown-menu-trigger"]:where(:not([data-size]), [data-size="inline"]),
 :where([data-slot="button-group"][data-orientation="horizontal"] > [data-group-member]:not(:first-child)) > button.btn {
   border-inline-start-width: 0;
   border-start-start-radius: 0;
   border-end-start-radius: 0;
 }
 :where([data-slot="button-group"][data-orientation="horizontal"]) > input:not(:last-child),
-:where([data-slot="button-group"][data-orientation="horizontal"]) > button.btn:not(:last-child),
+:where([data-slot="button-group"][data-orientation="horizontal"]) > button.btn:where(:not([data-size]), [data-size="inline"]):not(:last-child),
 :where([data-slot="button-group"][data-orientation="horizontal"] > [data-slot="dropdown"]:not(:last-child)) > [data-slot="dropdown-trigger"],
+:where([data-slot="button-group"][data-orientation="horizontal"] > :not(:last-child)) > [data-slot="dropdown-menu-trigger"]:where(:not([data-size]), [data-size="inline"]),
 :where([data-slot="button-group"][data-orientation="horizontal"] > [data-group-member]:not(:last-child)) > button.btn {
   border-start-end-radius: 0;
   border-end-end-radius: 0;
 }
 :where([data-slot="button-group"][data-orientation="vertical"]) > input:not(:first-child),
-:where([data-slot="button-group"][data-orientation="vertical"]) > button.btn:not(:first-child),
+:where([data-slot="button-group"][data-orientation="vertical"]) > button.btn:where(:not([data-size]), [data-size="inline"]):not(:first-child),
 :where([data-slot="button-group"][data-orientation="vertical"] > [data-slot="dropdown"]:not(:first-child)) > [data-slot="dropdown-trigger"],
+:where([data-slot="button-group"][data-orientation="vertical"] > :not(:first-child)) > [data-slot="dropdown-menu-trigger"]:where(:not([data-size]), [data-size="inline"]),
 :where([data-slot="button-group"][data-orientation="vertical"] > [data-group-member]:not(:first-child)) > button.btn {
   border-top-width: 0;
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
 :where([data-slot="button-group"][data-orientation="vertical"]) > input:not(:last-child),
-:where([data-slot="button-group"][data-orientation="vertical"]) > button.btn:not(:last-child),
+:where([data-slot="button-group"][data-orientation="vertical"]) > button.btn:where(:not([data-size]), [data-size="inline"]):not(:last-child),
 :where([data-slot="button-group"][data-orientation="vertical"] > [data-slot="dropdown"]:not(:last-child)) > [data-slot="dropdown-trigger"],
+:where([data-slot="button-group"][data-orientation="vertical"] > :not(:last-child)) > [data-slot="dropdown-menu-trigger"]:where(:not([data-size]), [data-size="inline"]),
 :where([data-slot="button-group"][data-orientation="vertical"] > [data-group-member]:not(:last-child)) > button.btn {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
@@ -2257,8 +2258,17 @@
   border-radius: calc(var(--radius, 10px) - 5px);
   font: inherit;
   white-space: nowrap;
+  /* Else the outline of the focus fades in from the text's colour. */
+  outline-color: transparent;
+  transition: all 150ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+/* An invalid action keeps the Button's own border and ring. */
+.input-group > div > button.btn:not([aria-invalid="true"]) {
   box-shadow: none;
-  transition: background-color 150ms, color 150ms, box-shadow 150ms;
+}
+.input-group-nova > div > button.btn[data-size="xs"] {
+  padding: 0 0.375rem;
+  border-radius: calc(var(--radius, 10px) - 3px);
 }
 
 /* A block-row action longer than its line is held inside the group. */
@@ -2271,9 +2281,16 @@
 .input-group > div > button.btn-ghost {
   background: transparent;
   color: inherit;
-  border: 0;
 }
-.input-group > div > button.btn:focus-visible {
+.input-group > div > button.btn-ghost:not([aria-invalid="true"]) {
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+.input-group > div > button.btn-ghost:not([aria-invalid="true"]):focus-visible {
+  border-color: var(--ring, oklch(0.708 0 0));
+}
+:root[data-mikui-reduced-motion] .input-group > div > button.btn { transition-property: none; }
+.input-group > div > button.btn:not([aria-invalid="true"]):focus-visible {
   outline: 2px solid transparent;
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
 }
@@ -2294,7 +2311,17 @@
 :where(.mikui-icon[data-color="warning"]) { color: var(--warning, rgb(242 189 77 / 0.96)); }
 
 @layer mikui-defaults {
+  /* What neither the inline rules nor the measured ones say. */
   :where(.btn[data-size]) {
+    box-sizing: border-box;
+    flex: none;
+    font: inherit;
+    text-decoration: none;
+  }
+  /* The `inline` size is not measured: the element carries the values of
+     `button.rs` as variables. */
+  :where(.btn[data-size=inline]) {
+    vertical-align: middle;
     --button-fill: var(--button-light-fill);
     --button-text: var(--button-light-text);
     --button-border: var(--button-light-border);
@@ -2304,31 +2331,26 @@
     --button-focus-ring: var(--button-light-focus-ring);
     --button-expanded-fill: var(--button-light-expanded-fill);
     --button-expanded-text: var(--button-light-expanded-text);
-    box-sizing: border-box;
     display: inline-flex;
     justify-content: center;
     align-items: center;
     flex: none;
-    vertical-align: middle;
     gap: var(--button-gap);
     height: var(--button-height);
-    width: var(--button-width, auto);
     padding-inline: var(--button-pad-start) var(--button-pad-end);
     border: var(--button-border-width) solid var(--button-border);
-    border-radius: var(--button-radius, var(--radius, 8px));
+    border-radius: var(--radius, 8px);
     background-color: var(--button-fill);
     background-clip: padding-box;
     color: var(--button-text);
-    font: inherit;
     font-size: var(--button-font-size);
     font-weight: var(--button-font-weight);
     line-height: var(--button-line-height);
     white-space: nowrap;
-    text-decoration: none;
     text-underline-offset: var(--button-underline-offset);
     user-select: none;
   }
-  :where(.dark .btn[data-size]) {
+  :where(.dark .btn[data-size=inline]) {
     --button-fill: var(--button-dark-fill);
     --button-text: var(--button-dark-text);
     --button-border: var(--button-dark-border);
@@ -2339,36 +2361,1623 @@
     --button-expanded-fill: var(--button-dark-expanded-fill);
     --button-expanded-text: var(--button-dark-expanded-text);
   }
-  :where(button.btn[data-size]) { cursor: default; }
-  :where(.btn[data-rounded]) { border-radius: 9999px; }
-  :where(.input-group > div > button.btn) { justify-content: center; }
-  :where(.btn[data-size] > [data-icon]) { flex: none; pointer-events: none; }
-  :where(.btn[data-icon-size] > [data-icon]) { width: var(--button-icon-size); height: var(--button-icon-size); }
-  :where(.btn[data-size]:not(:disabled, [aria-haspopup], [aria-disabled="true"]):active) {
+  :where(.btn[data-size=inline] > :is([data-icon], [data-button-icon])) { flex: none; pointer-events: none; }
+  :where(.btn[data-size=inline]:not(:disabled, [aria-haspopup], [aria-disabled="true"]):active) {
     transform: translateY(var(--button-pressed-offset));
   }
-  :where(.btn[data-size]:disabled, .btn[data-size][aria-disabled="true"]) {
+  :where(.btn[data-size=inline]:disabled, .btn[data-size=inline][aria-disabled="true"]) {
     opacity: var(--button-disabled-opacity);
   }
-  :where(.btn[data-size]:focus-visible) {
+  :where(.btn[data-size=inline]:focus-visible) {
     outline: 2px solid transparent;
     border-color: var(--button-focus-border);
     box-shadow: 0 0 0 var(--button-focus-width) var(--button-focus-ring);
   }
-  :where(.btn[data-size][data-focus-border="ring"]:focus-visible) { border-color: var(--ring, oklch(0.708 0 0)); }
-  :where(.btn[data-size]:not(:disabled, [aria-disabled="true"]):hover) {
+  :where(.btn[data-size=inline]:not(:disabled, [aria-disabled="true"]):hover) {
     background-color: var(--button-hover-fill);
     color: var(--button-hover-text);
     text-decoration-line: var(--button-hover-decoration);
   }
-  :where(.btn[data-size][aria-expanded="true"]) {
+  :where(.btn[data-size=inline][aria-expanded="true"]) {
     background-color: var(--button-expanded-fill, var(--button-fill));
     color: var(--button-expanded-text, var(--button-text));
   }
-  :where(.btn[data-size][aria-expanded="true"]:not(:disabled, [aria-disabled="true"]):hover) {
+  :where(.btn[data-size=inline][aria-expanded="true"]:not(:disabled, [aria-disabled="true"]):hover) {
     background-color: var(--button-expanded-fill, var(--button-hover-fill));
     color: var(--button-expanded-text, var(--button-hover-text));
   }
+}
+
+/* generated: button, start */
+/* From shadcn-nova/button.json, sha256 7ab9a48726f7709f6c4e0f3d5ecda9d717d888c0a231bfa5a3f6324cb8c323c0. Do not edit. */
+@layer mikui-defaults {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)) {
+    align-items: center;
+    appearance: button;
+    background-clip: padding-box;
+    display: inline-flex;
+    flex-shrink: 0;
+    justify-content: center;
+    outline-style: none;
+    text-wrap-mode: nowrap;
+    transition-duration: 0.15s;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+    user-select: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-primary:not([aria-expanded=true])) {
+    background-color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-primary[aria-expanded=true]) {
+    background-color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-destructive:not([aria-expanded=true])) {
+    background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-destructive[aria-expanded=true]) {
+    background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-ghost:not([aria-expanded=true])) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-ghost[aria-expanded=true]) {
+    background-color: var(--muted, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-link:not([aria-expanded=true])) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-link[aria-expanded=true]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-outline:not([aria-expanded=true])) {
+    background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 30%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-outline[aria-expanded=true]) {
+    background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 30%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-secondary:not([aria-expanded=true])) {
+    background-color: var(--secondary, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-secondary[aria-expanded=true]) {
+    background-color: var(--secondary, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-primary:not([aria-expanded=true])) {
+    background-color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-primary[aria-expanded=true]) {
+    background-color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-destructive:not([aria-expanded=true])) {
+    background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 10%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-destructive[aria-expanded=true]) {
+    background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 10%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-ghost:not([aria-expanded=true])) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-ghost[aria-expanded=true]) {
+    background-color: var(--muted, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-link:not([aria-expanded=true])) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-link[aria-expanded=true]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-outline:not([aria-expanded=true])) {
+    background-color: var(--background, oklch(1 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-outline[aria-expanded=true]) {
+    background-color: var(--muted, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-secondary:not([aria-expanded=true])) {
+    background-color: var(--secondary, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-secondary[aria-expanded=true]) {
+    background-color: var(--secondary, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-primary:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-primary:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-primary[aria-invalid=true]:not(:focus-visible)) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-primary[aria-invalid=true]:focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-destructive:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-destructive:not([aria-invalid=true]):focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-destructive[aria-invalid=true]:not(:focus-visible)) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-destructive[aria-invalid=true]:focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-ghost:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-ghost:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-ghost[aria-invalid=true]:not(:focus-visible)) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-ghost[aria-invalid=true]:focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-link:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-link:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-link[aria-invalid=true]:not(:focus-visible)) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-link[aria-invalid=true]:focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-outline:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: var(--input, oklch(0.922 0 0));
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-outline:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--input, oklch(0.922 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-outline[aria-invalid=true]:not(:focus-visible)) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-outline[aria-invalid=true]:focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-secondary:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-secondary:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-secondary[aria-invalid=true]:not(:focus-visible)) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-secondary[aria-invalid=true]:focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-primary:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-primary:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-primary[aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-primary[aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-destructive:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-destructive:not([aria-invalid=true]):focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-destructive[aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-destructive[aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-ghost:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-ghost:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-ghost[aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-ghost[aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-link:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-link:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-link[aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-link[aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-outline:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: var(--border, oklch(0.922 0 0));
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-outline:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-outline[aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-outline[aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-secondary:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-secondary:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-secondary[aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-secondary[aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-primary:not([aria-expanded=true])) {
+    color: var(--primary-foreground, oklch(0.985 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-primary[aria-expanded=true]) {
+    color: var(--primary-foreground, oklch(0.985 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-destructive:not([aria-expanded=true])) {
+    color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-destructive[aria-expanded=true]) {
+    color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-ghost:not([aria-expanded=true])) {
+    color: inherit;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-ghost[aria-expanded=true]) {
+    color: var(--foreground, oklch(0.145 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-link:not([aria-expanded=true])) {
+    color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-link[aria-expanded=true]) {
+    color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-outline:not([aria-expanded=true])) {
+    color: inherit;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-outline[aria-expanded=true]) {
+    color: var(--foreground, oklch(0.145 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-secondary:not([aria-expanded=true])) {
+    color: var(--secondary-foreground, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-secondary[aria-expanded=true]) {
+    color: var(--secondary-foreground, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(:is(:disabled, [aria-disabled=true]))) {
+    opacity: 1;
+    --mikui-disabled-opacity: 1;
+    pointer-events: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(:disabled, [aria-disabled=true])) {
+    opacity: 0.5;
+    --mikui-disabled-opacity: 0.5;
+    pointer-events: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-primary) {
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-destructive) {
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-ghost) {
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-link) {
+    text-decoration-line: none;
+    text-underline-offset: 4px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-outline) {
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-secondary) {
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not([aria-haspopup]):not(:active:not(:disabled, [aria-disabled=true]))) {
+    translate: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not([aria-haspopup]):active:not(:disabled, [aria-disabled=true])) {
+    translate: 0px 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[aria-haspopup]:not(:active:not(:disabled, [aria-disabled=true]))) {
+    translate: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[aria-haspopup]:active:not(:disabled, [aria-disabled=true])) {
+    translate: none;
+  }
+  @media (hover: hover) {
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-primary:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 80%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-primary[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 80%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-destructive:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 30%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-destructive[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 30%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-ghost:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-ghost[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-link:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      background-color: transparent;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-link[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      background-color: transparent;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-outline:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 50%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-outline[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 50%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-secondary:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      background-color: color-mix(in oklch, var(--secondary, oklch(0.97 0 0)), var(--foreground, oklch(0.145 0 0)) 5%);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is(.dark *).btn-secondary[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      background-color: var(--secondary, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-primary:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 80%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-primary[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 80%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-destructive:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-destructive[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-ghost:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      background-color: var(--muted, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-ghost[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      background-color: var(--muted, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-link:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      background-color: transparent;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-link[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      background-color: transparent;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-outline:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      background-color: var(--muted, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-outline[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      background-color: var(--muted, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-secondary:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      background-color: color-mix(in oklch, var(--secondary, oklch(0.97 0 0)), var(--foreground, oklch(0.145 0 0)) 5%);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(.dark *).btn-secondary[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      background-color: var(--secondary, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-primary:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      color: var(--primary-foreground, oklch(0.985 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-primary[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      color: var(--primary-foreground, oklch(0.985 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-destructive:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      color: var(--destructive, oklch(0.577 0.245 27.325));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-destructive[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      color: var(--destructive, oklch(0.577 0.245 27.325));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-ghost:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      color: var(--foreground, oklch(0.145 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-ghost[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      color: var(--foreground, oklch(0.145 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-link:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      color: var(--primary, oklch(0.205 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-link[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      color: var(--primary, oklch(0.205 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-outline:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      color: var(--foreground, oklch(0.145 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-outline[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      color: var(--foreground, oklch(0.145 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-secondary:not([aria-expanded=true]):hover:not(:disabled, [aria-disabled=true])) {
+      color: var(--secondary-foreground, oklch(0.205 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-secondary[aria-expanded=true]:hover:not(:disabled, [aria-disabled=true])) {
+      color: var(--secondary-foreground, oklch(0.205 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-primary:hover:not(:disabled, [aria-disabled=true])) {
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-destructive:hover:not(:disabled, [aria-disabled=true])) {
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-ghost:hover:not(:disabled, [aria-disabled=true])) {
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-link:hover:not(:disabled, [aria-disabled=true])) {
+      text-decoration-line: underline;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-outline:hover:not(:disabled, [aria-disabled=true])) {
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a).btn-secondary:hover:not(:disabled, [aria-disabled=true])) {
+      text-decoration-line: none;
+    }
+  }
+}
+/* generated: button, end */
+
+/* generated: button-size, start */
+/* From shadcn-nova/button-size.json, sha256 ec858527c9741dbb487e9cff4305a4677a8051a1b2e8fcd8249967fe8e9c21d7. Do not edit. */
+@layer mikui-defaults {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon])) {
+    box-sizing: border-box;
+    flex-shrink: 0;
+    line-height: inherit;
+    pointer-events: none;
+    vertical-align: middle;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=default] > *)) {
+    font-size: 14px;
+    height: 16px;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=icon] > *)) {
+    font-size: 14px;
+    height: 16px;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=icon-lg] > *)) {
+    font-size: 14px;
+    height: 16px;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=icon-sm] > *)) {
+    font-size: 14px;
+    height: 16px;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=icon-xs] > *)) {
+    font-size: 14px;
+    height: 12px;
+    width: 12px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=lg] > *)) {
+    font-size: 14px;
+    height: 16px;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=sm] > *)) {
+    font-size: 12.8px;
+    height: 14px;
+    width: 14px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a) > :is([data-icon], [data-button-icon]):is([data-size=xs] > *)) {
+    font-size: 12px;
+    height: 12px;
+    width: 12px;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)) {
+    align-items: center;
+    appearance: button;
+    border-bottom-style: solid;
+    border-left-style: solid;
+    border-right-style: solid;
+    border-top-style: solid;
+    border-width: 1px;
+    flex-shrink: 0;
+    font-weight: 500;
+    justify-content: center;
+    min-height: auto;
+    min-width: auto;
+    padding-bottom: 0px;
+    padding-top: 0px;
+    text-wrap-mode: nowrap;
+    user-select: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=default]:not(:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *))) {
+    border-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=default]:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *)) {
+    border-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=icon]:not(:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *))) {
+    border-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=icon]:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *)) {
+    border-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=icon-lg]:not(:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *))) {
+    border-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=icon-lg]:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *)) {
+    border-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=icon-sm]:not(:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *))) {
+    border-radius: min(calc(var(--radius, 10px) * 0.8), 12px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=icon-sm]:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *)) {
+    border-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=icon-xs]:not(:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *))) {
+    border-radius: min(calc(var(--radius, 10px) * 0.8), 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=icon-xs]:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *)) {
+    border-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=lg]:not(:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *))) {
+    border-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=lg]:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *)) {
+    border-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=sm]:not(:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *))) {
+    border-radius: min(calc(var(--radius, 10px) * 0.8), 12px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=sm]:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *)) {
+    border-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=xs]:not(:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *))) {
+    border-radius: min(calc(var(--radius, 10px) * 0.8), 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=xs]:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *)) {
+    border-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=default]) {
+    column-gap: 6px;
+    font-size: 14px;
+    height: 32px;
+    line-height: 20px;
+    row-gap: 6px;
+    width: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=icon]) {
+    column-gap: normal;
+    font-size: 14px;
+    height: 32px;
+    line-height: 20px;
+    row-gap: normal;
+    width: 32px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=icon-lg]) {
+    column-gap: normal;
+    font-size: 14px;
+    height: 36px;
+    line-height: 20px;
+    row-gap: normal;
+    width: 36px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=icon-sm]) {
+    column-gap: normal;
+    font-size: 14px;
+    height: 28px;
+    line-height: 20px;
+    row-gap: normal;
+    width: 28px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=icon-xs]) {
+    column-gap: normal;
+    font-size: 14px;
+    height: 24px;
+    line-height: 20px;
+    row-gap: normal;
+    width: 24px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=lg]) {
+    column-gap: 6px;
+    font-size: 14px;
+    height: 36px;
+    line-height: 20px;
+    row-gap: 6px;
+    width: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=sm]) {
+    column-gap: 4px;
+    font-size: 12.8px;
+    height: 28px;
+    line-height: inherit;
+    row-gap: 4px;
+    width: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a)[data-size=xs]) {
+    column-gap: 4px;
+    font-size: 12px;
+    height: 24px;
+    line-height: 16px;
+    row-gap: 4px;
+    width: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):not(:is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *))) {
+    display: inline-flex;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *)) {
+    display: flex;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=default]:has([data-icon=inline-start])) {
+    padding-left: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=default]:not(:has([data-icon=inline-start]))) {
+    padding-left: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=icon]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=icon-lg]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=icon-sm]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=icon-xs]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=lg]:has([data-icon=inline-start])) {
+    padding-left: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=lg]:not(:has([data-icon=inline-start]))) {
+    padding-left: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=sm]:has([data-icon=inline-start])) {
+    padding-left: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=sm]:not(:has([data-icon=inline-start]))) {
+    padding-left: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=xs]:has([data-icon=inline-start])) {
+    padding-left: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=xs]:not(:has([data-icon=inline-start]))) {
+    padding-left: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=default]:has([data-icon=inline-end])) {
+    padding-left: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=default]:not(:has([data-icon=inline-end]))) {
+    padding-left: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=icon]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=icon-lg]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=icon-sm]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=icon-xs]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=lg]:has([data-icon=inline-end])) {
+    padding-left: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=lg]:not(:has([data-icon=inline-end]))) {
+    padding-left: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=sm]:has([data-icon=inline-end])) {
+    padding-left: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=sm]:not(:has([data-icon=inline-end]))) {
+    padding-left: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=xs]:has([data-icon=inline-end])) {
+    padding-left: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=xs]:not(:has([data-icon=inline-end]))) {
+    padding-left: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=default]:has([data-icon=inline-end])) {
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=default]:not(:has([data-icon=inline-end]))) {
+    padding-right: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=lg]:has([data-icon=inline-end])) {
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=lg]:not(:has([data-icon=inline-end]))) {
+    padding-right: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=sm]:has([data-icon=inline-end])) {
+    padding-right: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=sm]:not(:has([data-icon=inline-end]))) {
+    padding-right: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=xs]:has([data-icon=inline-end])) {
+    padding-right: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(ltr)[data-size=xs]:not(:has([data-icon=inline-end]))) {
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=default]:has([data-icon=inline-start])) {
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=default]:not(:has([data-icon=inline-start]))) {
+    padding-right: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=lg]:has([data-icon=inline-start])) {
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=lg]:not(:has([data-icon=inline-start]))) {
+    padding-right: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=sm]:has([data-icon=inline-start])) {
+    padding-right: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=sm]:not(:has([data-icon=inline-start]))) {
+    padding-right: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=xs]:has([data-icon=inline-start])) {
+    padding-right: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .btn[data-size]:not([data-size=inline], a):dir(rtl)[data-size=xs]:not(:has([data-icon=inline-start]))) {
+    padding-right: 8px;
+  }
+}
+/* generated: button-size, end */
+
+/* generated: button-link-size, start */
+/* From shadcn-nova/button-link-size.json, sha256 4953510e3b84059e3ff626654acc5bcca92e5838eb9618e1367ee0afa693d745. Do not edit. */
+@layer mikui-defaults {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon])) {
+    box-sizing: border-box;
+    flex-shrink: 0;
+    height: 16px;
+    line-height: inherit;
+    pointer-events: none;
+    vertical-align: middle;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=default] > *)) {
+    font-size: 14px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=icon] > *)) {
+    font-size: 14px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=icon-lg] > *)) {
+    font-size: 14px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=icon-sm] > *)) {
+    font-size: 14px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=icon-xs] > *)) {
+    font-size: 14px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=lg] > *)) {
+    font-size: 14px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=sm] > *)) {
+    font-size: 12.8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]) > :is([data-icon], [data-button-icon]):is([data-size=xs] > *)) {
+    font-size: 12px;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline])) {
+    -webkit-text-decorations-in-effect: none;
+    align-items: center;
+    border-bottom-style: solid;
+    border-left-style: solid;
+    border-radius: var(--radius, 10px);
+    border-right-style: solid;
+    border-top-style: solid;
+    border-width: 1px;
+    box-sizing: border-box;
+    cursor: pointer;
+    display: inline-flex;
+    flex-shrink: 0;
+    font-weight: 500;
+    justify-content: center;
+    text-decoration: none;
+    text-decoration-line: none;
+    text-wrap-mode: nowrap;
+    user-select: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline])[data-size=default]) {
+    column-gap: 6px;
+    font-size: 14px;
+    height: 32px;
+    line-height: 20px;
+    row-gap: 6px;
+    width: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline])[data-size=icon]) {
+    column-gap: normal;
+    font-size: 14px;
+    height: 32px;
+    line-height: 20px;
+    row-gap: normal;
+    width: 32px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline])[data-size=icon-lg]) {
+    column-gap: normal;
+    font-size: 14px;
+    height: 36px;
+    line-height: 20px;
+    row-gap: normal;
+    width: 36px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline])[data-size=icon-sm]) {
+    column-gap: normal;
+    font-size: 14px;
+    height: 28px;
+    line-height: 20px;
+    row-gap: normal;
+    width: 28px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline])[data-size=icon-xs]) {
+    column-gap: normal;
+    font-size: 14px;
+    height: 24px;
+    line-height: 20px;
+    row-gap: normal;
+    width: 24px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline])[data-size=lg]) {
+    column-gap: 6px;
+    font-size: 14px;
+    height: 36px;
+    line-height: 20px;
+    row-gap: 6px;
+    width: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline])[data-size=sm]) {
+    column-gap: 4px;
+    font-size: 12.8px;
+    height: 28px;
+    line-height: 18.29px;
+    row-gap: 4px;
+    width: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline])[data-size=xs]) {
+    column-gap: 4px;
+    font-size: 12px;
+    height: 24px;
+    line-height: 16px;
+    row-gap: 4px;
+    width: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=default]:has([data-icon=inline-start])) {
+    padding-left: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=default]:not(:has([data-icon=inline-start]))) {
+    padding-left: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=icon]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=icon-lg]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=icon-sm]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=icon-xs]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=lg]:has([data-icon=inline-start])) {
+    padding-left: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=lg]:not(:has([data-icon=inline-start]))) {
+    padding-left: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=sm]:has([data-icon=inline-start])) {
+    padding-left: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=sm]:not(:has([data-icon=inline-start]))) {
+    padding-left: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=xs]:has([data-icon=inline-start])) {
+    padding-left: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=xs]:not(:has([data-icon=inline-start]))) {
+    padding-left: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=default]:has([data-icon=inline-end])) {
+    padding-left: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=default]:not(:has([data-icon=inline-end]))) {
+    padding-left: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=icon]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=icon-lg]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=icon-sm]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=icon-xs]) {
+    padding-left: 0px;
+    padding-right: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=lg]:has([data-icon=inline-end])) {
+    padding-left: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=lg]:not(:has([data-icon=inline-end]))) {
+    padding-left: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=sm]:has([data-icon=inline-end])) {
+    padding-left: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=sm]:not(:has([data-icon=inline-end]))) {
+    padding-left: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=xs]:has([data-icon=inline-end])) {
+    padding-left: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=xs]:not(:has([data-icon=inline-end]))) {
+    padding-left: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=default]:has([data-icon=inline-end])) {
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=default]:not(:has([data-icon=inline-end]))) {
+    padding-right: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=lg]:has([data-icon=inline-end])) {
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=lg]:not(:has([data-icon=inline-end]))) {
+    padding-right: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=sm]:has([data-icon=inline-end])) {
+    padding-right: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=sm]:not(:has([data-icon=inline-end]))) {
+    padding-right: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=xs]:has([data-icon=inline-end])) {
+    padding-right: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(ltr)[data-size=xs]:not(:has([data-icon=inline-end]))) {
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=default]:has([data-icon=inline-start])) {
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=default]:not(:has([data-icon=inline-start]))) {
+    padding-right: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=lg]:has([data-icon=inline-start])) {
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=lg]:not(:has([data-icon=inline-start]))) {
+    padding-right: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=sm]:has([data-icon=inline-start])) {
+    padding-right: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=sm]:not(:has([data-icon=inline-start]))) {
+    padding-right: 10px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=xs]:has([data-icon=inline-start])) {
+    padding-right: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):dir(rtl)[data-size=xs]:not(:has([data-icon=inline-start]))) {
+    padding-right: 8px;
+  }
+}
+/* generated: button-link-size, end */
+
+/* After the sizes, which clear a link's underline: its hover underline wins. */
+/* generated: button-link, start */
+/* From shadcn-nova/button-link.json, sha256 89b4f19305c36085159c66b2c8bdf19e0fb42e28815f2e91ddc26a574700034b. Do not edit. */
+@layer mikui-defaults {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline])) {
+    align-items: center;
+    background-clip: padding-box;
+    box-sizing: border-box;
+    cursor: pointer;
+    display: inline-flex;
+    flex-shrink: 0;
+    justify-content: center;
+    outline-style: none;
+    text-wrap-mode: nowrap;
+    transition-duration: 0.15s;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+    user-select: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-primary:not([aria-expanded=true])) {
+    background-color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-primary[aria-expanded=true]) {
+    background-color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-destructive:not([aria-expanded=true])) {
+    background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-destructive[aria-expanded=true]) {
+    background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-ghost:not([aria-expanded=true])) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-ghost[aria-expanded=true]) {
+    background-color: var(--muted, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-link:not([aria-expanded=true])) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-link[aria-expanded=true]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-outline:not([aria-expanded=true])) {
+    background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 30%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-outline[aria-expanded=true]) {
+    background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 30%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-secondary:not([aria-expanded=true])) {
+    background-color: var(--secondary, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-secondary[aria-expanded=true]) {
+    background-color: var(--secondary, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-primary:not([aria-expanded=true])) {
+    background-color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-primary[aria-expanded=true]) {
+    background-color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-destructive:not([aria-expanded=true])) {
+    background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 10%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-destructive[aria-expanded=true]) {
+    background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 10%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-ghost:not([aria-expanded=true])) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-ghost[aria-expanded=true]) {
+    background-color: var(--muted, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-link:not([aria-expanded=true])) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-link[aria-expanded=true]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-outline:not([aria-expanded=true])) {
+    background-color: var(--background, oklch(1 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-outline[aria-expanded=true]) {
+    background-color: var(--muted, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-secondary:not([aria-expanded=true])) {
+    background-color: var(--secondary, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-secondary[aria-expanded=true]) {
+    background-color: var(--secondary, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-primary:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-primary:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-primary[aria-invalid=true]:not(:focus-visible)) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-primary[aria-invalid=true]:focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-destructive:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-destructive:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-destructive[aria-invalid=true]:not(:focus-visible)) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-destructive[aria-invalid=true]:focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-ghost:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-ghost:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-ghost[aria-invalid=true]:not(:focus-visible)) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-ghost[aria-invalid=true]:focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-link:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-link:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-link[aria-invalid=true]:not(:focus-visible)) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-link[aria-invalid=true]:focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-outline:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: var(--input, oklch(0.922 0 0));
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-outline:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--input, oklch(0.922 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-outline[aria-invalid=true]:not(:focus-visible)) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-outline[aria-invalid=true]:focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-secondary:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-secondary:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-secondary[aria-invalid=true]:not(:focus-visible)) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-secondary[aria-invalid=true]:focus-visible) {
+    border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 50%, transparent);
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-primary:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-primary:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-primary[aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-primary[aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-destructive:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-destructive:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-destructive[aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-destructive[aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-ghost:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-ghost:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-ghost[aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-ghost[aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-link:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-link:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-link[aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-link[aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-outline:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-outline:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-outline[aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-outline[aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-secondary:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-secondary:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-secondary[aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-secondary[aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-primary:not([aria-expanded=true])) {
+    color: var(--primary-foreground, oklch(0.985 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-primary[aria-expanded=true]) {
+    color: var(--primary-foreground, oklch(0.985 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-destructive:not([aria-expanded=true])) {
+    color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-destructive[aria-expanded=true]) {
+    color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-ghost:not([aria-expanded=true])) {
+    color: inherit;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-ghost[aria-expanded=true]) {
+    color: var(--foreground, oklch(0.145 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-link:not([aria-expanded=true])) {
+    color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-link[aria-expanded=true]) {
+    color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-outline:not([aria-expanded=true])) {
+    color: inherit;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-outline[aria-expanded=true]) {
+    color: var(--foreground, oklch(0.145 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-secondary:not([aria-expanded=true])) {
+    color: var(--secondary-foreground, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-secondary[aria-expanded=true]) {
+    color: var(--secondary-foreground, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-primary) {
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-destructive) {
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-ghost) {
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-link) {
+    text-decoration-line: none;
+    text-underline-offset: 4px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-outline) {
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-secondary) {
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not([aria-haspopup]):not(:active:not([aria-disabled=true]))) {
+    translate: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not([aria-haspopup]):active:not([aria-disabled=true])) {
+    translate: 0px 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline])[aria-haspopup]:not(:active:not([aria-disabled=true]))) {
+    translate: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline])[aria-haspopup]:active:not([aria-disabled=true])) {
+    translate: none;
+  }
+  @media (hover: hover) {
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-primary:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 80%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-primary[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 80%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-destructive:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 30%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-destructive[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 30%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-ghost:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-ghost[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-link:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      background-color: transparent;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-link[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      background-color: transparent;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-outline:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 50%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-outline[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 50%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-secondary:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      background-color: color-mix(in oklch, var(--secondary, oklch(0.97 0 0)), var(--foreground, oklch(0.145 0 0)) 5%);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):is(.dark *).btn-secondary[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      background-color: var(--secondary, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-primary:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 80%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-primary[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 80%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-destructive:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-destructive[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-ghost:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      background-color: var(--muted, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-ghost[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      background-color: var(--muted, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-link:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      background-color: transparent;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-link[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      background-color: transparent;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-outline:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      background-color: var(--muted, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-outline[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      background-color: var(--muted, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-secondary:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      background-color: color-mix(in oklch, var(--secondary, oklch(0.97 0 0)), var(--foreground, oklch(0.145 0 0)) 5%);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]):not(.dark *).btn-secondary[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      background-color: var(--secondary, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-primary:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      color: var(--primary-foreground, oklch(0.985 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-primary[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      color: var(--primary-foreground, oklch(0.985 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-destructive:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      color: var(--destructive, oklch(0.577 0.245 27.325));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-destructive[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      color: var(--destructive, oklch(0.577 0.245 27.325));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-ghost:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      color: var(--foreground, oklch(0.145 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-ghost[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      color: var(--foreground, oklch(0.145 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-link:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      color: var(--primary, oklch(0.205 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-link[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      color: var(--primary, oklch(0.205 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-outline:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      color: var(--foreground, oklch(0.145 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-outline[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      color: var(--foreground, oklch(0.145 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-secondary:not([aria-expanded=true]):hover:not([aria-disabled=true])) {
+      color: var(--secondary-foreground, oklch(0.205 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-secondary[aria-expanded=true]:hover:not([aria-disabled=true])) {
+      color: var(--secondary-foreground, oklch(0.205 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-primary:hover:not([aria-disabled=true])) {
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-destructive:hover:not([aria-disabled=true])) {
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-ghost:hover:not([aria-disabled=true])) {
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-link:hover:not([aria-disabled=true])) {
+      text-decoration-line: underline;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-outline:hover:not([aria-disabled=true])) {
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a.btn[data-size]:not([data-size=inline]).btn-secondary:hover:not([aria-disabled=true])) {
+      text-decoration-line: none;
+    }
+  }
+}
+/* generated: button-link, end */
+
+/* The measured rules above weigh nothing, so what has to win over them comes
+   after them. */
+@layer mikui-defaults {
+  :where(button.btn[data-size]) { cursor: default; }
+  :where(button.btn:disabled) {
+    /* Native disabled buttons block the painted surface without activating.
+       pointer-events:none would expose enabled controls underneath. */
+    pointer-events: auto;
+  }
+  /* The measured links have no disabled state. */
+  :where(a.btn[data-size][aria-disabled="true"]) {
+    cursor: default;
+    opacity: var(--mikui-disabled-opacity);
+    /* As a disabled button, it blocks what is painted underneath. */
+    pointer-events: auto;
+  }
+  :where(.btn[data-rounded]) { border-radius: 9999px; }
+  /* A layout's minimum sizes, which the measured `auto` would undo. */
+  :where([data-equal-children] > .btn[data-size]) { min-width: 0; min-height: 0; }
+  :where(:is([data-slot="field"], [data-slot="field-group"])[data-orientation="responsive"] > .btn[data-size]) {
+    min-inline-size: var(--mikui-flex-min);
+  }
+  :where(.input-group > div > button.btn) { justify-content: center; }
+  :where(.btn[data-size][data-focus-border="ring"]:not([aria-invalid="true"]):focus-visible) { border-color: var(--ring, oklch(0.708 0 0)); }
+  :where(.btn[data-icon-size] > :is([data-icon], [data-button-icon])) { width: var(--button-icon-size); height: var(--button-icon-size); }
+  :where(.btn[data-size] > [data-button-end]) { flex: none; pointer-events: none; }
+  /* End content takes its own width, past the square of an icon size. */
+  :where(.btn[data-size]:has(> [data-button-end])) {
+    width: auto;
+    padding-inline-end: var(--mikui-button-end-padding);
+  }
+  :where(.command-panel .command-option.btn) {
+    width: 100%;
+    justify-content: flex-start;
+    font-weight: 400;
+    border-radius: .25rem;
+  }
+  :where(.command-panel .command-option.command-item-highlighted) {
+    background-color: var(--muted);
+  }
+}
+@layer mikui-defaults {
   :where([data-slot="breadcrumb-list"]) {
     display: flex;
     flex-wrap: wrap;
@@ -2742,8 +4351,8 @@
   :where([data-slot="avatar-group"] > .avatar-shaped) { box-shadow: 0 0 0 2px var(--background, oklch(1 0 0)); }
   :where([data-slot="avatar-group"] > .avatar-shaped:not([hidden]) + .avatar-shaped) { margin-inline-start: -.5rem; }
   :where(.btn[data-size]:has(> [data-slot="avatar"])) {
-    min-inline-size: var(--mikui-button-avatar-size, var(--button-height));
-    min-block-size: var(--mikui-button-avatar-size, var(--button-height));
+    min-inline-size: var(--mikui-button-avatar-size);
+    min-block-size: var(--mikui-button-avatar-size);
   }
 }
 
@@ -3527,7 +5136,11 @@
      outline, in the default colour, and no Button ring. */
   :where([data-slot="breadcrumb-item"] > a.btn-link:focus-visible) {
     outline: 1px auto color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
-    border-color: var(--button-border);
+  }
+  /* An invalid one with a measured look keeps its own border and ring. */
+  :where([data-slot="breadcrumb-item"] >
+      a.btn-link:not([data-size]:not([data-size=inline])[aria-invalid="true"]):focus-visible) {
+    border-color: transparent;
     box-shadow: none;
   }
 }
@@ -3561,7 +5174,8 @@
 .input-group > div > button.btn-ghost[data-mikui-tone]:enabled { color: var(--mikui-tone); }
 .input-group > div > button.btn-ghost[data-mikui-tone]:enabled:hover {
   color: var(--mikui-tone-hover);
-  background: var(--mikui-tone-fill);
+  /* The shorthand would put the fill under the border. */
+  background-color: var(--mikui-tone-fill);
 }
 /* These two paint a component's own parts, outside the layers. */
 [data-mikui-hover-ring] { --mikui-active-ring: 0 0 #0000; }
@@ -3577,6 +5191,217 @@
 }
 /* The reference's clear button takes the full ink, its chevron stays muted. */
 [data-mikui-action-hover] .combobox-field button[data-action="clear"]:enabled:hover { color: var(--foreground); }
+
+/* generated: button-group, start */
+/* From shadcn-nova/button-group.json, sha256 4b5b226ffe35f0b0e9ea852e3f1ea13adf047ca34f7d2427c106a4d8dbf78719. Do not edit. */
+@layer mikui-defaults {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline]))) {
+    align-items: center;
+    appearance: button;
+    border-bottom-style: solid;
+    border-bottom-width: 1px;
+    border-left-style: solid;
+    border-right-style: solid;
+    border-top-style: solid;
+    display: flex;
+    flex-shrink: 0;
+    justify-content: center;
+    text-wrap-mode: nowrap;
+    user-select: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(ltr):is([data-slot=button-group] > :first-child:not(:last-child), [data-slot=button-group] > :first-child:not(:last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(ltr):is([data-slot=button-group] > :first-child:not(:last-child), [data-slot=button-group] > :first-child:not(:last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])) {
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(ltr):is([data-slot=button-group] > :last-child:not(:first-child), [data-slot=button-group] > :last-child:not(:first-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])) {
+    border-bottom-right-radius: var(--radius, 10px);
+    border-right-width: 1px;
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(ltr):is([data-slot=button-group] > :last-child:not(:first-child), [data-slot=button-group] > :last-child:not(:first-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-bottom-right-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(ltr):is([data-slot=button-group] > :not(:first-child, :last-child), [data-slot=button-group] > :not(:first-child, :last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])) {
+    border-right-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(ltr):is([data-slot=button-group] > :not(:first-child, :last-child), [data-slot=button-group] > :not(:first-child, :last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])) {
+    border-left-width: 1px;
+    border-right-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(ltr):is([data-slot=button-group] > :only-child, [data-slot=button-group] > :only-child > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-bottom-right-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(ltr):is([data-slot=button-group] > :only-child, [data-slot=button-group] > :only-child > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-bottom-right-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(rtl):is([data-slot=button-group] > :first-child:not(:last-child), [data-slot=button-group] > :first-child:not(:last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])) {
+    border-bottom-right-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(rtl):is([data-slot=button-group] > :first-child:not(:last-child), [data-slot=button-group] > :first-child:not(:last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])) {
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(rtl):is([data-slot=button-group] > :last-child:not(:first-child), [data-slot=button-group] > :last-child:not(:first-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(rtl):is([data-slot=button-group] > :last-child:not(:first-child), [data-slot=button-group] > :last-child:not(:first-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-bottom-right-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(rtl):is([data-slot=button-group] > :not(:first-child, :last-child), [data-slot=button-group] > :not(:first-child, :last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])) {
+    border-left-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(rtl):is([data-slot=button-group] > :not(:first-child, :last-child), [data-slot=button-group] > :not(:first-child, :last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])) {
+    border-left-width: 1px;
+    border-right-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(rtl):is([data-slot=button-group] > :only-child, [data-slot=button-group] > :only-child > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-bottom-right-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(rtl):is([data-slot=button-group] > :only-child, [data-slot=button-group] > :only-child > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])) {
+    border-bottom-left-radius: var(--radius, 10px);
+    border-bottom-right-radius: var(--radius, 10px);
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-left-radius: var(--radius, 10px);
+    border-top-right-radius: var(--radius, 10px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):is([data-slot=button-group] > :first-child:not(:last-child), [data-slot=button-group] > :first-child:not(:last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])) {
+    border-top-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):is([data-slot=button-group] > :first-child:not(:last-child), [data-slot=button-group] > :first-child:not(:last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])) {
+    border-top-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):is([data-slot=button-group] > :last-child:not(:first-child), [data-slot=button-group] > :last-child:not(:first-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])) {
+    border-top-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):is([data-slot=button-group] > :not(:first-child, :last-child), [data-slot=button-group] > :not(:first-child, :last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])) {
+    border-top-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):is([data-slot=button-group] > :only-child, [data-slot=button-group] > :only-child > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])) {
+    border-top-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):is([data-slot=button-group] > :only-child, [data-slot=button-group] > :only-child > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])) {
+    border-top-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):not(:focus-visible)) {
+    position: static;
+    z-index: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):focus-visible) {
+    position: relative;
+    z-index: 10;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > button:not(.btn[data-size]:not([data-size=inline])):focus-visible,
+    :is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > [data-group-member]:focus-within,
+    :is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > [data-slot=dropdown] > [data-slot=dropdown-trigger]:focus-visible,
+    :is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger]:not(.btn[data-size]:not([data-size=inline])):focus-visible) {
+    position: relative;
+    z-index: 10;
+  }
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(ltr):is([data-slot=button-group] > :first-child:not(:last-child), [data-slot=button-group] > :first-child:not(:last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-right-radius: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(ltr):is([data-slot=button-group] > :first-child:not(:last-child), [data-slot=button-group] > :first-child:not(:last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-bottom-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(ltr):is([data-slot=button-group] > :last-child:not(:first-child), [data-slot=button-group] > :last-child:not(:first-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-left-width: 0px;
+  border-top-left-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(ltr):is([data-slot=button-group] > :last-child:not(:first-child), [data-slot=button-group] > :last-child:not(:first-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])):is(:is(button, a).btn:not([data-size=inline])) {
+  border-top-left-radius: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(ltr):is([data-slot=button-group] > :not(:first-child, :last-child), [data-slot=button-group] > :not(:first-child, :last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-bottom-right-radius: 0px;
+  border-left-width: 0px;
+  border-top-left-radius: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(ltr):is([data-slot=button-group] > :not(:first-child, :last-child), [data-slot=button-group] > :not(:first-child, :last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-bottom-right-radius: 0px;
+  border-top-left-radius: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(rtl):is([data-slot=button-group] > :first-child:not(:last-child), [data-slot=button-group] > :first-child:not(:last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-top-left-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(rtl):is([data-slot=button-group] > :first-child:not(:last-child), [data-slot=button-group] > :first-child:not(:last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-bottom-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(rtl):is([data-slot=button-group] > :last-child:not(:first-child), [data-slot=button-group] > :last-child:not(:first-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-right-radius: 0px;
+  border-right-width: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(rtl):is([data-slot=button-group] > :last-child:not(:first-child), [data-slot=button-group] > :last-child:not(:first-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])):is(:is(button, a).btn:not([data-size=inline])) {
+  border-top-left-radius: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(rtl):is([data-slot=button-group] > :not(:first-child, :last-child), [data-slot=button-group] > :not(:first-child, :last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-bottom-right-radius: 0px;
+  border-right-width: 0px;
+  border-top-left-radius: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):dir(rtl):is([data-slot=button-group] > :not(:first-child, :last-child), [data-slot=button-group] > :not(:first-child, :last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])):is(:is(button, a).btn:not([data-size=inline])) {
+  border-bottom-left-radius: 0px;
+  border-bottom-right-radius: 0px;
+  border-top-left-radius: 0px;
+  border-top-right-radius: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):is([data-slot=button-group] > :last-child:not(:first-child), [data-slot=button-group] > :last-child:not(:first-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])):is(:is(button, a).btn:not([data-size=inline])) {
+  border-top-width: 0px;
+}
+:where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline])):is([data-slot=button-group] > :not(:first-child, :last-child), [data-slot=button-group] > :not(:first-child, :last-child) > [data-slot=dropdown-menu-trigger]):is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])):is(:is(button, a).btn:not([data-size=inline])) {
+  border-top-width: 0px;
+}
+/* generated: button-group, end */
 
 /* generated: skeleton, start */
 /* From shadcn-nova/skeleton.json, sha256 cec415e661312afd6c5208d95ad816f88cba596fd50fc306dcf024c4787d8614. Do not edit. */
@@ -4485,6 +6310,20 @@
     :where([data-mikui-root] input.switch[role=switch]) { appearance: auto; }
     :where([data-mikui-root] input.switch[role=switch])::before { content: none; }
     :where([data-mikui-root] input.switch[role=switch]:focus-visible) {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+  }
+}
+
+/* A measured Button under reduced motion and forced colours, as the switch. */
+@layer mikui-defaults {
+  :where(:root[data-mikui-reduced-motion] .btn[data-size]) {
+    transition-property: none;
+  }
+  @media (forced-colors: active) {
+    :where(.btn[data-size]) { appearance: auto; }
+    :where(.btn[data-size]:focus-visible) {
       outline: 2px solid Highlight;
       outline-offset: 2px;
     }

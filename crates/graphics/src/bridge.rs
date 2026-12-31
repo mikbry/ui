@@ -307,6 +307,9 @@ pub struct WgpuRendererRegistry {
     pub(crate) held_thumb: std::cell::Cell<Option<NodeId>>,
     /// What moves from one scene to the next.
     pub(crate) transitions: std::cell::RefCell<crate::transitions::Transitions>,
+    /// A test makes every plain Button ask for a transition value.
+    #[cfg(test)]
+    pub(crate) motion_probe: std::cell::RefCell<Option<crate::transitions_cache_tests::Probe>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) spinner_rotation: f32,
     #[cfg(native_shell)]
@@ -429,6 +432,8 @@ impl WgpuRendererRegistry {
             device_pixel_ratio: 1.0,
             held_thumb: Default::default(),
             transitions: Default::default(),
+            #[cfg(test)]
+            motion_probe: Default::default(),
             #[cfg(native_shell)]
             animation_slots: Default::default(),
             painted_tooltips: Default::default(),
@@ -1439,7 +1444,11 @@ pub mod builtins {
                     blend_space: ctx.blend_space,
                 },
                 false,
-                props["panel_size"].is_string(),
+                props["panel_size"]
+                    .is_string()
+                    .then_some((false, ctx.current_foreground)),
+                crate::walker::button_open(ctx.tree, None, node.id),
+                false,
             );
             // With no idle border, or with the focus one, the fill stops
             // inside it.
@@ -1479,7 +1488,12 @@ pub mod builtins {
                     style.corner_radius,
                     crate::components::halo_color(
                         if props["panel_size"].is_string() {
-                            crate::walker::sized_focus_ring(ctx.theme, variant.as_str(), false)
+                            crate::walker::sized_focus_ring(
+                                ctx.theme,
+                                variant.as_str(),
+                                false,
+                                false,
+                            )
                         } else {
                             style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA)
                         },
@@ -1602,6 +1616,7 @@ pub mod builtins {
                     ctx,
                     node.id,
                     [&mut fill, &mut stroke_color, &mut label_color],
+                    false,
                 );
             }
             let corner_radii = CornerRadii::all(style.corner_radius);

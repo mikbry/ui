@@ -146,7 +146,7 @@ pub(crate) use button::DISABLED_ALPHA_FACTOR;
 // Crate-private: `walker::render_button` reuses the exact same disabled-dim
 // helper `components::button::button_with` applies (#506), instead of a
 // second, independently-drifting copy of the correction.
-pub(crate) use button::disabled_dim;
+pub(crate) use button::{disabled_dim, disabled_text};
 // Crate-private: `walker::render_button` resolves its border through this
 // instead of a bare `disabled_dim` call (#533) — see that function's own
 // doc for why the border needs its own, non-`slug`/`slug`-forked path.
@@ -173,8 +173,8 @@ pub use button::BlendSpace;
 // focus-ring halo with the exact same shape/alpha convention
 // `walker::render_button` already uses via `emit_focus_ring` (#480).
 pub(crate) use button::{
-    clipped_button_box, emit_focus_ring, emit_focus_ring_with_radii, emit_inset_focus_ring,
-    emit_ring, halo_color,
+    clipped_button_box, emit_focus_ring, emit_focus_ring_with_radii, emit_halo_of,
+    emit_inset_focus_ring, emit_ring, halo_color,
 };
 pub(crate) use button::{FOCUS_RING_HALO_ALPHA, FOCUS_RING_HALO_WIDTH_PX};
 pub use card::card;

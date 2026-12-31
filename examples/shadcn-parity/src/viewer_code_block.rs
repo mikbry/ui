@@ -70,13 +70,13 @@ fn tools(block: CodeBlock) -> CodeBlock {
             ),
     )
 }
+fn replay_button() -> Button {
+    Button::new("Replay")
+        .size(ButtonSize::Sm)
+        .variant(ButtonVariant::Outline)
+}
 fn replay(block: CodeBlock) -> CodeBlock {
-    block.action(
-        CodeAction::Replay,
-        Button::new("Replay")
-            .size(ButtonSize::Xs)
-            .variant(ButtonVariant::Ghost),
-    )
+    block.action(CodeAction::Replay, replay_button())
 }
 fn patch(source: &str) -> CodeBlock {
     CodeBlock::lines(source.lines().map(|line| {
@@ -563,7 +563,7 @@ fn ansi() -> View {
 
 fn streaming() -> View {
     column()
-        .child(replay(copy(
+        .child(copy(
             CodeBlock::highlighted(
                 r##"export function useDebounce<T>(value: T, delay = 300) {
   const [debounced, setDebounced] = React.useState(value)
@@ -579,7 +579,15 @@ fn streaming() -> View {
             )
             .title("hooks/use-debounce.ts")
             .line_numbers(1),
-        )))
+        ).action(
+            CodeAction::Replay,
+            replay_button().icon(
+                ButtonIconPosition::Start,
+                document(
+                    r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>"#,
+                ),
+            ),
+        ))
         .child(copy(CodeBlock::highlighted(
             r##"pnpm dlx shadcn@latest add code-block"##,
             "bash",

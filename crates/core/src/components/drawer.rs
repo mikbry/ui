@@ -172,12 +172,13 @@ impl Drawer {
                 },
             );
         }
-        tree.set_presentation(
+        super::button::set_owner_attributes(
+            tree,
             trigger,
-            ElementAttributes(vec![
+            vec![
                 ("data-slot", "drawer-trigger".into()),
                 ("aria-haspopup", "dialog".into()),
-            ]),
+            ],
         );
         let panel = tree.push_view(root, format!("hidden {}", style.panel))?;
         let space = style.spacing;
@@ -447,10 +448,8 @@ impl Drawer {
                     );
                 }
                 if *dismiss {
-                    tree.set_presentation(
-                        id,
-                        ElementAttributes(vec![("data-slot", "drawer-close".into())]),
-                    );
+                    let slot = vec![("data-slot", "drawer-close".into())];
+                    super::button::set_owner_attributes(tree, id, slot);
                     close.push(id);
                 }
             }

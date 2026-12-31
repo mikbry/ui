@@ -53,11 +53,18 @@ fn strings(value: &serde_json::Value, found: &mut Vec<String>) {
     }
 }
 
-/// Every component the viewer has examples for.
+/// Every component the viewer has examples for on this target.
 fn components() -> Vec<&'static str> {
+    let mut wasm_only = false;
     include_str!("viewer.rs")
         .lines()
-        .filter_map(|line| line.trim().split_once("\" => return "))
+        .map(str::trim)
+        .filter(|line| {
+            let skipped = wasm_only;
+            wasm_only = *line == "#[cfg(target_arch = \"wasm32\")]";
+            !skipped
+        })
+        .filter_map(|line| line.split_once("\" => return "))
         .map(|(id, _)| id.trim_start_matches('"'))
         .collect()
 }
@@ -67,7 +74,10 @@ fn labels(language: &str) -> BTreeSet<(&'static str, String)> {
     set_test_language(language);
     let mut found = BTreeSet::new();
     for component in components() {
-        let app = Mikui::new().child(super::viewer::content(component));
+        // The specimens of `button-specimens` lower a type of their own.
+        let app = Mikui::new()
+            .register::<super::viewer_button_specimens::Marked>()
+            .child(super::viewer::content(component));
         for node in app.tree().nodes() {
             let mut texts = Vec::new();
             match &node.kind {

@@ -1152,10 +1152,9 @@ fn render_node(
                     button.set_attribute("aria-description", &name)?;
                 }
                 content.set_attribute("aria-hidden", "true")?;
-                content.set_attribute("data-icon", "inline-end")?;
+                content.set_attribute("data-button-end", "")?;
                 let style = button.unchecked_ref::<web_sys::HtmlElement>().style();
-                style.set_property("--button-pad-end", &format!("{}px", end.padding))?;
-                style.remove_property("--button-width")?;
+                style.set_property("--mikui-button-end-padding", &format!("{}px", end.padding))?;
                 button.append_child(&content)?;
             }
             button
@@ -7229,11 +7228,12 @@ fn paint_button_content(
         element.set_attribute("aria-busy", "true")?;
     }
     let explicit_size = details.size.map(mikui_runtime::ButtonSize::as_str);
-    let metrics = mikui_style::button::sized(explicit_size, details.has_adornments());
+    let link = details.href.is_some();
+    let metrics = mikui_style::button::sized(explicit_size, details.has_adornments(), link);
     if let Some(metrics) = metrics {
         let size = explicit_size.unwrap_or("default");
         element.set_attribute("data-size", size)?;
-        apply_sized_button_style(element, b.variant, size, metrics, details)?;
+        apply_inline_button_style(element, b.variant, size, metrics, details)?;
     }
     // Adornments select a sized recipe even without an explicit size.
     let icon_size = metrics.map_or(0, |metrics| metrics.icon);
@@ -7268,7 +7268,9 @@ fn paint_button_content(
     Ok(())
 }
 
-fn apply_sized_button_style(
+/// The measured sizes take their look from the stylesheet. `inline` is not
+/// measured, so its element carries the values; another size has none of them.
+fn apply_inline_button_style(
     element: &Element,
     variant: ButtonVariant,
     size: &str,
@@ -7278,13 +7280,27 @@ fn apply_sized_button_style(
     use mikui_style::button;
 
     let style = element.unchecked_ref::<web_sys::HtmlElement>().style();
+    if size != "inline" {
+        for index in (0..style.length()).rev() {
+            let property = style.item(index);
+            if property.starts_with("--button-") && property != "--button-icon-size" {
+                style.remove_property(&property)?;
+            }
+        }
+        return Ok(());
+    }
     for (name, value) in [
         ("height", metrics.height as f32),
         ("font-size", metrics.font_size),
-        ("line-height", metrics.line_height),
         ("gap", metrics.gap as f32),
-        ("pad-start", metrics.padding_for(details.has_start()) as f32),
-        ("pad-end", metrics.padding_for(details.has_end()) as f32),
+        (
+            "pad-start",
+            metrics.padding_for(details.tightens_start()) as f32,
+        ),
+        (
+            "pad-end",
+            metrics.padding_for(details.tightens_end()) as f32,
+        ),
         ("border-width", metrics.border as f32),
         ("pressed-offset", button::ACTIVE_OFFSET as f32),
         ("focus-width", button::FOCUS_WIDTH as f32),
@@ -7292,51 +7308,62 @@ fn apply_sized_button_style(
     ] {
         style.set_property(&format!("--button-{name}"), &format!("{value}px"))?;
     }
+    // Without the property the rule's `line-height` is the surrounding one.
+    if let mikui_style::element::Inheritable::Own(height) = metrics.line_height {
+        style.set_property("--button-line-height", &format!("{height}px"))?;
+    } else {
+        style.remove_property("--button-line-height")?;
+    }
     style.set_property("--button-font-weight", &metrics.font_weight.to_string())?;
     style.set_property(
         "--button-disabled-opacity",
         &button::DISABLED_OPACITY.to_string(),
     )?;
-    if metrics.square {
-        style.set_property("--button-width", "var(--button-height)")?;
-    } else {
-        style.remove_property("--button-width")?;
-    }
-    if let Some(cap) = metrics.radius_cap {
-        style.set_property(
-            "--button-radius",
-            &format!("min(var(--radius-md, 6px), {cap}px)"),
-        )?;
-    } else {
-        style.remove_property("--button-radius")?;
-    }
-
-    let inline = size == "inline";
-    let decoration = if button::colors(variant.as_str(), false, inline).underline_on_hover {
+    let link = details.href.is_some();
+    let decoration = if button::colors(variant.as_str(), false, true, link).underline_on_hover {
         "underline"
     } else {
         "none"
     };
     style.set_property("--button-hover-decoration", decoration)?;
     for (scheme, dark) in [("light", false), ("dark", true)] {
-        let colors = button::colors(variant.as_str(), dark, inline);
+        let colors = button::colors(variant.as_str(), dark, true, link);
+        // These variables name the page's foreground where the colour is
+        // inherited.
+        let own = |paint: button::ButtonPaint| {
+            let text = match paint.text {
+                mikui_style::element::Inheritable::Own(color) => color,
+                mikui_style::element::Inheritable::Inherited => {
+                    mikui_style::recipe::Token::Foreground.into()
+                }
+            };
+            (paint.fill, text, paint.border)
+        };
+        let [idle, hover, expanded, expanded_hover] = [
+            colors.idle,
+            colors.hover,
+            colors.expanded,
+            colors.expanded_hover,
+        ]
+        .map(own);
         for (name, color) in [
-            ("fill", colors.idle.fill),
-            ("text", colors.idle.text),
-            ("border", colors.idle.border),
-            ("hover-fill", colors.hover.fill),
-            ("hover-text", colors.hover.text),
+            ("fill", idle.0),
+            ("text", idle.1),
+            ("border", idle.2),
+            ("hover-fill", hover.0),
+            ("hover-text", hover.1),
             ("focus-border", colors.focus_border),
             ("focus-ring", colors.focus_ring),
         ] {
             recipe::set_color(&style, &format!("--button-{scheme}-{name}"), color, dark)?;
         }
-        for (name, color) in [
-            ("expanded-fill", colors.expanded.map(|paint| paint.fill)),
-            ("expanded-text", colors.expanded.map(|paint| paint.text)),
-        ] {
+        // The stylesheet falls back to the idle and hover paint, so an open
+        // button says its own only where one of the two differs. It has one
+        // paint for both: the one at rest.
+        let differs = expanded != idle || expanded_hover != hover;
+        for (name, color) in [("expanded-fill", expanded.0), ("expanded-text", expanded.1)] {
             let property = format!("--button-{scheme}-{name}");
-            if let Some(color) = color {
+            if differs {
                 recipe::set_color(&style, &property, color, dark)?;
             } else {
                 style.remove_property(&property)?;
@@ -7366,7 +7393,13 @@ fn add_button_adornment(
         return Ok(());
     };
     adornment.set_attribute("aria-hidden", "true")?;
-    adornment.set_attribute("data-icon", placement)?;
+    // `data-icon` is what makes a side's padding smaller.
+    let attribute = if details.keep_text_padding && details.loading != Some(position) {
+        "data-button-icon"
+    } else {
+        "data-icon"
+    };
+    adornment.set_attribute(attribute, placement)?;
     element.append_child(&adornment)?;
     Ok(())
 }
@@ -8716,3 +8749,7 @@ mod tests {
             .all(|c| BASE64_ALPHABET.contains(&(c as u8))));
     }
 }
+
+#[cfg(all(test, target_arch = "wasm32"))]
+#[path = "render/button_style_tests.rs"]
+mod button_style_tests;

@@ -20,8 +20,8 @@ fn icon(node: &Node) -> bool {
 
 /// The side of a button sized as a square, such as an icon button.
 fn icon_side(button: &mikui_runtime::ButtonProps) -> Option<f32> {
-    let size = button.details.as_ref()?.size?;
-    let metrics = mikui_style::button::button(size.as_str());
+    let details = button.details.as_ref()?;
+    let metrics = mikui_style::button::button(details.size?.as_str(), details.href.is_some());
     metrics.square.then_some(metrics.height as f32)
 }
 
@@ -62,15 +62,18 @@ pub(super) fn layout(
             NodeKind::Button(button) => {
                 let size = match square_side(tree, child, viewport).or_else(|| icon_side(button)) {
                     Some(side) => Size::new(side, side),
-                    None => {
-                        let label = measure.measure_text(
-                            &button.label,
-                            TextVariant::Label,
-                            &child.resolved,
-                            None,
-                        );
-                        Size::new(label.size.width + 16.0, 24.0)
-                    }
+                    None => measure.input_group_action(tree, child).map_or_else(
+                        || {
+                            let label = measure.measure_text(
+                                &button.label,
+                                TextVariant::Label,
+                                &child.resolved,
+                                None,
+                            );
+                            Size::new(label.size.width + 16.0, 24.0)
+                        },
+                        |own| own.size,
+                    ),
                 };
                 ComputedNode::leaf(size)
             }

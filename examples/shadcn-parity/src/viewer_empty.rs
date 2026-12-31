@@ -53,12 +53,15 @@ fn icon(paths: &str) -> Icon {
     Icon::from_document(document(paths), IconLabel::Decorative)
 }
 
-fn projects(copy: &ProjectsCopy, arrow: &str) -> Empty {
-    let details = with_icon(
+fn projects(copy: &ProjectsCopy, arrow: &str, keep_padding: bool) -> Empty {
+    let mut details = with_icon(
         Button::new(copy.learn_more).link("#"),
         ButtonIconPosition::End,
         arrow,
     );
+    if keep_padding {
+        details = details.keep_text_padding();
+    }
     Empty::new(copy.title)
         .icon(icon(FOLDER_CODE))
         .description(copy.description)
@@ -76,7 +79,7 @@ fn projects(copy: &ProjectsCopy, arrow: &str) -> Empty {
 }
 
 fn demo() -> Empty {
-    projects(&ENGLISH, ARROW_UP_RIGHT)
+    projects(&ENGLISH, ARROW_UP_RIGHT, true)
 }
 
 fn outline() -> Empty {
@@ -127,11 +130,14 @@ fn avatar_group() -> Empty {
                 .avatar(portrait(EVILRABBIT, "@evilrabbit", "ER")),
         )
         .description("Invite your team to collaborate on this project.")
-        .action(with_icon(
-            button("Invite Members", ButtonVariant::Primary, ButtonSize::Sm),
-            ButtonIconPosition::Start,
-            PLUS,
-        ))
+        .action(
+            with_icon(
+                button("Invite Members", ButtonVariant::Primary, ButtonSize::Sm),
+                ButtonIconPosition::Start,
+                PLUS,
+            )
+            .keep_text_padding(),
+        )
 }
 
 fn input_group() -> Empty {
@@ -154,7 +160,7 @@ fn rtl() -> View {
             "he" => (&HEBREW, RTL_ARROW),
             _ => (&ENGLISH, ARROW_UP_RIGHT),
         };
-        View::new().child(projects(copy, arrow))
+        View::new().child(projects(copy, arrow, false))
     })
 }
 

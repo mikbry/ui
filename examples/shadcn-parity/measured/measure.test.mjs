@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
 import { generate } from './generate.mjs';
 import { STATES, boxes, cellValues, drive, expand, round } from './measure.mjs';
+import { apart, bytes, fadedBorder } from './verify-canvas.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const temporary = mkdtempSync(join(tmpdir(), 'mikui-measured-'));
@@ -130,6 +131,46 @@ together('a keyframe the reference does not set is stored as the own value', asy
   assert.match(css, /0% \{ opacity: calc\(var\(--mikui-node-opacity, 1\) \* 1\);/);
   assert.match(css, /50% \{ opacity: calc\(var\(--mikui-node-opacity, 1\) \* 0\.2\);/);
   assert.doesNotMatch(css, /100% \{/);
+});
+
+together('what is inherited, mixed or unequal by side is said so, and held back until it is rendered', async () => {
+  const { specs, data, tool, editSpec } = await open('tile');
+  const root = data.parts['tile/root'];
+  const style = (tone, place) => expand(root)
+    .find(([key]) => key.startsWith('theme=light,dir=ltr') && key.includes(`tone=${tone},place=${place}`))[1].style;
+  assert.equal(style('plain', 'upper').color, 'inherit');
+  assert.equal(style('loud', 'upper').color.token, '--wash');
+  const { mix, share, space } = style('loud', 'upper')['background-color'];
+  assert.deepEqual([mix, share, space], [['--wash', '--ink'], 0.2, 'oklch']);
+
+  const output = stylesheetFor('tile');
+  const sheetOf = files => files.get('crates/web/styles.css');
+  const excluded = { display: 'box type', 'text-decoration': 'says the line again',
+    '-webkit-text-decorations-in-effect': 'says the line again',
+    ...Object.fromEntries(['-webkit-text-fill-color', '-webkit-text-stroke-color', 'caret-color', 'column-rule-color',
+      'outline-color', 'row-rule-color', 'text-decoration-color', 'text-emphasis-color']
+      .map(name => [name, 'follows the text colour'])),
+    ...Object.fromEntries(['top', 'right', 'bottom', 'left', 'block-start', 'block-end', 'inline-start', 'inline-end']
+      .map(side => [`border-${side}-style`, 'a solid line'])) };
+  editSpec('tile', spec => Object.assign(spec.webOnly, { position: 'lets the z-index work' }));
+  editSpec('tile', spec => Object.assign(spec.excluded, excluded));
+  assert.equal((await tool('tile')).status, 0);
+  const files = generate(specs, output);
+  const rust = files.get('crates/style/src/measured/acme/tile.rs');
+  assert.match(rust, /Inheritable::Inherited/);
+  assert.match(rust, /Color::Mix\(Token::Wash, Token::Ink, 0\.2\)/);
+  assert.match(rust, /ROOT_RADIUS|fn root_radius/);
+  assert.match(rust, /Corners \{/);
+  assert.match(rust, /fn root_border_width\([^)]*\) -> Edges/);
+  assert.match(rust, /fn root_z_index\([^)]*\) -> Option<i32>/);
+  assert.match(rust, /MARK_RADIUS_SOURCE: Option<ScaledRadius> = Some\(ScaledRadius \{\s+factor: 0\.5,\s+max: Some\(6\.0\)/);
+  // Nothing is written for a component that no renderer draws yet.
+  assert.equal(sheetOf(files), '/* generated: tile, start */\n/* generated: tile, end */\n');
+  editSpec('tile', spec => { spec.rendered = true; });
+  const css = sheetOf(generate(specs, output));
+  assert.match(css, /color: inherit;/);
+  assert.match(css, /color-mix\(in oklch, var\(--wash, [^;]+\), var\(--ink, [^;]+\) 20%\)/);
+  assert.match(css, /\.tile > b:is\(\[data-tone=loud\] > \*\)/);
 });
 
 together('a property nothing explains fails until it is excluded with a reason', async () => {
@@ -594,4 +635,17 @@ together('a panel that never opens, or a press that would not open one, is an er
 
 suite('the measured values', { concurrency: true }, () => {
   for (const [name, run] of cases) test(name, run);
+});
+
+test('a faded border is held to what its CSS says where the browser rounds twice', () => {
+  const white = [1, 1, 1], border = 'red';
+  const colors = new Map([['red', [231 / 255, 0, 11 / 255, 1]], ['thin', [1, 0, 0, 0.2]]]);
+  const style = { opacity: '0.5', 'border-top-color': border };
+  const css = fadedBorder(style, colors, white);
+  assert.equal(bytes(css), '243 128 133');
+  // The software browser's own pixel, and one that would be wrong.
+  assert.equal(apart(css, [242 / 255, 126 / 255, 132 / 255]), 2);
+  assert.ok(apart(css, [240 / 255, 124 / 255, 130 / 255]) > 2);
+  assert.equal(fadedBorder({ ...style, opacity: '1' }, colors, white), undefined);
+  assert.equal(fadedBorder({ ...style, 'border-top-color': 'thin' }, colors, white), undefined);
 });

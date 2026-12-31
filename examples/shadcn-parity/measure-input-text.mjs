@@ -176,7 +176,7 @@ export async function waitForPaneReload(cdp, previousOrigin, language) {
 // `withPage(cdp)` a live CDP session to drive before teardown.
 // `scale` is the screen's own, so that boxes are placed as on such a screen: an
 // emulated one puts them on whole CSS pixels.
-export async function withPage(url, withPageFn, { coldStart = false, scrollbars = false, scale = 1, args = [] } = {}) {
+export async function withPage(url, withPageFn, { coldStart = false, scrollbars = false, scale = 1, args = [], before } = {}) {
   const browser = await startBrowser({
     chrome: chromeBinary(),
     args: [
@@ -197,6 +197,8 @@ export async function withPage(url, withPageFn, { coldStart = false, scrollbars 
   try {
     // Says when the page crashes.
     await raceTimeout(cdp.send('Inspector.enable'), REAL_WAIT_MS, 'the empty page does not answer');
+    // What the page has to find when it loads, so that it loads only once.
+    await before?.(cdp);
     const { errorText } = await raceTimeout(cdp.send('Page.navigate', { url }), REAL_WAIT_MS, `${url}: navigation timed out`);
     if (errorText) throw new Error(`${url}: ${errorText}`);
     let state = null;

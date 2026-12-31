@@ -59,7 +59,7 @@ the pinned revision.
 
 Button covers the [15 Base UI examples](https://ui.shadcn.com/docs/components/base/button)
 in documentation order. The middle pane uses [pinned Base Nova recipes](viewer-reference/README.md).
-Mik/ui uses one [shared Button example](src/viewer_button.rs) for DOM and WebGPU.
+Mik/ui uses [one set of Button examples](src/viewer_button_examples.rs) for DOM and WebGPU.
 Try More Options, the Label As submenu, and the RTL language picker.
 In WebGPU, the ellipsis opens a canvas-rendered command menu. Choose
 Label As with the arrow keys or pointer. Escape returns to the parent menu
@@ -169,7 +169,7 @@ script, arguments, environment and measured time. After `./build.sh`:
 node examples/shadcn-parity/run-checks.mjs                  # every check
 node examples/shadcn-parity/run-checks.mjs dialog drawer    # by name
 node examples/shadcn-parity/run-checks.mjs --list           # the names
-node examples/shadcn-parity/run-checks.mjs --part 2/8       # one CI part
+node examples/shadcn-parity/run-checks.mjs --part 2/10      # one CI part
 node examples/shadcn-parity/run-checks.mjs --budget-minutes 20  # stops then; what is left counts as failed
 ```
 
@@ -747,7 +747,8 @@ reference takes half the text colour: no public API sets it.
 
 A measured component takes its style values from the pinned reference instead
 of from hand. Skeleton, Switch, Select, the choice card of a Switch or
-Checkbox and Slider are measured. A viewer example that uses one needs no stand-in entry, and
+Checkbox and Slider are measured. Button is measured, and only the DOM is drawn
+from its generated rules. A viewer example that uses one needs no stand-in entry, and
 `src/viewer_stand_ins.rs` reports an example that mounts fewer switches than its
 reference does, or a native Select where its reference has a Select with a list. `Toggle` without `pressed` is the same control as `Switch`.
 [`measured/`](measured) holds one folder per design system:
@@ -771,7 +772,8 @@ To add a component, after `./build.sh`:
    still written by hand. Until then the spec has `"rendered": false`, and
    `verify.mjs` says that it does not verify the component.
 4. `node measured/verify.mjs <component>` compares both panes with the data.
-   CI runs it in five jobs, with `--part 1/5` to `--part 5/5`.
+   CI runs it in five jobs, with `--part 1/5` to `--part 5/5`, and measures the
+   reference twice in the three parts of `shadcn-parity-reference`.
 
 States are rest, hover, keyboard focus, focus with hover, and pressed, which is
 left out when it shows nothing hover does not. They are reached with real
@@ -796,6 +798,10 @@ order does not matter.
 A spec with `verify`, as Switch and the choice card have, is checked instead in
 every stored state on its specimens page: computed styles and boxes in DOM, and
 in WebGPU what the painter was given, a few pixels and, for the card, its texts.
+The four Button specs (`button`, `button-size`, `button-link` and
+`button-link-size`) share one page and name the DOM only, so their WebGPU side is
+not checked yet. `verify.mjs` does not yet read a stored `inherit` or `mix`
+value: such a cell is reported as a difference.
 
 For a spec without it, `verify.mjs` does not cover: states other than rest, boxes
 and layout (each component's `verify-*.mjs` does that), anything the WebGPU
@@ -837,6 +843,14 @@ verify-invalid.mjs ink dark` fails: text on the dark theme's canvas is 2 to 5 %
 heavier than the reference's, as the coverage curve assumes a page of 23/255 and
 this one is 10/255.
 
+`node verify-button-mix.mjs <light|dark> <ltr|rtl> [i/n]` compares a Button in a
+Field, a Button Group and an Input Group with the reference at rest, hover and
+keyboard focus: the pixels around it and its Input Group, and the label's colour,
+in the DOM and on the canvas. It leaves out the points that a disabled or invalid
+Input of a Field paints itself. Where the ring of an invalid or focused Button
+lies on its neighbour, the canvas is drawn directly. `i/n` takes the i-th of n
+runs of specimens. CI runs all four, each in two slices, as blocking checks.
+
 `node verify-select.mjs` checks the viewer's pages. On the seven Select
 examples, at 320 and 840 px in light and dark, the DOM and WebGPU panes must
 have the reference pane's closed trigger and, after each step, its open list:
@@ -866,7 +880,25 @@ it fades shape by shape there. Drawn directly that looks as the reference's
 group does; blended in linear light, the partly covered pixels of its text fade
 more slowly. A disabled Switch changed from code fades but is not compared, as
 the canvas page cannot disable one. A change of theme is painted at once.
+Arguments name the parts to run; `part:i/n` takes every n-th case of a part
+that compares a group, from the i-th.
 
+- `inheritable` gives each listed property a value to set on the parent alone:
+  where the part follows it, the cell says `inherit`, and Rust says
+  `Inheritable::Inherited`.
+- A colour that is a mix of two variables is stored with both and the share.
+- `on` on a part replaces selectors of the spec's `on`, for a part inside the
+  element that carries them.
+- `sources` on a part, with `radius`, also writes the factor and cap of the
+  theme's radius to Rust.
+- `"rendered": false` also keeps the DOM rules out of the stylesheet: they are
+  built, and not written.
+- `"panels": true` also scopes the DOM rules to what holds parts outside the
+  root: a dialog, a drawer, a sheet, a toast viewport or a hover card.
+- `"combines"` lists the axes whose values one element can carry together, as an
+  icon at each end. A property then follows the presence of one value at most.
+- `"inert"` is a selector for elements that hover and press do not apply to, as
+  a disabled link: the reference has no such state. They look as at rest.
 - A panel drawn in a portal: `open` names what to press and the panel that
   appears, and `when` the combinations that have it open (`park` moves the
   pointer away). Each instance and state is opened afresh with the pointer and
@@ -894,6 +926,47 @@ the canvas page cannot disable one. A change of theme is painted at once.
 
 With `alignItemWithTrigger` off the reference shows no scroll arrows: the panel
 itself scrolls.
+
+### Button
+
+Five specs on one specimens page, so that no property is a full cross product.
+`button` holds the look of each variant and state, `button-size` the measures of
+each size, and `button-group` the corners, border widths and drawing order
+inside a Button Group. A few sizes measured under other variants agreed with the
+first two combined.
+
+`button-link` and `button-link-size` hold the same for a link drawn as a button:
+`<a className={buttonVariants(...)}>`, whose classes are not merged, so the
+stylesheet's order decides between two that conflict. Such a link has a 16 px
+icon at every size, the theme's full radius and a line height of 18.29 px at
+`sm`; in light an `outline` link has no border colour, and a focused
+`destructive` one takes the ordinary ring. A link has no disabled state. They
+are specs of their own because a part has one DOM target element, and a link has
+no disabled and no group axis. A button with a link target takes these values; a
+pagination link is a merged Button and keeps the button's.
+
+The DOM draws a sized Button from the generated rules of the four specs other
+than `button-group`, which are in `styles.css` under
+`.btn[data-size]:not([data-size=inline])`: a button without a size keeps the
+theme's own metrics. `inline` has no counterpart in the reference, so the
+element carries its values, from `mikui_style::button`, as variables. The other
+renderers take every value through that module.
+
+In a Button Group, `button-size` and `button-group` both give a radius and
+border widths, at equal specificity: `button-group` wins, so its rules come
+after. An only child has the theme's full radius at every size. The other
+places were measured at the default size; that a smaller size has the full
+radius there too is read from the classes.
+
+What the reference does:
+
+- Outline and ghost set no text colour at rest.
+- A held press moves a button down 1 px, except one with a popup.
+- A disabled button takes no pointer.
+- The fill ends inside the border (`background-clip: padding-box`), so the
+  transparent border of most variants shows the page.
+- Button Group has no right to left variation: its corners are physical, so in
+  a right to left page the first button is rounded on its left, inner side.
 
 ### Slider
 

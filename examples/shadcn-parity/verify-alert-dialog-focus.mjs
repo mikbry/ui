@@ -9,7 +9,7 @@
 // Run `./build.sh` first.
 import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
-import {CANVAS_BACKDROP, trackMessagePaint} from './canvas-paint.mjs';
+import {CANVAS_BACKDROP, CANVAS_STILL, trackMessagePaint} from './canvas-paint.mjs';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
 import {resize} from './modal-parity.mjs';
 
@@ -22,7 +22,7 @@ async function until(read, label, timeout = 10000) {
     if (value) return value;
     await delay(30);
   } while (Date.now() < deadline);
-  assert.fail(`timed out: ${label}`);
+  assert.fail(`timed out: ${typeof label === 'function' ? label() : label}`);
 }
 
 function input(cdp) {
@@ -131,17 +131,21 @@ function canvas() {
       const {x, y, width, height} = await inWindow(control);
       const strips = [[x - 3, y, 2, height], [x + width + 1, y, 2, height],
         [x, y - 3, width, 2], [x, y + height + 1, width, 2]];
-      let previous;
+      // A Button's hover and ring move; two reads could agree before they start.
+      await read(CANVAS_STILL);
+      // A slow adapter draws late; the 10 s below are for the reads alone.
+      await read('messagePaintDone()');
+      let previous, failure;
       return until(async () => {
         const pixels = await read(`Promise.all(${JSON.stringify(strips)}.map(strip =>
           readMessagePaint(...strip).then(image => [...image.data]))).then(all => JSON.stringify(all))`)
-          .catch(() => null);
+          .catch(error => { failure = error.message; return null; });
         // Two equal reads apart in time: a ring that fades in has arrived.
         if (pixels && pixels === previous) return pixels;
         previous = pixels;
         await delay(60);
         return null;
-      }, 'steady pixels');
+      }, () => `steady pixels${failure ? `, last failed read: ${failure}` : ''}`);
     };
     // Each control's surroundings while something else has the focus.
     const bare = new Map();

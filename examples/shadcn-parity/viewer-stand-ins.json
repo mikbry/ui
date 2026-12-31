@@ -9,9 +9,6 @@
     "bubble/reactions": [
       {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
     ],
-    "button/button-group": [
-      {"part": "Button Group around three groups", "shown": "a plain View", "missing": "a Button Group that takes other groups", "renderers": ["dom", "webgpu"]}
-    ],
     "carousel/demo": [
       {"part": "Card content", "shown": "an Aspect Ratio placed in the Card itself", "missing": "a Card content with an aspect ratio", "renderers": ["dom", "webgpu"]}
     ],

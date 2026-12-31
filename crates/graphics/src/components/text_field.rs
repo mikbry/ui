@@ -359,7 +359,7 @@ pub(crate) fn text_field_with_edges(
         scene.pop_clip();
     }
     // Value, caret, selection, underline and placeholder all go by this.
-    let text_rect = field_text_rect(rect, &style, text_system, font_id, device_pixel_ratio);
+    let text_rect = field_text_rect(chrome, &style, text_system, font_id, device_pixel_ratio);
     let text_style = TextStyle {
         align: TextAlign::Start,
         color: style.text_color,

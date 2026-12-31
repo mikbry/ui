@@ -28,6 +28,7 @@ export const GATES = {
   'shadcn-parity-build': code,
   'shadcn-parity-browser': code,
   'shadcn-parity-measured': code,
+  'shadcn-parity-reference': code,
   'shadcn-parity-compare': code,
   'shadcn-parity-compare-table': code,
   'shadcn-parity-lock': code,
