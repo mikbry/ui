@@ -2258,7 +2258,9 @@
   border-radius: calc(var(--radius, 10px) - 5px);
   font: inherit;
   white-space: nowrap;
-  transition: background-color 150ms, color 150ms, box-shadow 150ms;
+  /* Else the outline of the focus fades in from the text's colour. */
+  outline-color: transparent;
+  transition: all 150ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 /* An invalid action keeps the Button's own border and ring. */
 .input-group > div > button.btn:not([aria-invalid="true"]) {
