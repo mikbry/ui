@@ -10981,6 +10981,8 @@ fn map_text_variant(v: TextVariant) -> ThemeTextVariant {
 
 #[cfg(test)]
 pub(crate) use tests::walk as test_walk;
+#[cfg(test)]
+pub(crate) use tests::walk_themed as test_walk_themed;
 
 #[cfg(all(test, feature = "slug", feature = "gpu-tests"))]
 pub(crate) use icon::tests::status_circle_scene;
@@ -11024,11 +11026,19 @@ mod tests {
     /// exercise viewport-width-dependent resolution (`WgpuTheme::
     /// input_for_viewport`).
     fn walk_with_viewport(core: &CoreMikui, viewport: Size) -> WalkOutput {
+        walk_in(core, viewport, WgpuTheme::default())
+    }
+
+    pub(crate) fn walk_themed(core: &CoreMikui, theme: WgpuTheme) -> WalkOutput {
+        walk_in(core, Size::new(800.0, 600.0), theme)
+    }
+
+    fn walk_in(core: &CoreMikui, viewport: Size, theme: WgpuTheme) -> WalkOutput {
         let registry = WgpuRendererRegistry::with_defaults();
         let text_system = BitmapTextSystem::new();
         let options = WalkOptions {
             viewport,
-            theme: WgpuTheme::default(),
+            theme,
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,

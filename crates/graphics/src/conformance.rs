@@ -349,8 +349,8 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
             // offscreen-layer disabled path — this CPU-only, GPU-free
             // conformance snapshot has no layer compositor to run and
             // intentionally keeps reporting the dimmed formula
-            // unconditionally (see this module's own doc comment), so
-            // those three are discarded here.
+            // unconditionally (see this module's own doc comment). Of the
+            // three, only the border's is read, for a sized button.
             let sized = match ctx.tree.get(node.id).map(|node| &node.kind) {
                 Some(NodeKind::Button(button)) => button.details.as_deref().and_then(|d| {
                     let size = d.size.map(mikui_runtime::ButtonSize::as_str);
@@ -366,7 +366,7 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
             let open = button_open(ctx.tree, None, node.id);
             let invalid = matches!(ctx.tree.get(node.id).map(|node| &node.kind),
                 Some(NodeKind::Button(button)) if button_invalid(ctx.tree, node.id, button));
-            let (style, fill, mut border, text, base_fill, ..) = button_colors(
+            let (style, fill, mut border, text, base_fill, base_stroke, _) = button_colors(
                 ctx.theme,
                 theme_variant,
                 ButtonSize::Default,
@@ -384,6 +384,12 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
                 open,
                 invalid,
             );
+            // A sized button's fill stops inside a translucent border, so a
+            // disabled one is faded over the page alone.
+            if *disabled && sized.is_some() && base_stroke.a < 1.0 {
+                let space = ctx.interaction.blend_space;
+                border = disabled_dim(base_stroke, saved_background, saved_background, space);
+            }
             // The border of an invalid button lies over its ring where the fill
             // is opaque. A segment of a Button Group keeps its own.
             let joined = ctx.tree.get(node.id).is_some_and(|node| {
@@ -668,6 +674,32 @@ mod tests {
             "a disabled Button's fill must be dimmed against the tracked ambient backdrop, \
              the same as render_button's own disabled_dim branch"
         );
+    }
+
+    #[test]
+    fn conformance_snapshot_has_the_border_a_dark_outline_button_is_painted_with() {
+        let (theme, text) = (WgpuTheme::dark(), BitmapTextSystem::new());
+        let size = LayoutSize::new(800.0, 600.0);
+        for disabled in [false, true] {
+            let button = Button::new("Go").size(mikui_core::components::ButtonSize::Sm);
+            let button = button.variant(mikui_runtime::ButtonVariant::Outline);
+            let app = Mikui::new().child(button.disabled(disabled));
+            let painted = crate::walker::test_walk_themed(&app, theme).scene;
+            let border = painted.primitives.iter().find_map(|p| match p {
+                crate::types::Primitive::Quad(quad) => quad.stroke.map(|s| to_rgba(s.color)),
+                _ => None,
+            });
+            let measure = headless_measure(&theme, &text);
+            let mut snapshot = conformance_snapshot(app.tree(), size, &measure, Default::default());
+            let mut reported = None;
+            snapshot.for_each_node_mut(&mut |node| {
+                if let KindSnapshot::Button { .. } = node.kind {
+                    reported = node.theme.and_then(|theme| theme.border);
+                }
+            });
+            assert!(border.is_some());
+            assert_eq!(reported, border, "disabled={disabled}");
+        }
     }
 
     #[test]
