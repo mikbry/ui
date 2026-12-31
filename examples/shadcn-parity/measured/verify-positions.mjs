@@ -15,6 +15,7 @@ const NEAR = 0.5;
 // Runs in the page.
 function read(parts) {
   const rect = element => {
+    if (!element) return null;
     const { x, y, width, height } = element.getBoundingClientRect();
     return { x, y, width, height };
   };
@@ -45,8 +46,9 @@ export async function verifyPositions(system, folder, { data, parts, painted, ex
   const names = Object.keys(parts);
   const relative = found => {
     const origin = found[names[0]];
-    return names.flatMap(name => [found[name]].flat().map((box, i) => [`${name}${Array.isArray(found[name]) ? ` ${i}` : ''}`,
-      { x: box.x - origin.x, y: box.y - origin.y, width: box.width, height: box.height }]));
+    // A part that is not there is null.
+    return new Map(names.flatMap(name => [found[name]].flat().map((box, i) => [`${name}${Array.isArray(found[name]) ? ` ${i}` : ''}`,
+      box && origin && { x: box.x - origin.x, y: box.y - origin.y, width: box.width, height: box.height }])));
   };
   const differences = [];
   let compared = 0;
@@ -75,15 +77,16 @@ export async function verifyPositions(system, folder, { data, parts, painted, ex
         const ours = relative(renderer === 'dom' ? await evaluate(cdp, `(${read})(${JSON.stringify(parts)})`)
           : await evaluate(cdp, `(async () => (${readPainted})(${CANVAS_API}, ${JSON.stringify(painted)}, ${JSON.stringify(names)}))()`, { awaitPromise: true }));
         const theirs = relative(one);
-        const at = `${one.values} ${one.orientation} ${one.width ?? one.height} ${dir}`;
+        const at = [...config.query.filter(key => key in one).map(key => `${key}=${one[key]}`), dir].join(' ');
         compared++;
-        if (ours.length !== theirs.length) differences.push(`${at}: expected ${theirs.length} parts, found ${ours.length}`);
-        theirs.forEach(([name, want], i) => {
-          const found = ours[i]?.[1];
-          if (found && Object.keys(want).some(side => !(Math.abs(want[side] - found[side]) <= NEAR))) {
-            differences.push(`${at} ${name}: expected ${JSON.stringify(want)}, found ${JSON.stringify(found)}`);
+        // Absent on both sides is no difference; on one side it is.
+        for (const name of new Set([...theirs.keys(), ...ours.keys()])) {
+          const want = theirs.get(name), found = ours.get(name);
+          if (!want && !found) continue;
+          if (!want || !found || Object.keys(want).some(side => !(Math.abs(want[side] - found[side]) <= NEAR))) {
+            differences.push(`${at} ${name}: expected ${JSON.stringify(want ?? null)}, found ${JSON.stringify(found ?? null)}`);
           }
-        });
+        }
       }
     }));
   }));

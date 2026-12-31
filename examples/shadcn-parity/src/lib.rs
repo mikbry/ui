@@ -46,6 +46,8 @@ mod viewer_calendar;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_card;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_card_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_carousel;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_chart;
@@ -1455,6 +1457,10 @@ mod web {
                 super::viewer_select_specimens::mount(false)?;
             } else if id == "select-placed" {
                 super::viewer_select_specimens::mount(true)?;
+            } else if id == "card-specimens" {
+                super::viewer_card_specimens::mount(false)?;
+            } else if id == "card-placed" {
+                super::viewer_card_specimens::mount(true)?;
             } else if id == "slider-specimens" {
                 super::viewer_slider_specimens::mount(false)?;
             } else if id == "slider-placed" {

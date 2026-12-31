@@ -1,5 +1,5 @@
 /* Button chrome for the mikui-web pane. `mikui_web::DEFAULT_COMPONENT_CSS`
-   (injected by src/lib.rs's `start()`) only ships Card fill/radius/ring/
+   (injected by src/lib.rs's `start()`) only ships Card fill/radius/ring
    and disabled-button opacity — no `.btn` sizing, color or focus
    ring at all (crates/web/styles.css). This file is this example's own
    recipe, hand-matched to the pinned shadcn/ui Button

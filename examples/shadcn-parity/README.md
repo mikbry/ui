@@ -942,6 +942,13 @@ What the reference does:
 - A Slider whose box is resized keeps its thumbs at the percentages of the old
   size, up to 2 px off, until its value changes. Ours are placed again.
 
+### Card
+
+The DOM draws the composed Card from the measured values. `node measured/verify.mjs card`
+compares its parts' styles on every combination and their places on each sized Card.
+A Card with only children has the surface and no box of its own. As in the reference,
+a title alone beside an action keeps the 4 px gap of the missing description.
+
 ## Capture fixture
 
 A runnable, side-by-side comparison of the production `mikui-web` DOM

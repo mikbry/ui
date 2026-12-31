@@ -27,6 +27,22 @@
   "states": [
     "rest"
   ],
+  "verify": {
+    "renderers": ["dom"],
+    "control": "{specimen} .card[data-slot=card]",
+    "positions": {
+      "data": "card-positions",
+      "parts": {
+        "card/root": "[data-placed] [data-slot=card]",
+        "card/header": "[data-placed] [data-slot=card-header]",
+        "card/title": "[data-placed] [data-slot=card-title]",
+        "card/description": "[data-placed] [data-slot=card-description]",
+        "card/action": "[data-placed] [data-slot=card-action]",
+        "card/content": "[data-placed] [data-slot=card-content]",
+        "card/footer": "[data-placed] [data-slot=card-footer]"
+      }
+    }
+  },
   "parts": {
     "card/root": {
       "selector": "{specimen} [data-slot=card]",
@@ -53,11 +69,14 @@
         "height": "written inline by the specimen: the size and fit of its image are the caller's",
         "inline-size": "written inline by the specimen: the size and fit of its image are the caller's",
         "block-size": "written inline by the specimen: the size and fit of its image are the caller's",
-        "object-fit": "written inline by the specimen: the size and fit of its image are the caller's"
+        "object-fit": "written inline by the specimen: the size and fit of its image are the caller's",
+        "aspect-ratio": "our renderer writes an image's size as width and height attributes, which give it this ratio; the specimen sizes both sides"
       },
       "keep": {
         "border-top-left-radius": "the Card rounds its first image, which reaches a bare one in its place too",
-        "border-top-right-radius": "the Card rounds its first image, which reaches a bare one in its place too"
+        "border-top-right-radius": "the Card rounds its first image, which reaches a bare one in its place too",
+        "border-bottom-left-radius": "square, as a bare image is in the reference; our own image recipe rounds it",
+        "border-bottom-right-radius": "square, as a bare image is in the reference; our own image recipe rounds it"
       }
     },
     "card/header": {
@@ -106,7 +125,8 @@
         "justify-self": "the action is an item of the header's flex row, which our own classes place",
         "grid-column-start": "the action is an item of the header's flex row, which our own classes place",
         "grid-row-start": "the action is an item of the header's flex row, which our own classes place",
-        "grid-row-end": "the action is an item of the header's flex row, which our own classes place"
+        "grid-row-end": "the action is an item of the header's flex row, which our own classes place",
+        "flex-shrink": "our own classes keep the action at its content's width; the same place wherever the action fits, which the measured positions hold"
       },
       "when": {
         "action": "true"
@@ -117,6 +137,10 @@
       "web": ".card[data-slot=card] [data-slot=card-content]",
       "target": {
         "tag": "div"
+      },
+      "instance": {
+        "display": "the content is a flex column of our own classes, so that a caller's gap spaces its children",
+        "flex-direction": "the content is a flex column of our own classes, so that a caller's gap spaces its children"
       }
     },
     "card/footer": {

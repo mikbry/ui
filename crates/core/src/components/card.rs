@@ -422,9 +422,16 @@ impl LowerToTree for Card {
                     };
                     slot(tree, header_id, "card-header");
                     tree.set_presentation(header_id, mikui_style::element::SectionInset::Inline);
+                    // The reference's action also spans the description's row,
+                    // whose gap stays when that row is empty.
+                    let row = if header.action.is_some() && header.description.is_empty() {
+                        " pb-1"
+                    } else {
+                        ""
+                    };
                     let mut copy =
                         View::new()
-                            .class(format!("{width} flex flex-col gap-1"))
+                            .class(format!("{width} flex flex-col gap-1{row}"))
                             .child(Text::new(&header.title).class(format!(
                                 "card-title {title_class} leading-snug font-medium"
                             )));
@@ -728,6 +735,25 @@ mod tests {
         match footer {
             Some(class) => composed.footer(CardFooter::new().class(class)),
             None => composed,
+        }
+    }
+
+    #[test]
+    fn a_title_alone_beside_an_action_keeps_the_descriptions_row_gap() {
+        for size in [CardSize::Default, CardSize::Sm] {
+            for (action, description) in [(false, ""), (false, "b"), (true, ""), (true, "b")] {
+                let mut header = CardHeader::new("a", description);
+                if action {
+                    header = header.action(Text::new("act"));
+                }
+                let app = Mikui::new().child(Card::new().size(size).heading(header));
+                let tree = app.tree();
+                let title = tree.get(part(tree, "card-title")).unwrap();
+                let copy = tree.get(title.parent.unwrap()).unwrap();
+                let style = copy.class.parse().unwrap();
+                let expected = (action && description.is_empty()).then_some(1);
+                assert_eq!(style.padding_bottom, expected, "{action} {description:?}");
+            }
         }
     }
 
