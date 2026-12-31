@@ -1,8 +1,9 @@
 //! A finger on the content of a Scroll Area. What it pans is asked from
-//! [`crate::scroll_input`]. A finger presses no control here, so a pan has
-//! nothing to take back.
+//! [`crate::scroll_input`]. A finger presses a control only once it is lifted, see
+//! [`super::touch_tap`], so a pan has nothing to take back.
 
 use mikui_runtime::NodeId;
+#[cfg(winit_shell)]
 use winit::event::WindowEvent;
 
 use super::WgpuApp;
@@ -15,18 +16,20 @@ pub(super) type FingerPan = ((DeviceId, u64), Pan);
 
 impl WgpuApp {
     /// Returns whether the event is of a finger that pans.
-    pub(super) fn route_touch_pan(&mut self, event: &WindowEvent) -> bool {
+    #[cfg(winit_shell)]
+    pub(super) fn route_touch(&mut self, event: &WindowEvent) -> bool {
         match event {
-            WindowEvent::Touch(touch) => self.touch_to_pan(touch),
+            WindowEvent::Touch(touch) => self.route_finger(touch),
             WindowEvent::Focused(false) => {
                 self.touch_pan = None;
+                self.drop_tap();
                 false
             }
             _ => false,
         }
     }
 
-    fn touch_to_pan(&mut self, touch: &Touch) -> bool {
+    pub(super) fn touch_to_pan(&mut self, touch: &Touch) -> bool {
         let finger = (touch.device_id, touch.id);
         let point = self.resizable_point(touch.location);
         if touch.phase == TouchPhase::Started {
