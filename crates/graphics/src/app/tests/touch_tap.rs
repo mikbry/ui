@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use mikui_core::components::select::{list_touched, SelectOption};
 use mikui_core::components::{
-    Button, Checkbox, Component, DropdownMenu, MenuEntry, Mikui, ScrollArea, SegmentedSelect,
-    Select, Switch, View,
+    Button, Checkbox, Combobox, Component, DropdownMenu, MenuEntry, Mikui, ScrollArea,
+    SegmentedSelect, Select, Switch, View,
 };
 use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
 use mikui_runtime::NodeId;
@@ -249,6 +249,43 @@ fn a_control_that_comes_under_a_held_finger_is_not_pressed() {
     assert!((controls(&app)[0].1.y - b.y).abs() < b.y - a.y, "A moved");
     touch(&mut app, TouchPhase::Ended, 1, b);
     assert!(pressed.borrow().is_empty());
+}
+
+#[test]
+fn a_page_that_is_replaced_under_a_held_finger_is_not_pressed() {
+    let (count, press) = counter();
+    let mut app = app(Button::new("Next"));
+    let (_, point) = controls(&app)[0];
+    touch(&mut app, TouchPhase::Started, 1, point);
+    let page = Mikui::new().child(Button::new("Delete").on_press(press));
+    *app.core.as_ref().unwrap().borrow_mut() = page;
+    app.rebuild_scene_from_tree();
+    touch(&mut app, TouchPhase::Ended, 1, point);
+    assert_eq!(count.get(), 0);
+    tap(&mut app, point);
+    assert_eq!(count.get(), 1);
+}
+
+#[test]
+fn a_combobox_row_that_comes_under_a_held_finger_is_not_chosen() {
+    let (count, choose) = counter();
+    let mut fruit = Combobox::new("Fruit").on_select(move |_| choose());
+    for i in 0..30 {
+        fruit = fruit.item(format!("Item {i}"));
+    }
+    let mut app = app(fruit);
+    let (_, editor) = controls(&app)[0];
+    tap(&mut app, editor);
+    app.rebuild_scene_from_tree();
+    let row = moved(editor, 0.0, 80.0);
+    assert!(app.over_combobox_popup(row));
+    touch(&mut app, TouchPhase::Started, 1, row);
+    assert!(app.combobox_wheel(row, crate::WheelDelta::Lines(3.0)));
+    app.rebuild_scene_from_tree();
+    touch(&mut app, TouchPhase::Ended, 1, row);
+    assert_eq!(count.get(), 0);
+    tap(&mut app, row);
+    assert_eq!(count.get(), 1);
 }
 
 #[test]

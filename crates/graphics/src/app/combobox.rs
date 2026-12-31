@@ -13,6 +13,8 @@ use crate::scroll::{ScrollState, WheelDelta};
 use crate::Point;
 
 mod popup;
+#[cfg(native_shell)]
+pub(super) use popup::PopupRow;
 use popup::{Popup, Press};
 
 pub(super) fn snapshot(node: &Node) -> Option<Snapshot> {
@@ -435,6 +437,12 @@ impl WgpuApp {
             .popup
             .as_ref()
             .is_some_and(|popup| crate::types::rect_contains(popup.rect, cursor))
+    }
+
+    /// The row of an open popup at `cursor`, as it is now.
+    #[cfg(native_shell)]
+    pub(super) fn combobox_row(&self, cursor: Point) -> Option<PopupRow> {
+        self.comboboxes.popup.as_ref()?.identified_row(cursor)
     }
 
     pub(super) fn combobox_press(&mut self, cursor: Point, had_preedit: bool) -> bool {

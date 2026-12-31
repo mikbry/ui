@@ -4,11 +4,20 @@
 
 use mikui_runtime::NodeId;
 
+use super::combobox::PopupRow;
 use super::{LeftPress, WgpuApp};
 use crate::platform::{DeviceId, Touch, TouchPhase};
 use crate::pointer::PressTarget;
 use crate::scroll_input::PAN_SLOP_PX;
 use crate::types::Point;
+
+/// The control and its part under a finger, and the row of a Combobox popup,
+/// which is no control of the tree.
+#[derive(Clone, Copy, PartialEq)]
+struct Under {
+    part: Option<(NodeId, PressTarget)>,
+    row: Option<PopupRow>,
+}
 
 /// The first finger on the content, until it is lifted.
 #[derive(Clone, Copy)]
@@ -16,7 +25,7 @@ pub(super) struct FingerTap {
     finger: (DeviceId, u64),
     start: Point,
     /// What was under the finger when it went down.
-    on: Option<(NodeId, PressTarget)>,
+    on: Under,
     /// It moved, a second finger came, or the mouse holds something: it presses
     /// nothing.
     refused: bool,
@@ -46,6 +55,14 @@ impl WgpuApp {
         }
     }
 
+    /// The finger stays, and presses nothing any more: another tree can use the
+    /// same ids.
+    pub(super) fn refuse_tap(&mut self) {
+        if let Some(tap) = &mut self.touch_tap {
+            tap.refused = true;
+        }
+    }
+
     /// Whether the press that is handled now is of a finger, not of a mouse.
     pub(super) fn finger_presses(&self) -> bool {
         self.touch_tap.is_some_and(|tap| tap.presses)
@@ -66,7 +83,7 @@ impl WgpuApp {
                 None => FingerTap {
                     finger,
                     start: point,
-                    on: self.part_under(point),
+                    on: self.under(point),
                     refused: self.mouse_holds(),
                     presses: false,
                 },
@@ -82,7 +99,7 @@ impl WgpuApp {
         let moved = (point.x - tap.start.x).hypot(point.y - tap.start.y) > PAN_SLOP_PX;
         tap.refused |= pans || moved || touch.phase == TouchPhase::Cancelled || self.mouse_holds();
         // Nor is it a tap on what came under the finger since.
-        let taps = !tap.refused && self.part_under(tap.start) == tap.on;
+        let taps = !tap.refused && self.under(tap.start) == tap.on;
         if touch.phase == TouchPhase::Moved {
             self.touch_tap = Some(tap);
             self.show_finger_on(taps.then_some(tap.start));
@@ -102,13 +119,13 @@ impl WgpuApp {
         }
     }
 
-    fn part_under(&self, point: Point) -> Option<(NodeId, PressTarget)> {
+    fn under(&self, point: Point) -> Under {
         let core = self.core.as_ref().map(|core| core.borrow());
-        crate::pointer::part_at(
-            &self.hit_tests,
-            point,
-            core.as_ref().map(|core| core.tree()),
-        )
+        let tree = core.as_ref().map(|core| core.tree());
+        Under {
+            part: crate::pointer::part_at(&self.hit_tests, point, tree),
+            row: self.combobox_row(point),
+        }
     }
 
     /// Whether a mouse button is down: a finger does not end what it holds.
