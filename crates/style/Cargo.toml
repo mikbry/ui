@@ -5,13 +5,17 @@ edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
+description = "Colour tokens and component style values for the mikui renderers."
 repository.workspace = true
-description = "Shared color-token catalog (shadcn-sourced oklch spec data) for mikui's color-capable backends, refinement-based like Zed's ThemeColorsRefinement"
+readme = "README.md"
+keywords = ["style", "theme", "oklch", "gui"]
+categories = ["gui"]
+include = ["/src/**", "/README.md", "/LICENSE-*"]
 
 [dependencies]
 serde = { workspace = true }
 # `Oklch` and its conversion live there (#1242); re-exported here.
-mikui-color = { path = "../color" }
+mikui-color = { version = "0.10.0", path = "../color" }
 
 [dev-dependencies]
 # Re-runs the drift tests below as a mikui-conformance (#591) Report/

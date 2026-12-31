@@ -5,7 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
+description = "Colour types, colour spaces and conversions for mikui."
 repository.workspace = true
-description = "Colour types, colour spaces and conversions for mikui"
+readme = "README.md"
+keywords = ["color", "colour", "oklch", "srgb", "gui"]
+categories = ["graphics", "gui"]
+include = ["/src/**", "/README.md", "/LICENSE-*"]
 
 [dependencies]

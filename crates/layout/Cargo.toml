@@ -5,12 +5,16 @@ edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
+description = "A flex layout engine for the mikui component tree."
 repository.workspace = true
-description = "Backend-neutral flex layout engine for mikui: consumes AppTree + ResolvedStyle, measures leaves through a caller-supplied callback, and returns computed rects keyed by NodeId."
+readme = "README.md"
+keywords = ["layout", "flexbox", "ui", "gui"]
+categories = ["gui"]
+include = ["/src/**", "/README.md", "/LICENSE-*"]
 
 [dependencies]
-mikui-runtime = { path = "../runtime" }
-mikui-style = { path = "../style" }
+mikui-runtime = { version = "0.10.0", path = "../runtime" }
+mikui-style = { version = "0.10.0", path = "../style" }
 serde_json = { workspace = true }
 
 [dev-dependencies]

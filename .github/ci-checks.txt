@@ -206,7 +206,16 @@ run mikui-backend-matrix: echo "::error::mikui-graphics is built for wasm32 with
 run mikui-backend-matrix: exit 1
 run mikui-backend-matrix: fi
 run mikui-backend-matrix: bash scripts/check-two-crates.sh
+run mikui-backend-matrix: node .github/scripts/packages.mjs
 run mikui-backend-matrix: node .github/scripts/public-names.mjs
+run mikui-backend-matrix: set -euo pipefail
+run mikui-backend-matrix: node scripts/check-examples.mjs list
+run mikui-backend-matrix: node scripts/check-examples.mjs compile
+run publish-rehearsal: node scripts/check-publish.mjs
+run outside-project: sudo apt-get update
+run outside-project: sudo apt-get install -y --no-install-recommends xvfb xauth libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers
+run outside-project: xvfb-run -a node scripts/check-outside-project.mjs
+run outside-project: node scripts/check-outside-project.mjs
 run mikui-examples: cargo build -p console-showcase --locked
 run mikui-examples: cargo build -p native-showcase --locked
 run mikui-examples: cargo build -p native-showcase --no-default-features --features wgpu --locked
@@ -284,6 +293,7 @@ run shadcn-parity-compare-table: table=examples/shadcn-parity/dist/viewer-compar
 run shadcn-parity-compare-table: if [ -f "$table" ]; then cat "$table" >> "$GITHUB_STEP_SUMMARY"; fi
 run shadcn-parity-compare-table: node examples/shadcn-parity/viewer-lock.mjs structure --from examples/shadcn-parity/dist/viewer-comparison/result.json --out examples/shadcn-parity/dist/viewer-comparison
 run shadcn-parity-lock: node examples/shadcn-parity/viewer-lock.mjs growth --base "$BASE"
+run shadcn-parity-lock: node scripts/check-examples.mjs growth --base "$BASE"
 run shadcn-parity-lock: node examples/shadcn-parity/viewer-lock.mjs check --renderer "$RENDERER"
 run shadcn-parity-lock: report=examples/shadcn-parity/dist/viewer-lock/lock.md
 run shadcn-parity-lock: if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
@@ -308,6 +318,7 @@ run msrv: rustc -V
 run msrv: [[ "$(rustc -V)" == "rustc $RUSTUP_TOOLCHAIN"[.\ ]* ]]
 run msrv: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked
 run msrv: cargo check -p mikui-text --features opentype-shaping --all-targets --locked
+run msrv: node scripts/check-outside-project.mjs --minimum
 run msrv: sudo apt-get update
 run msrv: sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
 run msrv: cargo check -p gamepad-scroll --features game --locked

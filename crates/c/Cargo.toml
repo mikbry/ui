@@ -5,16 +5,17 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "C/C++ bindings for mikui UI library"
+publish = false
 
 [lib]
 name = "mikui_c"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
-mikui = { path = "../mikui", default-features = false }
-mikui-core = { path = "../core" }
-mikui-runtime = { path = "../runtime", features = ["snapshot"] }
-mikui-console = { path = "../console", optional = true }
+mikui = { version = "0.10.0", path = "../mikui", default-features = false }
+mikui-core = { version = "0.10.0", path = "../core" }
+mikui-runtime = { version = "0.10.0", path = "../runtime", features = ["snapshot"] }
+mikui-console = { version = "0.10.0", path = "../console", optional = true }
 
 # For C string handling
 libc = { workspace = true }

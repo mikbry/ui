@@ -1,5 +1,11 @@
 # mikui-web component recipes
 
+The browser renderer of [mikui](https://crates.io/crates/mikui): it draws the
+components in the DOM, or on a WebGPU canvas with the `webgpu` feature. The
+recipes below show how to use it. Licensed under [MIT](https://github.com/mikbry/ui/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/mikbry/ui/blob/main/LICENSE-APACHE), at your option.
+
+The sizes, colours and class recipes of the style sheet and of the components come from [shadcn/ui](https://github.com/shadcn-ui/ui) (MIT, Copyright (c) 2023 shadcn): see `LICENSE-shadcn-ui.txt`.
+
 ## Readable sRGB WebGPU canvas (#464)
 
 With the `webgpu` feature, `canvas::mount_with_render_mode` accepts

@@ -4,9 +4,13 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-repository.workspace = true
-description = "Text-system trait, bitmap rasterization, and SFNT outlines for mikui"
 rust-version.workspace = true
+description = "Text layout, bitmap rasterization and font outlines for mikui."
+repository.workspace = true
+readme = "README.md"
+keywords = ["text", "font", "truetype", "bidi", "gui"]
+categories = ["gui", "text-processing", "rendering"]
+include = ["/src/**", "/README.md", "/LICENSE-*"]
 
 [features]
 default = []

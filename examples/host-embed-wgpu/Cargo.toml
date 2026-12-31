@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+publish = false
 
 [features]
 # Default ON (#259's acceptance bar: a plain `cargo run -p host-embed-wgpu
