@@ -1341,6 +1341,8 @@
   @media (width < 48rem) {
     :where(.text-field:not([data-slot="input-group-control"], .text-xs, .text-sm, .text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl)) { box-sizing: border-box; height: 2rem; }
   }
+  /* In a Button Group it is `h-8` at every width: a taller group does not stretch it. */
+  :where([data-slot="button-group"] > .text-field:not(.text-xs, .text-sm, .text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl)) { box-sizing: border-box; height: 2rem; }
   /* The input among the chips is small at every width. */
   :where(.combobox[data-combobox-multiple] .combobox-input) { font-size: 0.875rem; line-height: 1.25rem; }
   :where(.combobox[data-combobox-multiple] .combobox-input)::placeholder { color: color-mix(in oklab, currentColor 50%, transparent); }

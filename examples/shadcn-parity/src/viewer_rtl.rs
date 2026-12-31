@@ -219,8 +219,7 @@ mod tests {
             NodeKind::Button(props) => Some(props.label.clone()),
             _ => None,
         });
-        let label = labels.nth(index).unwrap();
-        label
+        labels.nth(index).unwrap()
     }
 
     #[cfg(feature = "webgpu-canvas")]

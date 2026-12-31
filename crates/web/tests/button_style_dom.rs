@@ -913,11 +913,8 @@ fn tab_reaches_every_button_of_a_group_of_groups_in_order() {
 #[wasm_bindgen_test]
 fn a_taller_group_stretches_only_what_has_no_size() {
     use mikui_core::components::View;
-    let page = Page::new("", STILL);
     let rows = ".flex { display: flex } .tall { height: 80px }";
-    let style = document().create_element("style").unwrap();
-    style.set_text_content(Some(rows));
-    page.0.append_child(&style).unwrap();
+    let page = Page::new("", &format!("{STILL}{rows}"));
     let small = || Button::new("Go").size(ButtonSize::Xs);
     let plain = || Button::new("Go");
     let nested = ButtonGroup::new()
@@ -933,10 +930,31 @@ fn a_taller_group_stretches_only_what_has_no_size() {
         )
         .child(View::new().class("tall"));
     let wrapper = render(&page, Mikui::new().child(nested).child(beside));
-    let all = wrapper.query_selector_all("button, input").unwrap();
+    let all = wrapper.query_selector_all("button").unwrap();
     let heights: Vec<_> = (0..all.length())
         .map(|i| all.item(i).unwrap().unchecked_into::<Element>())
         .map(|e| e.get_bounding_client_rect().height())
         .collect();
-    assert_eq!(heights, [24.0, 36.0, 36.0, 24.0, 80.0, 80.0]);
+    assert_eq!(heights, [24.0, 36.0, 36.0, 24.0, 80.0]);
+    // The Input's rules follow the window's width: read it at two of them.
+    // The reference's Input has `h-8`, 32px, at both.
+    for width in [700, 1200] {
+        let frame: web_sys::HtmlIFrameElement = document()
+            .create_element("iframe")
+            .unwrap()
+            .unchecked_into();
+        frame.set_width(&width.to_string());
+        document().body().unwrap().append_child(&frame).unwrap();
+        let inner = frame.content_document().unwrap();
+        let body = inner.body().unwrap();
+        let style = inner.create_element("style").unwrap();
+        style.set_text_content(Some(&format!("{DEFAULT_COMPONENT_CSS}{rows}")));
+        body.append_child(&style).unwrap();
+        body.set_attribute("data-mikui-root", "").unwrap();
+        let copy = inner.import_node_with_deep(&wrapper, true).unwrap();
+        body.append_child(&copy).unwrap();
+        let input = body.query_selector("input").unwrap().unwrap();
+        assert_eq!(input.get_bounding_client_rect().height(), 32.0, "{width}");
+        frame.remove();
+    }
 }
