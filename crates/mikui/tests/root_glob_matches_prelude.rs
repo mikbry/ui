@@ -64,3 +64,42 @@ fn root_glob_exposes_state_and_async_names() {
         let _not_run = || spawn_blocking(|_| 0u8);
     }
 }
+
+#[test]
+fn root_glob_has_the_component_and_headless_names() {
+    fn component(_: impl Component) {}
+    fn named<T>() {}
+
+    // A logic type would not implement `Component`.
+    component(Dialog::new("Open", "Title"));
+    component(Drawer::new(Button::new("Open"), "Title"));
+    component(NavigationMenu::new("Main"));
+    component(Select::new());
+    component(Combobox::new("Framework"));
+
+    named::<(
+        HeadlessDialog,
+        HeadlessDrawer,
+        HeadlessNavigationMenu,
+        HeadlessSelect,
+        HeadlessCombobox,
+        HeadlessDropdown,
+        HeadlessSheet,
+        HeadlessSidebar,
+        HeadlessResizable,
+    )>();
+    named::<(TextFieldKind, StateError, FieldWidth, Calendar, Carousel)>();
+    named::<(
+        CodeBlock,
+        DropdownMenu,
+        MenuEntry,
+        Questionnaire,
+        ToastViewport,
+    )>();
+
+    named::<(ToastStack, Toast, ToastId, ToastTarget, ToastVariant)>();
+
+    // The size is the one the component takes.
+    component(Button::new("ok").size(ButtonSize::Icon));
+    named::<HeadlessButtonSize>();
+}

@@ -105,8 +105,10 @@ pub mod console {
 pub use mikui_core::prelude::*;
 // Application state and async work (ADR 0026), in the root and the prelude.
 #[cfg(not(target_arch = "wasm32"))]
-pub use mikui_core::state::{spawn_blocking, Stop};
-pub use mikui_core::state::{Remote, Resource, ResourceError, State, Task};
+pub use mikui_core::state::{spawn_blocking, Blocking, BlockingError, Stop};
+pub use mikui_core::state::{
+    Panicked, Remote, Resource, ResourceError, Scope, State, StateError, Task, TaskError,
+};
 
 // One-primary-backend invariant (see ADR 0006 "Cross-binding identity: one
 // primary backend"). The `web`, `console`, and `wgpu` features each select a
@@ -638,6 +640,8 @@ pub mod prelude {
     pub use crate::Mikui;
     pub use mikui_core::prelude::*;
     #[cfg(not(target_arch = "wasm32"))]
-    pub use mikui_core::state::{spawn_blocking, Stop};
-    pub use mikui_core::state::{Remote, Resource, ResourceError, State, Task};
+    pub use mikui_core::state::{spawn_blocking, Blocking, BlockingError, Stop};
+    pub use mikui_core::state::{
+        Panicked, Remote, Resource, ResourceError, Scope, State, StateError, Task, TaskError,
+    };
 }

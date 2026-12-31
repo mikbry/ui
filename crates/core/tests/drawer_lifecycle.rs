@@ -18,7 +18,7 @@ fn drag(distance: f32, duration_ms: f32) -> DrawerDrag {
         duration_ms,
     }
 }
-fn open(drawer: &mut Drawer, stack: &mut OverlayStack) {
+fn open(drawer: &mut HeadlessDrawer, stack: &mut OverlayStack) {
     drawer
         .open(
             stack,
@@ -33,7 +33,7 @@ fn open(drawer: &mut Drawer, stack: &mut OverlayStack) {
 #[test]
 fn four_edges_reuse_sheet_geometry_and_modal_entry_policy() {
     assert_eq!(
-        Drawer::new(n(1)).panel_rect(viewport()),
+        HeadlessDrawer::new(n(1)).panel_rect(viewport()),
         Some(Rect::new(Point::new(10.0, 100.0), Size::new(600.0, 320.0)))
     );
     for (side, expected) in [
@@ -54,7 +54,7 @@ fn four_edges_reuse_sheet_geometry_and_modal_entry_policy() {
             Rect::new(Point::new(510.0, 20.0), Size::new(100.0, 400.0)),
         ),
     ] {
-        let mut drawer = Drawer::new(n(1)).side(side).extent(100.0);
+        let mut drawer = HeadlessDrawer::new(n(1)).side(side).extent(100.0);
         let mut stack = OverlayStack::new();
         open(&mut drawer, &mut stack);
         let entry = stack.top().unwrap();
@@ -66,7 +66,7 @@ fn four_edges_reuse_sheet_geometry_and_modal_entry_policy() {
         assert_eq!(stack.escape_target(), Some(n(1)));
         assert!(!stack.focus_loss_dismisses(None));
         assert_eq!(
-            Drawer::new(n(1))
+            HeadlessDrawer::new(n(1))
                 .side(side)
                 .extent(900.0)
                 .panel_rect(viewport()),
@@ -77,7 +77,7 @@ fn four_edges_reuse_sheet_geometry_and_modal_entry_policy() {
 
 #[test]
 fn normalized_keyboard_button_activation_retains_actual_opener_and_emits_once() {
-    let mut drawer = Drawer::new(n(1));
+    let mut drawer = HeadlessDrawer::new(n(1));
     let mut stack = OverlayStack::new();
     for (key, opener) in [
         (Key::Enter, n(8)),
@@ -149,7 +149,7 @@ fn disabled_and_reallocated_named_controls_are_live_for_open_close_drag_and_retu
     let mut tree = AppTree::new();
     let opener = button(&mut tree, "Open settings", true);
     let close = button(&mut tree, "Close settings", false);
-    let mut drawer = Drawer::new(n(1000));
+    let mut drawer = HeadlessDrawer::new(n(1000));
     let mut stack = OverlayStack::new();
     assert!(drawer
         .open(
@@ -266,7 +266,7 @@ fn release_thresholds_use_visible_extent_on_every_axis() {
             (extent * 0.25, true),
             (extent * 0.25 + 0.01, true),
         ] {
-            let mut drawer = Drawer::new(n(1)).side(side).extent(900.0);
+            let mut drawer = HeadlessDrawer::new(n(1)).side(side).extent(900.0);
             let mut stack = OverlayStack::new();
             open(&mut drawer, &mut stack);
             let result = drawer.settle_drag(&mut stack, n(1), drag(distance, 10_000.0), |_| true);
@@ -296,7 +296,7 @@ fn release_speed_boundary_inward_zero_and_nonfinite_samples() {
         (0.0, 0.001, false),
         (f32::MAX, f32::MIN_POSITIVE, true),
     ] {
-        let mut drawer = Drawer::new(n(1));
+        let mut drawer = HeadlessDrawer::new(n(1));
         let mut stack = OverlayStack::new();
         open(&mut drawer, &mut stack);
         assert_eq!(
@@ -310,7 +310,7 @@ fn release_speed_boundary_inward_zero_and_nonfinite_samples() {
             })
         );
     }
-    let mut drawer = Drawer::new(n(1));
+    let mut drawer = HeadlessDrawer::new(n(1));
     let mut stack = OverlayStack::new();
     open(&mut drawer, &mut stack);
     for sample in [
@@ -333,7 +333,7 @@ fn release_speed_boundary_inward_zero_and_nonfinite_samples() {
 
 #[test]
 fn drag_rejects_foreign_or_ineligible_sources_without_mutation() {
-    let mut drawer = Drawer::new(n(1));
+    let mut drawer = HeadlessDrawer::new(n(1));
     let mut stack = OverlayStack::new();
     open(&mut drawer, &mut stack);
     for source in [n(8), n(99), NodeId::from_raw(2, 1)] {
@@ -363,8 +363,8 @@ fn drag_rejects_foreign_or_ineligible_sources_without_mutation() {
 
 #[test]
 fn drawer_and_dialog_share_topmost_gates_and_covered_unmount_invalidation() {
-    let mut drawer = Drawer::new(n(1));
-    let mut dialog = Dialog::new(n(3));
+    let mut drawer = HeadlessDrawer::new(n(1));
+    let mut dialog = HeadlessDialog::new(n(3));
     let mut stack = OverlayStack::new();
     open(&mut drawer, &mut stack);
     dialog
@@ -376,7 +376,7 @@ fn drawer_and_dialog_share_topmost_gates_and_covered_unmount_invalidation() {
             |_| true,
         )
         .unwrap();
-    let mut other = Drawer::new(n(5));
+    let mut other = HeadlessDrawer::new(n(5));
     assert!(other
         .open(
             &mut stack,
@@ -424,8 +424,8 @@ fn drawer_and_dialog_share_topmost_gates_and_covered_unmount_invalidation() {
 
 #[test]
 fn two_drawers_with_the_same_opener_still_require_the_exact_top_identity() {
-    let mut lower = Drawer::new(n(1));
-    let mut upper = Drawer::new(n(3));
+    let mut lower = HeadlessDrawer::new(n(1));
+    let mut upper = HeadlessDrawer::new(n(3));
     let mut stack = OverlayStack::new();
     open(&mut lower, &mut stack);
     upper
@@ -466,13 +466,13 @@ fn two_drawers_with_the_same_opener_still_require_the_exact_top_identity() {
 fn sheet_parent_removal_and_refresh_cannot_resurrect_a_drawer_anchor() {
     for remove in [false, true] {
         let mut stack = OverlayStack::new();
-        let sheet = Sheet::new();
+        let sheet = HeadlessSheet::new();
         stack.push(
             sheet
                 .entry(n(10), Some(n(8)), viewport(), vec![n(11)])
                 .unwrap(),
         );
-        let mut drawer = Drawer::new(n(1));
+        let mut drawer = HeadlessDrawer::new(n(1));
         drawer
             .open(
                 &mut stack,
@@ -499,7 +499,7 @@ fn sheet_parent_removal_and_refresh_cannot_resurrect_a_drawer_anchor() {
 
 #[test]
 fn refresh_preserves_focus_order_filters_ownership_and_updates_release_extent() {
-    let mut drawer = Drawer::new(n(1)).extent(900.0);
+    let mut drawer = HeadlessDrawer::new(n(1)).extent(900.0);
     let mut stack = OverlayStack::new();
     let opened = drawer
         .open(
@@ -538,7 +538,7 @@ fn refresh_preserves_focus_order_filters_ownership_and_updates_release_extent() 
 #[test]
 fn outside_press_uses_refreshed_panel_and_identity_without_content_activation() {
     let mut stack = OverlayStack::new();
-    let mut drawer = Drawer::new(n(1)).extent(100.0);
+    let mut drawer = HeadlessDrawer::new(n(1)).extent(100.0);
     open(&mut drawer, &mut stack);
     for (point, hit) in [(Point::new(20.0, 330.0), None), (Point::ZERO, Some(n(2)))] {
         assert!(drawer
@@ -580,7 +580,7 @@ fn outside_press_uses_refreshed_panel_and_identity_without_content_activation() 
 
 #[test]
 fn invalid_geometry_is_atomic_and_invalid_extents_retain_sheet_configuration() {
-    let mut drawer = Drawer::new(n(1));
+    let mut drawer = HeadlessDrawer::new(n(1));
     let mut stack = OverlayStack::new();
     assert!(!drawer.refresh(&mut stack, viewport(), vec![], |_| true));
     let bad = [
@@ -606,7 +606,7 @@ fn invalid_geometry_is_atomic_and_invalid_extents_retain_sheet_configuration() {
     }
     for extent in [0.0, -1.0, f32::NAN, f32::INFINITY] {
         assert_eq!(
-            Drawer::new(n(1))
+            HeadlessDrawer::new(n(1))
                 .extent(100.0)
                 .extent(extent)
                 .panel_rect(viewport()),
@@ -622,13 +622,13 @@ fn invalid_geometry_is_atomic_and_invalid_extents_retain_sheet_configuration() {
 #[test]
 fn top_revision_invalidates_gestures_after_transient_coverage() {
     let mut stack = OverlayStack::new();
-    let mut drawer = Drawer::new(n(1));
+    let mut drawer = HeadlessDrawer::new(n(1));
     open(&mut drawer, &mut stack);
     let initial = stack.top_revision();
     assert!(drawer.refresh(&mut stack, viewport(), vec![n(2)], |_| true));
     assert_eq!(stack.top_revision(), initial);
 
-    let mut covering = Drawer::new(n(3));
+    let mut covering = HeadlessDrawer::new(n(3));
     covering
         .open(&mut stack, host(), viewport(), vec![], |_| true)
         .unwrap();
@@ -640,7 +640,7 @@ fn top_revision_invalidates_gestures_after_transient_coverage() {
     assert_ne!(stack.top_revision(), covered);
     assert_eq!(stack.top_node(), Some(n(1)));
 
-    let mut covering = Drawer::new(n(4));
+    let mut covering = HeadlessDrawer::new(n(4));
     covering
         .open(&mut stack, host(), viewport(), vec![], |_| true)
         .unwrap();

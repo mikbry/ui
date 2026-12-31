@@ -332,7 +332,7 @@ fn headless_menu_list_keyboard_navigation_wraps_and_confirms() {
 #[test]
 fn prelude_exposes_both_command_and_navigation_menus() {
     let mut bar = HeadlessMenubar::new(vec![MenubarMenu::new("File").item("Open")]);
-    let mut navigation = NavigationMenu::new(vec![NavigationItem::Group {
+    let mut navigation = HeadlessNavigationMenu::new(vec![NavigationItem::Group {
         label: "Learn".into(),
         links: vec![NavigationLink::new("Overview", "#overview")],
     }]);

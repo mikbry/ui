@@ -7,7 +7,7 @@ pub fn run() -> Result<(), mikui::MikuiError> {
         min: 20.0,
         max: 80.0,
     };
-    let split = |orientation| Resizable::new(orientation, 50.0, limits, limits).unwrap();
+    let split = |orientation| HeadlessResizable::new(orientation, 50.0, limits, limits).unwrap();
 
     Mikui::new()?
         .child(Text::new("Resizable panels"))

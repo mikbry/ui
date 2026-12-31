@@ -1,6 +1,6 @@
 use std::{cell::RefCell, rc::Rc};
 
-use mikui::{OverlayStack, Sidebar, SidebarSide};
+use mikui::{HeadlessSidebar, OverlayStack, SidebarSide};
 use mikui_runtime::NodeId;
 use mikui_web::{dialog::WebDialogLayer, sidebar::WebSidebar};
 use wasm_bindgen::{prelude::*, JsCast};
@@ -24,11 +24,13 @@ pub(super) fn mount() -> Result<(), JsValue> {
         NodeId::from_raw(next, 0)
     })?;
     let owners = [
-        ("left", "Workspace navigation", Sidebar::new()),
+        ("left", "Workspace navigation", HeadlessSidebar::new()),
         (
             "right",
             "Project navigation",
-            Sidebar::new().side(SidebarSide::Right).default_open(false),
+            HeadlessSidebar::new()
+                .side(SidebarSide::Right)
+                .default_open(false),
         ),
     ]
     .into_iter()
@@ -44,7 +46,7 @@ fn mount_example(
     layer: &WebDialogLayer,
     key: &str,
     name: &str,
-    model: Sidebar,
+    model: HeadlessSidebar,
 ) -> Result<WebSidebar, JsValue> {
     let get = |part| {
         let id = format!("sidebar-{key}-{part}");

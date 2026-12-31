@@ -142,7 +142,7 @@ pub use direction::DirectionProvider;
 // `components::tabs::select`, `components::select::open`, …), never the
 // flat `components::` glob, so only each builder type itself needs
 // re-exporting here.
-pub use chart::Chart;
+pub use chart::{Chart, ChartTooltip};
 pub use checkbox::Checkbox;
 pub use collapsible::*;
 pub use combobox::Combobox;
@@ -219,7 +219,7 @@ pub use textarea::*;
 pub use toast::{ToastPlacement, ToastViewport};
 pub use toggle::Toggle;
 pub use toggle_group::{ToggleGroup, ToggleGroupItem};
-pub use tooltip::Tooltip;
+pub use tooltip::{ShortcutTooltip, Tooltip};
 pub use view::*;
 
 /// Marker trait for every renderable component.

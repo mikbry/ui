@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use mikui::{NavigationItem, NavigationLink, NavigationMenu};
+use mikui::{HeadlessNavigationMenu, NavigationItem, NavigationLink};
 use mikui_web::navigation_menu::WebNavigationMenu;
 use wasm_bindgen::{prelude::*, JsCast};
 
@@ -54,7 +54,7 @@ pub(super) fn mount() -> Result<(), JsValue> {
     let owner = WebNavigationMenu::new(
         &host.clone().dyn_into()?,
         "Showcase navigation",
-        NavigationMenu::new(items.clone()),
+        HeadlessNavigationMenu::new(items.clone()),
     )?;
     let rtl_host = document
         .get_element_by_id("navigation-menu-rtl")
@@ -62,7 +62,7 @@ pub(super) fn mount() -> Result<(), JsValue> {
     let rtl = WebNavigationMenu::new(
         &rtl_host.dyn_into()?,
         "Right-to-left navigation",
-        NavigationMenu::new(items),
+        HeadlessNavigationMenu::new(items),
     )?;
     MENUS.with(|menus| *menus.borrow_mut() = vec![owner, rtl]);
     Ok(())
