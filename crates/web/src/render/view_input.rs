@@ -1,7 +1,9 @@
 //! Route input for views that opt in to a core event binding.
 use mikui_core::components::{
     slider::{self, SliderPart},
-    view_input::{shifted_key, DelayedTick, VerticalDrag, ViewEvent, ViewInput, ViewResponse},
+    view_input::{
+        shifted_key, DelayedTick, TabindexFocus, VerticalDrag, ViewEvent, ViewInput, ViewResponse,
+    },
 };
 use mikui_runtime::{AppTree, Direction, NodeId};
 use std::{
@@ -460,6 +462,67 @@ fn show_ring(input: &Element) {
     let _ = input.focus_with_options(options.unchecked_ref());
 }
 
+fn is_disabled(element: &Element) -> bool {
+    element.get_attribute("aria-disabled").as_deref() == Some("true")
+}
+
+/// Whether passive content of `member` took the focus, and no control in it.
+fn focus_went_inside(event: &Event, member: &Element) -> bool {
+    const CONTROLS: &str =
+        "a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])";
+    let Some(at) = event.target().and_then(|at| at.dyn_into::<Element>().ok()) else {
+        return false;
+    };
+    at != *member
+        && at
+            .closest(CONTROLS)
+            .ok()
+            .flatten()
+            .is_none_or(|control| control.contains(Some(member)))
+}
+
+/// The focus of a member of a [`TabindexFocus`] group. A press, a tap and Tab
+/// move it as the browser does.
+fn wire_member(
+    projection: &Rc<Projection>,
+    element: &Element,
+    member: NodeId,
+) -> Result<(), JsValue> {
+    let p = projection.clone();
+    let focus = Closure::<dyn FnMut(Event)>::new(move |_| {
+        // Focus can move during an update.
+        let free = p.owner.try_borrow_mut().is_ok();
+        if free {
+            p.change(ViewEvent::Focus(member));
+        }
+    });
+    listen_for_element(&projection.root, element, "focus", false, focus)?;
+    // Text takes a `tabindex` of its own: a press on it hands the focus on.
+    let target = element.clone();
+    let inside = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+        if focus_went_inside(&event, &target) {
+            if let Some(member) = target.dyn_ref::<web_sys::HtmlElement>() {
+                let _ = member.focus();
+            }
+        }
+    });
+    listen_for_element(&projection.root, element, "focusin", false, inside)?;
+    // A press on a disabled member leaves the focus on no element.
+    let target = element.clone();
+    let down = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+        if is_disabled(&target) {
+            event.prevent_default();
+            if let Some(focused) = crate::utils::document()
+                .active_element()
+                .and_then(|at| at.dyn_into::<web_sys::HtmlElement>().ok())
+            {
+                let _ = focused.blur();
+            }
+        }
+    });
+    listen_for_element(&projection.root, element, "mousedown", false, down)
+}
+
 /// Keys, values and focus of a Slider's thumbs, heard on its control.
 fn wire_thumbs(
     projection: &Rc<Projection>,
@@ -609,6 +672,12 @@ pub(super) fn wire(
         let target = find(panel)?;
         listen_for_element(root, &target, BEFORE_SHOW, false, sync)?;
     }
+    let grouped = tree.presentation::<TabindexFocus>(id).is_some();
+    if grouped {
+        for &member in &input.interactive {
+            wire_member(&p, &find(member)?, member)?;
+        }
+    }
     let drag = input.drag_surface.map(find).transpose()?;
     for &control in &input.controls {
         // A Slider's control hears its thumbs, which can change in number.
@@ -620,7 +689,12 @@ pub(super) fn wire(
             .as_ref()
             .is_some_and(|track| track.contains(Some(&element)));
         let projection = p.clone();
+        let target = element.clone();
         let listener = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            // A disabled member of a group holds the focus and does no more.
+            if grouped && is_disabled(&target) {
+                return;
+            }
             if drags
                 && event
                     .dyn_ref::<MouseEvent>()

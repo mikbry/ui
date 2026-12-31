@@ -865,6 +865,7 @@ struct CanvasApp {
     input_intervals: Vec<view_input::Interval>,
     live_views: Vec<NodeId>,
     view_notifications: Vec<Box<dyn FnOnce()>>,
+    member_press: Option<view_input::MemberPress>,
     swipe_start: Option<(NodeId, Point, i32)>,
     view_drag: Option<view_input::Drag>,
     cancelled_view_pointer: Option<i32>,
@@ -2298,6 +2299,9 @@ impl CanvasApp {
         if self.pan_refuses(pointer_id) {
             return;
         }
+        // Its release never arrived.
+        self.member_press
+            .take_if(|press| press.pointer == pointer_id);
         let at = Point::new(
             (x / self.device_pixel_ratio) as f32,
             (y / self.device_pixel_ratio) as f32,
@@ -2305,8 +2309,12 @@ impl CanvasApp {
         let mut bar = self.bar_under(at);
         // A press on a bar leaves the focus, and its ring, as they are.
         if bar.is_none() {
-            let pressed = hit_test(&self.hit_tests, at).map(|hit| hit.node);
-            self.interaction.pointer_input(pressed);
+            let member = self.member_at(at);
+            // A finger on a member does nothing before the tap is complete.
+            if !(touch && member.is_some()) {
+                let pressed = hit_test(&self.hit_tests, at).map(|hit| hit.node);
+                self.interaction.pointer_input(member.or(pressed));
+            }
         }
         if self.view_drag.is_some() {
             return;
@@ -2557,6 +2565,16 @@ impl CanvasApp {
             self.pointer.cancel();
             None
         };
+        self.member_press = self
+            .member_at(cursor)
+            .map(|member| view_input::MemberPress {
+                pointer: pointer_id,
+                member,
+                touch,
+            });
+        if let Some(press) = self.member_press.filter(|press| !press.touch) {
+            self.press_view_member(press.member);
+        }
         if armed.is_some_and(|hit| self.begin_view_drag(hit, cursor, pointer_id)) {
             self.rebuild_and_render();
             return;
@@ -2923,6 +2941,28 @@ impl CanvasApp {
         } else {
             click
         };
+        let press = self
+            .member_press
+            .take()
+            .filter(|press| press.pointer == pointer_id);
+        if let Some(press) = press {
+            // Released elsewhere: the focus stays where the press left it.
+            if click.is_none_or(|hit| hit.node != press.member) {
+                // A tap on a disabled member drops the focus, as a mouse does.
+                if press.touch
+                    && self.pressed_disabled_member(press.member)
+                    && self.member_at(cursor) == Some(press.member)
+                {
+                    self.press_view_member(press.member);
+                }
+                self.rebuild_and_render();
+                return None;
+            }
+        }
+        let tapped = press.filter(|press| press.touch).map(|press| press.member);
+        if let Some(member) = tapped {
+            self.interaction.pointer_input(Some(member));
+        }
         // #372/#446: a click on a `TextField` focuses it instead of firing
         // (text fields never carry an action); a click anywhere else — a
         // miss, or a hit on some other node — blurs whichever field was
@@ -3014,6 +3054,9 @@ impl CanvasApp {
                 })
                 .or_else(|| clicked_keyboard_focus(self.core.tree(), focus_target)),
         );
+        if let Some(member) = tapped {
+            self.focus_view_member(member);
+        }
         if let Some(click) = click {
             self.fire_action(click, cursor);
             self.activate_overlay(click.node);
@@ -3154,6 +3197,11 @@ impl CanvasApp {
     /// Leave default Tab navigation to the browser if focus did not move.
     fn apply_tab_press(&mut self, new_focus: NodeId) -> bool {
         self.interaction.keyboard_input();
+        self.move_focus(new_focus)
+    }
+
+    /// [`CanvasApp::apply_tab_press`] without saying that a key did it.
+    fn move_focus(&mut self, new_focus: NodeId) -> bool {
         if Some(new_focus) == self.interaction.focused_node {
             return self.scroll_into_view(new_focus);
         }
@@ -3956,7 +4004,7 @@ impl CanvasApp {
             if let Some(node) = self.interaction.focused_node {
                 let held_activation = event.repeat()
                     && button_activation_key(event).is_some()
-                    && view_input::is_interactive(self.core.tree(), node);
+                    && view_input::may_hold_focus(self.core.tree(), node);
                 if held_activation {
                     event.prevent_default();
                     return None;
@@ -4854,6 +4902,7 @@ impl CanvasApp {
         let focus_changed = sync_text_field_focus_for_tab(self.core.tree_mut(), entry);
         self.restart_caret_blink_if_newly_focused(focus_changed);
         self.sync_focus_ring_fade_anchor(focus_changed);
+        self.focus_view_member(entry);
         self.rebuild_and_render();
     }
 
@@ -5060,6 +5109,8 @@ impl CanvasApp {
     /// `on_pointer_down`/`on_pointer_up`) — a second pointer's own
     /// cancellation must not disturb a gesture some other pointer owns.
     fn on_pointer_cancel(&mut self, pointer_id: i32) {
+        self.member_press
+            .take_if(|press| press.pointer == pointer_id);
         self.release_disabled_thumb();
         if self.end_bar_of(pointer_id) {
             return;
@@ -8495,7 +8546,7 @@ impl CanvasHandle {
             }
             NodeKind::TextField(field) => format!("TextField: {}", field.placeholder),
             NodeKind::ScrollArea(_) => "ScrollArea".into(),
-            NodeKind::View(_) if view_input::is_interactive(app.core.tree(), node.id) => {
+            NodeKind::View(_) if view_input::may_hold_focus(app.core.tree(), node.id) => {
                 let tree = app.core.tree();
                 let role = view_input::attribute_ref(tree, node.id, "role").unwrap_or("View");
                 let label = view_input::attribute_ref(tree, node.id, "aria-label").unwrap_or("");
@@ -8573,6 +8624,14 @@ impl CanvasHandle {
             rect.origin.x + rect.size.width / 2.0,
             rect.origin.y + rect.size.height / 2.0,
         ])
+    }
+
+    /// Test/debug: the focused node, and the node that shows the focus ring.
+    #[doc(hidden)]
+    pub fn debug_focus(&self) -> (Option<NodeId>, Option<NodeId>) {
+        let app = self.inner.borrow();
+        let ring = app.interaction.ring_focus(app.core.tree());
+        (app.interaction.focused_node, ring)
     }
 
     /// Smoke-test snapshot of the first hit-testable context menu trigger.
@@ -8975,6 +9034,7 @@ pub async fn mount_with_render_mode(
         input_intervals: Vec::new(),
         live_views: Vec::new(),
         view_notifications: Vec::new(),
+        member_press: None,
         swipe_start: None,
         view_drag: None,
         cancelled_view_pointer: None,
@@ -9223,6 +9283,14 @@ fn wire_listeners(
             // `crate::pointer::left_button_state` enforces natively: a
             // right/middle-click must never arm (and, on release, fire) a
             // canvas button.
+            if event.button() == 2 && event.pointer_type() == "mouse" {
+                let (left, top, _) = canvas_origin(&app);
+                let (client_x, client_y) = crate::utils::client_position(&event);
+                let at = Point::new((client_x - left) as f32, (client_y - top) as f32);
+                if CanvasApp::update(&app, |app| app.right_press_member(at)) {
+                    event.prevent_default();
+                }
+            }
             if event.button() != 0 {
                 return;
             }
@@ -9241,6 +9309,10 @@ fn wire_listeners(
                 app.held_bar
                     .as_ref()
                     .is_some_and(|held| held.pointer == event.pointer_id())
+                    || app.member_press.is_some_and(|press| {
+                        press.pointer == event.pointer_id()
+                            && app.pressed_disabled_member(press.member)
+                    })
             });
             // The browser would move its focus and selection.
             if held {

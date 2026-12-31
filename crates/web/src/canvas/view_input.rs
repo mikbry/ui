@@ -1,7 +1,7 @@
 use super::CanvasApp;
 use mikui_core::components::{
     slider,
-    view_input::{DelayedTick, VerticalDrag, ViewEvent, ViewInput, ViewResponse},
+    view_input::{DelayedTick, TabindexFocus, VerticalDrag, ViewEvent, ViewInput, ViewResponse},
 };
 use mikui_graphics::{
     components::ScrollAreaViewport,
@@ -37,8 +37,34 @@ pub(super) fn is_interactive(tree: &AppTree, id: NodeId) -> bool {
             .is_some_and(|value| value.eq_ignore_ascii_case("true"))
 }
 
-pub(super) fn is_tab_stop(tree: &AppTree, id: NodeId) -> bool {
+/// The root of the [`TabindexFocus`] group `id` is a member of.
+pub(super) fn group_of(tree: &AppTree, id: NodeId) -> Option<NodeId> {
+    ViewInput::owner(tree, id, false).filter(|&root| {
+        tree.presentation::<TabindexFocus>(root).is_some()
+            && tree
+                .binding::<ViewInput>(root)
+                .is_some_and(|input| input.interactive.contains(&id))
+    })
+}
+
+/// What takes the focus, which a disabled member of a group does too.
+pub(super) fn may_hold_focus(tree: &AppTree, id: NodeId) -> bool {
     is_interactive(tree, id)
+        || group_of(tree, id).is_some()
+            && matches!(tree.get(id).map(|node| &node.kind), Some(NodeKind::View(_)))
+            && ViewInput::may_focus(tree, id)
+}
+
+/// A press on a member of a group, until its release.
+#[derive(Clone, Copy)]
+pub(super) struct MemberPress {
+    pub(super) pointer: i32,
+    pub(super) member: NodeId,
+    pub(super) touch: bool,
+}
+
+pub(super) fn is_tab_stop(tree: &AppTree, id: NodeId) -> bool {
+    may_hold_focus(tree, id)
         && attribute_ref(tree, id, "tabindex").map_or_else(
             || {
                 tree.binding::<mikui_core::headless::link::Link>(id)
@@ -99,7 +125,7 @@ pub(super) fn project_hits(
         .iter()
         .enumerate()
         .filter(|(_, layout)| {
-            (is_interactive(tree, layout.node)
+            (may_hold_focus(tree, layout.node)
                 || preserves_focus(tree, layout.node)
                 || slider_input::is_thumb(tree, layout.node))
                 && !mikui_core::components::overlay::routed(tree, layout.node)
@@ -251,7 +277,10 @@ impl HitGeometry<'_> {
             node: layout.node,
             rect: hit_rect,
             action: mikui_core::headless::button::PressAction::enabled(tree, layout.node),
-            disabled: preserves_focus(tree, layout.node) || thumb.is_some_and(|t| t.disabled),
+            // A disabled member only blocks.
+            disabled: preserves_focus(tree, layout.node)
+                || thumb.is_some_and(|t| t.disabled)
+                || group_of(tree, layout.node).is_some() && !is_interactive(tree, layout.node),
             corner_radii: CornerRadii::all(radius),
             clip_rect: Some(clip),
             rounded_clip: (!rounded.is_empty()).then(|| Arc::new(rounded)),
@@ -450,7 +479,9 @@ impl CanvasApp {
                 .tree()
                 .is_hidden_at_viewport(control, self.logical_size.0)
             || (ViewInput::interactive(self.core.tree(), control)
-                && !is_interactive(self.core.tree(), control))
+                && !is_interactive(self.core.tree(), control)
+                // A key, never an activation, reaches a disabled member.
+                && !(key.is_some() && may_hold_focus(self.core.tree(), control)))
         {
             return false;
         }
@@ -476,7 +507,7 @@ impl CanvasApp {
                 self.rebuild_and_render();
             }
             let target = requested.or_else(|| {
-                is_interactive(self.core.tree(), control)
+                may_hold_focus(self.core.tree(), control)
                     .then(|| ViewInput::focus_target(self.core.tree(), control))
                     .flatten()
             });
@@ -492,10 +523,71 @@ impl CanvasApp {
                 if requested.is_some() && self.layouts.iter().all(|layout| layout.node != target) {
                     self.rebuild_and_render();
                 }
-                self.apply_tab_press(target);
+                // An activation in a group keeps what moved the focus last.
+                if key.is_none() && group_of(self.core.tree(), control).is_some() {
+                    self.move_focus(target);
+                } else {
+                    self.apply_tab_press(target);
+                }
             }
         }
         handled
+    }
+
+    /// The user moved the focus to `member`. Its view hears it, if it is one
+    /// of a group.
+    pub(super) fn focus_view_member(&mut self, member: NodeId) {
+        let Some(root) = group_of(self.core.tree(), member) else {
+            return;
+        };
+        if self.dispatch_view_event(root, ViewEvent::Focus(member)) {
+            self.schedule_view_tick(root);
+        }
+    }
+
+    /// A mouse goes down on a member: it takes the focus, or drops it when it
+    /// is disabled.
+    pub(super) fn press_view_member(&mut self, member: NodeId) {
+        let target = Some(member).filter(|&id| is_interactive(self.core.tree(), id));
+        self.handle_text_field_focus_click(target);
+        self.set_focused_node(target);
+        if let Some(target) = target {
+            self.inputs.focus_canvas = true;
+            self.focus_view_member(target);
+        }
+    }
+
+    /// The browser would still focus the canvas, which reads as a Tab into it.
+    pub(super) fn pressed_disabled_member(&self, member: NodeId) -> bool {
+        group_of(self.core.tree(), member).is_some() && !is_interactive(self.core.tree(), member)
+    }
+
+    /// The member of a group under `cursor`, a disabled one too.
+    pub(super) fn member_at(&self, cursor: Point) -> Option<NodeId> {
+        mikui_graphics::pointer::hit_entry(&self.hit_tests, cursor)
+            .map(|hit| hit.node)
+            .filter(|&id| {
+                group_of(self.core.tree(), id).is_some() && self.overlay_hit_allowed(id, cursor)
+            })
+    }
+
+    /// The right button moves the focus as the left one does.
+    /// Whether it was on a disabled one.
+    pub(super) fn right_press_member(&mut self, cursor: Point) -> bool {
+        if self.confirm_dialog.is_open()
+            || self.pointer_press_active
+            || !self.overlay.permits_position(cursor)
+            || !self.mouse_input_allowed_given_open_alert_dialog(cursor)
+        {
+            return false;
+        }
+        let Some(member) = self.member_at(cursor) else {
+            return false;
+        };
+        self.interaction.pointer_input(Some(member));
+        self.press_view_member(member);
+        self.rebuild_and_render();
+        self.pressed_disabled_member(member)
     }
 
     /// Assistive technology set a thumb's value. Focus stays where it is.
@@ -863,5 +955,45 @@ mod tests {
             200.0
         ));
         assert_eq!(ViewInput::focus_target(tree, second), Some(first));
+    }
+
+    #[wasm_bindgen_test]
+    fn a_disabled_member_of_a_group_keeps_a_press_from_what_is_behind_it() {
+        use mikui_core::components::view_input::TabindexFocus;
+        fn nothing(_: &mut AppTree, _: NodeId, _: ViewEvent<'_>, _: f32) -> bool {
+            false
+        }
+        let mut tree = AppTree::new();
+        let behind = tree.push_view(tree.root(), "").unwrap();
+        let root = tree.push_view(tree.root(), "").unwrap();
+        let member = tree.push_view(root, "").unwrap();
+        tree.set_presentation(
+            member,
+            ElementAttributes(vec![("aria-disabled", "true".into())]),
+        );
+        tree.set_binding(root, ViewInput::group(root, vec![member], nothing));
+        tree.set_presentation(root, TabindexFocus);
+        let area = rect(0., 0., 100., 20.);
+        let mut hits = vec![HitTestEntry {
+            node: behind,
+            rect: area,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+            transform: None,
+        }];
+        let layouts = [behind, member].map(|node| NodeLayout { node, rect: area });
+        project_hits(
+            &tree,
+            &layouts,
+            &mut hits,
+            &HashMap::new(),
+            area,
+            &WgpuTheme::default(),
+        );
+        assert!(hit_test(&hits, Point::new(50., 10.)).is_none());
     }
 }
