@@ -810,6 +810,8 @@ mod card_vector_gpu;
 #[cfg(all(test, feature = "gpu-tests", feature = "slug"))]
 mod card_shadow_vector_gpu;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod card_ring_cull_tests;
 /// The shadowed card that the tests of the shadow renderer paint.
 #[cfg(all(test, feature = "gpu-tests"))]
 mod card_shadow_fixture;

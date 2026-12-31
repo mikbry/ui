@@ -507,9 +507,8 @@ pub struct ShadowStyle {
 /// under, and the halo ties `card_fill`'s own composited byte again — the
 /// same regression `card_shadow_vector_gpu.rs`'s dark-theme pixel test
 /// guards against. No shipped theme crosses this today — the only
-/// dark-surface theme, `WgpuTheme::dark`, now ships `card_shadow.color.
-/// a: 0.05`, comfortably under (about 1/8th of) this `0.396` ceiling,
-/// where pre-#507 it shipped the calibration value itself — but a future
+/// dark-surface theme, `WgpuTheme::dark`, ships `card_shadow.color.
+/// a: 0.0`, under this `0.396` ceiling — but a
 /// dark theme author raising `card_shadow`'s alpha well past its default
 /// should know this ceiling exists.
 pub(crate) fn elevation_shadow_color(surface: Color, alpha: f32) -> Color {
@@ -828,59 +827,12 @@ pub struct ThemeTokens {
     pub backdrop: Color,
     /// Floating panel, glass panel, and toast shadow, used as authored.
     pub shadow: ShadowStyle,
-    /// The `shadow-sm`-equivalent elevation shadow a real shadcn `Card`
-    /// always paints (#415) — deliberately its own, much subtler token
-    /// rather than reusing `shadow` (tuned for a floating `panel`/
-    /// `glass_panel`/`toast_stack`, not a lightweight card): a card's
-    /// chrome should read as a shallow lift off the page, not a hovering
-    /// overlay. See [`WgpuTheme::card_elevated`].
+    /// The two shadow layers of a `Card`. Both are transparent by default: a
+    /// `Card` then casts no shadow. A theme that gives either one an alpha
+    /// gets them on every `Card`.
     ///
-    /// `color`'s RGB channels are a light-theme-tuned literal only —
-    /// [`WgpuTheme::card_elevated`] does not paint them verbatim. A
-    /// literal black shadow is structurally invisible once `surface`
-    /// itself is already near-black (#442: the theoretical ceiling is
-    /// `surface`'s own near-zero level, no matter how opaque the shadow
-    /// gets), so `card_elevated` re-derives the actual hue from
-    /// `surface`'s own luma each time, reusing only `color.a`,
-    /// `blur_radius`, and `spread` from this token verbatim. See
-    /// `elevation_shadow_color`.
-    ///
-    /// Two elements (#516), one per CSS layer of shadcn's real `shadow-sm`
-    /// (`crates/web/src/styles.css`'s own `.card` rule: `0 1px 3px 0
-    /// rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)`) — #415/#430/#507
-    /// shipped only a single-layer approximation (closer to Tailwind v4's
-    /// weaker `shadow-xs`) rather than the two literal CSS layers the live
-    /// fixture's `Card` element — and this crate's own `crates/web` DOM
-    /// renderer — actually paint. `render::shadow::shadow_vertices` already
-    /// threads a `Shadow`'s `spread` through unclamped (#516) — needed for
-    /// this second layer's literal `-1px` CSS spread — and
-    /// `components::card::card` now loops `emit_shadow` once per element
-    /// instead of assuming exactly one shadow.
-    ///
-    /// A real-Chrome byte-for-byte comparison (`examples/shadcn-parity`'s
-    /// `webgpu.html` vs. its `shadcn.html` DOM reference pane, same probe
-    /// column directly under the card's bottom edge, both themes, before vs.
-    /// after this change — see [`WgpuTheme::card_elevated`]'s own doc for
-    /// the full table and methodology) confirms a real, previously-reported
-    /// gap on light theme: this renderer's card is a fraction of a pixel
-    /// taller than the DOM reference's own (its top and left edges land on
-    /// the exact same row/column as Chrome's, crisp and within a few bytes
-    /// — only the bottom edge sits ~0.6px lower, splitting the border's own
-    /// analytic-AA fringe across two rows there instead of one; a
-    /// pre-existing sub-pixel sizing difference, not something this change
-    /// touches), so naively comparing "row N past the border" in each image
-    /// is misleading. Estimating the border's own (known, from the crisp
-    /// top/left edges) contribution to that straddled row and attributing
-    /// the rest of the falloff band to the shadow itself shows the pre-#516
-    /// single layer carried only about a third of Chrome's real shadow-sm
-    /// density — genuinely too faint, matching the issue's original report
-    /// — and this literal two-layer implementation brings it to roughly
-    /// 80-85%. On the dark default theme, before and after are
-    /// byte-identical at this probe (confirmed, not assumed): the derived
-    /// white-overlay alpha is so tiny against the near-black
-    /// `surface` that doubling it per layer still rounds to the same 8-bit
-    /// value (#442/#464's own pre-existing readback floor, out of this
-    /// issue's scope).
+    /// The RGB channels are not painted as written: see
+    /// [`WgpuTheme::card_elevated`] and `elevation_shadow_color`.
     pub card_shadow: [ShadowStyle; 2],
     /// Translucent tint mixed over the real backdrop blur behind a glass
     /// panel (#187) — darker and lower-alpha than `surface`, since the blur
@@ -1343,8 +1295,8 @@ pub struct CardStyle {
     /// inspector-row use. `None` here keeps every caller that resolves
     /// through [`WgpuTheme::card`]/[`WgpuTheme::card_selected`] visually
     /// unchanged. [`WgpuTheme::card_elevated`] is the one resolver that sets
-    /// this, for the semantic shadcn `Card` node, which does always paint a
-    /// `shadow-sm`-equivalent shadow.
+    /// this, for the semantic shadcn `Card` node, when the theme's
+    /// `card_shadow` shows something.
     ///
     /// Two layers (#516), matching [`ThemeTokens::card_shadow`]'s own two
     /// CSS layers — `components::card::card` pushes one `Shadow` primitive
@@ -1475,68 +1427,15 @@ const fn spacing_tokens() -> SpacingTokens {
     }
 }
 
-/// shadcn's real two-layer `Card` shadow (#415/#430/#507/#516), shared by
-/// [`WgpuTheme::light`] and [`WgpuTheme::dark`] — the RGB channels below are
-/// a light-theme-tuned literal only; [`WgpuTheme::card_elevated`] does not
-/// paint them verbatim.
-///
-/// A literal black shadow is structurally invisible once `surface` itself is
-/// already near-black (#442: the theoretical ceiling is `surface`'s own
-/// near-zero level, no matter how opaque the shadow gets), so `card_elevated`
-/// re-derives the actual hue from `surface`'s own luma each time
-/// ([`elevation_shadow_color`]), reusing only `color.a`, `blur_radius`, and
-/// `spread` from this token verbatim on [`WgpuTheme::dark`] — so the RGB
-/// channels staying `0.0, 0.0, 0.0` here is only ever consumed for its alpha
-/// there, not painted as literal black on a dark palette.
-///
-/// Two elements (#516), one per CSS layer of shadcn's real `shadow-sm`
-/// (`crates/web/src/styles.css`'s own `.card` rule: `0 1px 3px 0 rgb(0 0 0 /
-/// 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)`) — #415/#430/#507 shipped only a
-/// single-layer approximation (closer to Tailwind v4's weaker `shadow-xs`)
-/// rather than the two literal CSS layers the live fixture's `Card` element
-/// — and this crate's own `crates/web` DOM renderer — actually paint.
-/// `render::shadow::shadow_vertices` threads a `Shadow`'s `spread` through
-/// unclamped (#516) — needed for this second layer's literal `-1px` CSS
-/// spread — and `components::card::card` loops `emit_shadow` once per
-/// element instead of assuming exactly one shadow.
-///
-/// A real-Chrome byte-for-byte comparison (`examples/shadcn-parity`'s
-/// `webgpu.html` vs. its `shadcn.html` DOM reference pane, same probe column
-/// directly under the card's bottom edge, both themes, before vs. after
-/// #516 — see [`WgpuTheme::card_elevated`]'s own doc for the full table and
-/// methodology) confirms a real, previously-reported gap on light theme:
-/// this renderer's card is a fraction of a pixel taller than the DOM
-/// reference's own (its top and left edges land on the exact same row/
-/// column as Chrome's, crisp and within a few bytes — only the bottom edge
-/// sits ~0.6px lower, splitting the border's own analytic-AA fringe across
-/// two rows there instead of one; a pre-existing sub-pixel sizing
-/// difference, not something #516 touches), so naively comparing "row N
-/// past the border" in each image is misleading. Estimating the border's
-/// own (known, from the crisp top/left edges) contribution to that
-/// straddled row and attributing the rest of the falloff band to the shadow
-/// itself shows the pre-#516 single layer carried only about a third of
-/// Chrome's real shadow-sm density — genuinely too faint, matching the
-/// issue's original report — and this literal two-layer implementation
-/// brings it to roughly 80-85%. On the dark palette, before and after are
-/// byte-identical at this probe (confirmed, not assumed): the derived
-/// white-overlay alpha is so tiny against the near-black `surface` that
-/// doubling it per layer still rounds to the same 8-bit value (#442/#464's
-/// own pre-existing readback floor, out of #516's scope).
+/// No shadow: two transparent layers. See [`ThemeTokens::card_shadow`].
 fn card_shadow_tokens() -> [ShadowStyle; 2] {
-    // #1270: the CSS numbers live in `mikui-style`'s Card recipe; this only
-    // maps its plain data onto this renderer's token type.
-    mikui_style::card().shadow.map(|layer| ShadowStyle {
-        color: Color::rgba(
-            layer.color[0],
-            layer.color[1],
-            layer.color[2],
-            layer.color[3],
-        ),
-        blur_radius: layer.blur,
-        spread: layer.spread,
-        offset_x: layer.offset_x,
-        offset_y: layer.offset_y,
-    })
+    [ShadowStyle {
+        color: Color::TRANSPARENT,
+        blur_radius: 0.0,
+        spread: 0.0,
+        offset_x: 0.0,
+        offset_y: 0.0,
+    }; 2]
 }
 
 /// Floating panel/sheet/toast elevation shadow (#507), shared by
@@ -1952,132 +1851,30 @@ impl WgpuTheme {
         }
     }
 
-    /// Shadcn-equivalent "real card" chrome (#415): same geometry as
-    /// [`Self::card`], plus the `shadow-sm`-equivalent elevation shadow a
-    /// real shadcn `Card` always paints. Used by the [`crate::walker`]'s
-    /// `NodeKind::Card` renderer — the semantic Card node
-    /// `examples/shadcn-parity`'s canvas pane builds its fixture from — not
-    /// by [`Self::card`]'s own list-row / inspector-row callers, which stay
-    /// flat.
+    /// The surface of the `Card` element: [`Self::card`]'s fill with the
+    /// recipe's radius and no stroke (its ring is painted by the walker,
+    /// outside the box). [`Self::card`]'s own list-row / inspector-row callers
+    /// do not change.
     ///
-    /// #442: each layer's actual color is re-derived from
-    /// `self.tokens.surface`'s own luma every call (see
-    /// `elevation_shadow_color`) rather than painted straight from
-    /// `tokens.card_shadow[_].color` — a single hardcoded hue cannot be
-    /// right for both a light and a dark surface. Each layer's own
-    /// `color.a`, `blur_radius`, `spread`, and offset are still the real
-    /// per-theme knobs (#516: two layers, matching shadcn's real two-layer
-    /// `shadow-sm` — see [`ThemeTokens::card_shadow`]'s own doc).
-    ///
-    /// #516's own real-Chrome byte table (`examples/shadcn-parity`'s
-    /// `webgpu.html` vs. `shadcn.html`, headless Chrome, `--force-color-
-    /// profile=srgb`, 900x700 viewport):
-    ///
-    /// | probe | shadcn (Chrome) | wgpu before #516 | wgpu after #516 |
-    /// |-----|-----------------|-------------------|-------------------|
-    /// | top edge, border row | 229 | 225 | 225 |
-    /// | left edge, border col | 229 | 224 | 224 |
-    /// | bottom edge +0 (border row) | 229 | 244 | 244 |
-    /// | bottom edge +1 | 233 | 232 | 227 |
-    /// | bottom edge +2 | 245 | 249 | 239 |
-    /// | bottom edge +3 | 252 | 253 | 250 |
-    /// | bottom edge +4 | 254 | 255 | 255 |
-    /// | bottom edge +5 | 255 | 255 | 255 |
-    /// | dark bottom +0 (border row) | 46 | 28 | 28 |
-    /// | dark bottom +1 (still border AA, same split as light) | 8 | 30 | 30 |
-    /// | dark bottom +2 | 8 | 10 | 10 |
-    /// | dark bottom +3 | 9 | 10 | 10 |
-    /// | dark bottom +4 | 9 | 10 | 10 |
-    ///
-    /// Top and left edges land on the exact same pixel row/column as
-    /// Chrome's, crisp (one row/column, not split) and within a few bytes
-    /// — so there's no general card-wide offset. Only the bottom edge sits
-    /// ~0.6px lower (this renderer's card is a fraction of a
-    /// pixel taller than the DOM reference's own — a pre-existing sub-pixel
-    /// sizing difference, not something this change touches), which splits
-    /// the border's own analytic-AA fringe across two rows there (`+0`
-    /// reading `244`, a blend of card fill and border, then `+1` the rest)
-    /// instead of Chrome's one crisp row. That makes a literal row-by-row
-    /// comparison of the bottom-edge *shadow* rows misleading on its own:
-    /// summing the whole bottom-edge falloff band as printed (`+0..+5`)
-    /// gives 62 (Chrome) / 42 (before) / 60 (after), but that sum still
-    /// includes each image's own border contribution, which isn't equal
-    /// (Chrome's crisp border reads `229`, this renderer's reads `224`-
-    /// `225` at the uncontaminated top/left edges — about 4-5 bytes
-    /// darker). Subtracting that known border darkness from each sum
-    /// (`26` for Chrome, `~30` for this renderer) isolates the
-    /// shadow-only contribution: `36` (Chrome) vs. `~12` (before, about a
-    /// third of Chrome's density — genuinely too faint, matching this
-    /// issue's original report) vs. `~30` (after, roughly 80-85% of
-    /// Chrome's). Dark theme: `+0`/`+1` carry the same border-height
-    /// straddle as light theme (the `30` at `+1` is mostly border AA, not
-    /// the white overlay — don't read it as the overlay's own strength);
-    /// the only claim that matters here is that before and after are
-    /// byte-identical at every one of these rows (the derived
-    /// white-overlay alpha against a near-black `surface` rounds to the
-    /// same 8-bit value either way, regardless of border contamination);
-    /// the real Chrome dark render
-    /// diverges in *direction* too (a black shadow still reads a hair
-    /// darker than its near-black background, where this renderer's #442
-    /// tonal-elevation design intentionally substitutes a lighter overlay
-    /// instead) — a pre-existing, documented #442/#464 architectural
-    /// divergence and 8-bit floor, not something #516 touches or should
-    /// fix.
-    ///
-    /// #516's reopened-comment follow-up (falloff *depth*, not magnitude):
-    /// a fresh real-Chrome measurement on the *browser canvas specifically*
-    /// (`examples/shadcn-parity/webgpu.html`, headless Chrome's own
-    /// `--screenshot`, 1280-wide light-theme viewport, device-pixel-ratio
-    /// 1 — not the native offscreen Lavapipe harness this crate's own
-    /// `card_shadow_vector_gpu` GPU tests run on, which blends in this
-    /// renderer's documented *linear* space rather than the real canvas's
-    /// sRGB one) confirmed the reopened report: at the card's bottom edge,
-    /// `Δ = background − sample` for the border row (`y+0`) and the five
-    /// rows below it —
-    ///
-    /// | offset | shadcn (Chrome) | wgpu, `blur_extent = blur_radius * 0.35` | wgpu, `* 0.7` |
-    /// |-----|-----|-----|-----|
-    /// | y+0 (border row) | 26 | 31 | 31 |
-    /// | y+1 | 24 | 21 | 23 |
-    /// | y+2 | 12 | 8 | 12 |
-    /// | y+3 | 4 | 0 | 5 |
-    /// | y+4 | 1 | 0 | 1 |
-    /// | y+5 | 0 | 0 | 0 |
-    ///
-    /// — reproduced at three separate probe columns (card center and both
-    /// edges, all away from any corner arc), agreeing to the byte. `y+0`/
-    /// `y+1` are the border's own row (per the table above, the border's
-    /// AA fringe splits across two rows here but not in Chrome's crisp
-    /// one), not part of the shadow's own falloff, so they're expected to
-    /// differ regardless of `blur_extent`. From `y+2` on, `* 0.35` fully
-    /// decays to background by `y+3` while shadcn's own reference is still
-    /// measurably non-zero through `y+4` — the shadow doesn't reach as
-    /// *far*, reading flatter/harder-edged than Chrome's; the gap widens
-    /// with distance (`y+1` is only a few bytes off, `y+3`/`y+4` are a
-    /// full zero where shadcn's own reference still isn't), the signature
-    /// of a falloff *extent* bug rather than a uniform density one.
-    /// `* 0.7` (not CSS's own blur-to-sigma rule
-    /// of thumb, `blur_radius / 2`, which was tried first and undershot at
-    /// `y+3`/`y+4`) is the value that closes this gap on the real canvas:
-    /// `y+2` through `y+5` all land within a byte of shadcn's own reference.
-    /// `color.a * 0.6` (the density fudge) needed no change — the near-edge
-    /// density already tracked shadcn's closely at every factor tried, so
-    /// retuning it alongside `blur_extent` would have overshot. See
-    /// `render::shadow::shadow_vertices`'s own `blur_extent` doc for where
-    /// this conversion actually lives.
+    /// The shadow is `None` unless a layer of `tokens.card_shadow` has an
+    /// alpha. Each layer's colour is then re-derived from `tokens.surface`'s
+    /// luma (#442, see `elevation_shadow_color`); its alpha, blur, spread and
+    /// offset are the token's.
     pub fn card_elevated(&self) -> CardStyle {
-        let card_shadow = self.tokens.card_shadow.map(|layer| ShadowStyle {
-            color: elevation_shadow_color(self.tokens.surface, layer.color.a),
-            ..layer
+        let casts = self.tokens.card_shadow.iter().any(|l| l.color.a > 0.0);
+        let shadow = casts.then(|| {
+            self.tokens.card_shadow.map(|layer| ShadowStyle {
+                color: elevation_shadow_color(self.tokens.surface, layer.color.a),
+                ..layer
+            })
         });
         CardStyle {
-            // #1270: the Card's radius is the recipe's (`rounded-xl`), not
-            // `SpacingTokens::radius_card`, which list rows, images, inputs
-            // and scroll areas share. The shadow stays a theme token
-            // (`card_shadow`, defaulted from the same recipe) so a custom
-            // theme can still override it.
+            stroke: Color::TRANSPARENT,
+            stroke_width: 0.0,
+            // #1270: the recipe's radius, not `SpacingTokens::radius_card`,
+            // which list rows, images, inputs and scroll areas share.
             corner_radius: mikui_style::card().radius,
-            shadow: Some(card_shadow),
+            shadow,
             ..self.card()
         }
     }
@@ -4216,55 +4013,51 @@ mod tests {
         assert_ne!(theme.card().fill, theme.card_selected().fill);
     }
 
-    /// #507 regression pin: `card_shadow`'s shipped blur/spread/alpha/
-    /// offset, asserted in a plain (non-`gpu-tests`) unit test so a future
-    /// edit can't silently drift the token's magnitude back toward #430's
-    /// pre-#507 overtune without a CPU-only test catching it immediately
-    /// — `render::card_shadow_vector_gpu`'s own pixel-level tests pin the
-    /// same values' real on-screen effect, but only run under `gpu-tests
-    /// + slug` on CI's Lavapipe runner.
+    /// A `Card` casts no shadow unless a theme gives it one.
     #[test]
-    fn card_shadow_token_is_pinned_to_the_issues_literal_css_numbers() {
-        let theme = WgpuTheme::default();
-        assert_eq!(
-            theme.tokens.card_shadow,
-            [
-                // shadcn's real `shadow-sm` (`crates/web/src/styles.css`'s
-                // `.card` rule), layer 1: `0 1px 3px 0 rgb(0 0 0 / 0.1)`.
-                ShadowStyle {
-                    color: Color::rgba(0.0, 0.0, 0.0, 0.1),
-                    blur_radius: 3.0,
-                    spread: 0.0,
-                    offset_x: 0.0,
-                    offset_y: 1.0,
-                },
-                // Layer 2: `0 1px 2px -1px rgb(0 0 0 / 0.1)` — the
-                // negative `spread` #516's `shadow_vertices` fix threads
-                // through unclamped.
-                ShadowStyle {
-                    color: Color::rgba(0.0, 0.0, 0.0, 0.1),
-                    blur_radius: 2.0,
-                    spread: -1.0,
-                    offset_x: 0.0,
-                    offset_y: 1.0,
-                },
-            ]
-        );
+    fn the_default_card_shadow_is_two_transparent_layers() {
+        for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+            for layer in theme.tokens.card_shadow {
+                assert_eq!(layer.color, Color::TRANSPARENT);
+                assert_eq!(
+                    (
+                        layer.blur_radius,
+                        layer.spread,
+                        layer.offset_x,
+                        layer.offset_y
+                    ),
+                    (0.0, 0.0, 0.0, 0.0)
+                );
+            }
+            assert_eq!(theme.card_elevated().shadow, None);
+        }
+    }
+
+    /// `theme` with a Card shadow of its own.
+    fn with_card_shadow(mut theme: WgpuTheme) -> WgpuTheme {
+        let layer = |blur_radius, spread| ShadowStyle {
+            color: Color::rgba(0.0, 0.0, 0.0, 0.1),
+            blur_radius,
+            spread,
+            offset_x: 0.0,
+            offset_y: 1.0,
+        };
+        theme.tokens.card_shadow = [layer(3.0, 0.0), layer(2.0, -1.0)];
+        theme
     }
 
     /// #415: `card()`'s own list-row / inspector-row resolver must keep its
     /// pre-#415 "no shadow" contract; `card_elevated()` — the semantic
     /// shadcn `Card` resolver — must set the dedicated `card_shadow` token
-    /// (#516: both of its two layers), and otherwise match `card()`'s
-    /// geometry exactly.
+    /// (#516: both of its two layers), and keep `card()`'s fill.
     #[test]
     fn card_elevated_adds_the_card_shadow_token_and_nothing_else() {
-        let theme = WgpuTheme::dark();
+        let theme = with_card_shadow(WgpuTheme::dark());
         assert_eq!(theme.card().shadow, None);
         let shadows = theme
             .card_elevated()
             .shadow
-            .expect("card_elevated always sets a shadow");
+            .expect("the theme sets a shadow");
         // #442: the dark theme's `surface` is near-black, so each
         // elevation-shadow layer must resolve to a *derived* white
         // overlay, not `card_shadow`'s own stored (light-theme-tuned)
@@ -4291,21 +4084,19 @@ mod tests {
             // `offset_y`.
             assert_eq!(shadow.offset_x, token.offset_x);
             assert_eq!(shadow.offset_y, token.offset_y);
-            assert_eq!(
-                shadow.offset_y, 1.0,
-                "card_shadow must ship shadcn shadow-sm's 1px downward offset"
-            );
         }
-        // #1270: the corner radius is the Card recipe's (`rounded-xl`), the
-        // one field that deliberately differs from `card()`'s shared one.
+        // The Card's radius is its recipe's and it has no stroke inside its
+        // box; `card()` keeps both of its own.
         assert_eq!(
             CardStyle {
                 shadow: None,
                 corner_radius: theme.card().corner_radius,
+                stroke: theme.card().stroke,
+                stroke_width: theme.card().stroke_width,
                 ..theme.card_elevated()
             },
             theme.card(),
-            "card_elevated must match card()'s own fill/stroke exactly"
+            "card_elevated must keep card()'s fill"
         );
     }
 
@@ -4342,12 +4133,12 @@ mod tests {
     /// one-off hardcoded flip for the default dark palette alone.
     #[test]
     fn card_elevated_shadow_flips_to_black_on_a_light_surface() {
-        let mut theme = WgpuTheme::default();
+        let mut theme = with_card_shadow(WgpuTheme::default());
         theme.tokens.surface = Color::rgba(0.98, 0.98, 0.97, 1.0);
         let shadows = theme
             .card_elevated()
             .shadow
-            .expect("card_elevated always sets a shadow");
+            .expect("the theme sets a shadow");
         for (shadow, token) in shadows.iter().zip(theme.tokens.card_shadow.iter()) {
             // #1270: the painter scales `color.a` by `SHADOW_PAINT_OPACITY`,
             // so the resolved alpha undoes it to paint the token's CSS alpha.
@@ -4365,7 +4156,10 @@ mod tests {
     #[test]
     fn card_shadow_is_solved_per_blend_space() {
         let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
-        let layers = WgpuTheme::light().card_elevated().shadow.unwrap();
+        let layers = with_card_shadow(WgpuTheme::light())
+            .card_elevated()
+            .shadow
+            .unwrap();
         assert_eq!(
             card_shadow_for_blend_space(layers, white, BlendSpace::SrgbDirect),
             layers
@@ -4378,7 +4172,10 @@ mod tests {
                 (css.blur_radius, css.spread)
             );
         }
-        let dark = WgpuTheme::dark().card_elevated().shadow.unwrap();
+        let dark = with_card_shadow(WgpuTheme::dark())
+            .card_elevated()
+            .shadow
+            .unwrap();
         let backdrop = WgpuTheme::dark().tokens.surface;
         assert_eq!(
             card_shadow_for_blend_space(dark, backdrop, BlendSpace::Linear),
@@ -4386,34 +4183,18 @@ mod tests {
         );
     }
 
-    /// #1270: the semantic Card's resolved radius and shadow geometry are the
-    /// `mikui-style` Card recipe's, in both themes (the dark theme's tonal
-    /// overlay changes only the colour). Alpha is checked as painted:
-    /// `color.a * SHADOW_PAINT_OPACITY` is the recipe's CSS alpha on the light
-    /// theme.
+    /// #1270: the semantic Card's radius is the `mikui-style` Card recipe's,
+    /// in both themes, and it paints no stroke inside its box.
     #[test]
     fn card_elevated_resolves_the_mikui_style_card_recipe() {
-        let recipe = mikui_style::card();
         for (name, theme) in [("light", WgpuTheme::light()), ("dark", WgpuTheme::dark())] {
             let style = theme.card_elevated();
-            assert_eq!(style.corner_radius, recipe.radius, "{name} radius");
+            assert_eq!(style.corner_radius, mikui_style::card().radius, "{name}");
             assert_eq!(style.corner_radius, 14.0, "{name} radius is rounded-xl");
-            let layers = style.shadow.expect("the Card always has a shadow");
-            for (layer, spec) in layers.iter().zip(recipe.shadow) {
-                assert_eq!(layer.offset_x, spec.offset_x, "{name} offset_x");
-                assert_eq!(layer.offset_y, spec.offset_y, "{name} offset_y");
-                assert_eq!(layer.blur_radius, spec.blur, "{name} blur");
-                assert_eq!(layer.spread, spec.spread, "{name} spread");
-            }
-            if name == "light" {
-                for (layer, spec) in layers.iter().zip(recipe.shadow) {
-                    assert_eq!(layer.color.r, spec.color[0]);
-                    assert_eq!(layer.color.g, spec.color[1]);
-                    assert_eq!(layer.color.b, spec.color[2]);
-                    let painted = layer.color.a * SHADOW_PAINT_OPACITY;
-                    assert!((painted - spec.color[3]).abs() < 1e-6, "painted {painted}");
-                }
-            }
+            assert_eq!(
+                (style.stroke, style.stroke_width),
+                (Color::TRANSPARENT, 0.0)
+            );
         }
         // The shared radius token is untouched.
         assert_eq!(WgpuTheme::light().card().corner_radius, 8.0);
@@ -4461,30 +4242,20 @@ mod tests {
         }
     }
 
-    /// Post-#465 regression (independent review, fast-follow): the dark
-    /// branch of `elevation_shadow_color` ignored `alpha` entirely, always
-    /// deriving from a hardcoded nominal value — a theme could never
-    /// disable the dark-theme shadow via `alpha == 0.0`, unlike the light
-    /// branch (`card_elevated_shadow_flips_to_black_on_a_light_surface`
-    /// above), which already respects it directly.
+    /// Post-#465 regression: alpha 0 must disable the dark-theme overlay, not
+    /// just shrink it. No layer with an alpha means no shadow at all.
     #[test]
-    fn card_elevated_shadow_is_fully_transparent_when_alpha_is_zero_on_a_dark_surface() {
-        let mut theme = WgpuTheme::default();
+    fn card_elevated_casts_no_shadow_when_alpha_is_zero_on_a_dark_surface() {
+        let mut theme = with_card_shadow(WgpuTheme::dark());
         for layer in &mut theme.tokens.card_shadow {
             layer.color.a = 0.0;
         }
-        let shadows = theme
-            .card_elevated()
-            .shadow
-            .expect("card_elevated always sets a shadow");
-        for shadow in &shadows {
-            assert_eq!(
-                shadow.color.a, 0.0,
-                "alpha=0 must fully disable the dark-theme shadow overlay, not \
-                 just shrink it to the near-invisible default — got {}",
-                shadow.color.a
-            );
-        }
+        assert_eq!(theme.card_elevated().shadow, None);
+        // One layer that shows is enough, and the other stays transparent.
+        theme.tokens.card_shadow[1].color.a = 0.1;
+        let [first, second] = theme.card_elevated().shadow.expect("one layer shows");
+        assert_eq!(first.color.a, 0.0);
+        assert!(second.color.a > 0.0);
     }
 
     /// Same regression: a non-default `alpha` must actually move the
@@ -4506,7 +4277,7 @@ mod tests {
             theme
                 .card_elevated()
                 .shadow
-                .expect("card_elevated always sets a shadow")[0]
+                .expect("alpha above 0 casts a shadow")[0]
                 .color
                 .a
         };

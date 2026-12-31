@@ -18,10 +18,3 @@ pub(super) fn shadowed_card(theme: &WgpuTheme) -> CardStyle {
         shadow: Some([layer(3.0, 0.0), layer(2.0, -1.0)]),
     }
 }
-
-#[test]
-fn the_shadowed_card_equals_card_elevated() {
-    for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
-        assert_eq!(shadowed_card(&theme), theme.card_elevated());
-    }
-}
