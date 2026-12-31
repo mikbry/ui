@@ -10,7 +10,6 @@
   {"component": "code-block", "panes": ["dom", "gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["14px/400 for 14px/500"]},
   {"component": "collapsible", "panes": ["dom", "gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["14px/700 for 14px/600"]},
   {"component": "combobox", "panes": ["dom", "gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["12px/400 for 12px/500"]},
-  {"component": "command", "panes": ["dom", "gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["14px/500 for 14px/400"]},
   {"component": "command", "panes": ["gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["16px/400 for 14px/400"]},
   {"component": "data-table", "panes": ["dom", "gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["14px/400 for 14px/500"]},
   {"component": "direction", "panes": ["dom", "gpu"], "cause": "the recipe sets this text in another style than the reference's", "styles": ["12.8px/500 for 14px/400", "14px/400 for 14px/500"]},

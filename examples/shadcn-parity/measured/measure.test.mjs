@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
 import { generate } from './generate.mjs';
 import { STATES, boxes, cellValues, drive, expand, round } from './measure.mjs';
+import { apart, bytes, fadedBorder } from './verify-canvas.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const temporary = mkdtempSync(join(tmpdir(), 'mikui-measured-'));
@@ -634,4 +635,17 @@ together('a panel that never opens, or a press that would not open one, is an er
 
 suite('the measured values', { concurrency: true }, () => {
   for (const [name, run] of cases) test(name, run);
+});
+
+test('a faded border is held to what its CSS says where the browser rounds twice', () => {
+  const white = [1, 1, 1], border = 'red';
+  const colors = new Map([['red', [231 / 255, 0, 11 / 255, 1]], ['thin', [1, 0, 0, 0.2]]]);
+  const style = { opacity: '0.5', 'border-top-color': border };
+  const css = fadedBorder(style, colors, white);
+  assert.equal(bytes(css), '243 128 133');
+  // The software browser's own pixel, and one that would be wrong.
+  assert.equal(apart(css, [242 / 255, 126 / 255, 132 / 255]), 2);
+  assert.ok(apart(css, [240 / 255, 124 / 255, 130 / 255]) > 2);
+  assert.equal(fadedBorder({ ...style, opacity: '1' }, colors, white), undefined);
+  assert.equal(fadedBorder({ ...style, 'border-top-color': 'thin' }, colors, white), undefined);
 });

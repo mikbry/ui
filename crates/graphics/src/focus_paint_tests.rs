@@ -1155,3 +1155,21 @@ fn font_normal_writes_a_button_s_label_in_the_regular_weight() {
         );
     }
 }
+
+#[test]
+fn a_command_item_s_label_has_the_regular_weight() {
+    use mikui_core::components::{Command, CommandGroup, CommandItem};
+    let group = CommandGroup::new("Settings").item(CommandItem::new("Profile"));
+    let core = Mikui::new().child(Command::new().nova().group(group));
+    let output = walk(&core, WgpuTheme::light(), BlendSpace::Linear, None);
+    let weights: Vec<_> = output
+        .scene
+        .primitives
+        .iter()
+        .filter_map(|primitive| match primitive {
+            Primitive::Text(text) if text.content == "Profile" => Some(text.style.weight),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(weights, [crate::types::FontWeight::Regular]);
+}

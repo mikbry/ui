@@ -57,6 +57,13 @@ export const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(Math.round(v
 // A software adapter blends in 8 bits of linear light. One step there is six
 // of the 255 near black, so half a step is what rounding can add.
 export const steps = (a, b) => Math.max(...a.map((v, i) => 255 * Math.abs(decode(v) - decode(b[i]))));
+// A software browser rounds twice where a group fades the reference: its opaque
+// border is up to 2 of the 255 from what its CSS says. Ours is then held to that
+// colour, which this computes, or gives nothing where no such border is drawn.
+export const fadedBorder = (style, colors, backdrop) => {
+  const opacity = Number(style.opacity), color = colors.get(wanted(style['border-top-color']));
+  return opacity < 1 && color?.[3] === 1 ? over([...color.slice(0, 3), opacity], backdrop) : undefined;
+};
 export const bytes = color => color.map(v => Math.round(v * 255)).join(' ');
 
 export const wanted = value => ['token', 'factor', 'mix'].some(name => value?.[name] !== undefined) ? value.value : value;
@@ -560,6 +567,8 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
         const difference = apart(color, found[name]);
         tally.pixels++;
         tally.largest[name] = Math.max(tally.largest[name] ?? 0, difference);
+        const css = rounds && name === 'the border' && fadedBorder(cells[root].style, colors, backdrop);
+        if (css && apart(css, color) <= 2 && apart(css, found[name]) <= PIXEL) continue;
         if (difference > PIXEL && !(rounds && mode.linear && steps(color, found[name]) <= 0.5)) at(Object.keys(spec.parts)[0], `pixel ${name}`, bytes(color), bytes(found[name]));
       }
     });

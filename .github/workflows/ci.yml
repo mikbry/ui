@@ -1271,11 +1271,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-latest
-    # A fifth of the pages each, under 15 minutes of a developer machine. The
-    # software adapter draws a whole page for every state: about 15 to 36
-    # minutes, estimated from the times before the Button's specs.
+    # Every tenth page each. The software adapter draws a whole page for every
+    # state: about 16 to 30 minutes, estimated from a run in five parts. A
+    # multiple of four gives one part the same theme and direction of every
+    # component, so all the long pages.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -1284,7 +1285,7 @@ jobs:
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
           WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
-        run: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/5
+        run: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/10
 
   shadcn-parity-reference:
     # #1367: the measuring tool and what it reads from the reference.
