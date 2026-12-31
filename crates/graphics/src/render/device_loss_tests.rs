@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use super::buffer_init::loss_point;
-use super::device_loss::{Kept, Present};
+use super::device_loss::{Kept, Present, Scale};
 use super::limit_cap::small_gpu;
 use super::shared_state_tests::{fonts, objects, texture, Fonts, Window};
 use super::small_gpu_tests::assert_small;
@@ -48,7 +48,7 @@ struct Owner {
 
 impl Owner {
     fn new(transparent: bool, fonts: &Fonts) -> Self {
-        let mut kept = Kept::new(SIZE, transparent);
+        let mut kept = Kept::new(SIZE, Scale::any(), transparent);
         kept.clear_color = Some(if transparent {
             Color::rgba(0.2, 0.1, 0.3, 0.5)
         } else {

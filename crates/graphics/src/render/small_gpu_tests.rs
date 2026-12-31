@@ -1,6 +1,10 @@
 //! A GPU with lower limits than wgpu's defaults, and windows larger than its
 //! largest texture.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
+use super::device_loss::{Kept, Scale};
 use super::limit_cap::small_gpu;
 use super::offscreen::{OffscreenError, OffscreenRenderer};
 use super::shared::ApplicationGpu;
@@ -105,7 +109,7 @@ fn draw_oversized(size: (u32, u32), fitted: (u32, u32)) {
     let host = offscreen(1, 1).unwrap();
     let device = host.device();
     assert_eq!(
-        ApplicationRenderer::default().fit_window(device, size),
+        ApplicationRenderer::default().fit_window(device, &Kept::new(size, Scale::any(), false)),
         fitted
     );
     let fonts = fonts();
@@ -163,6 +167,25 @@ fn draw_oversized(size: (u32, u32), fitted: (u32, u32)) {
         half.contains(&r) && half.contains(&g) && b == 0,
         "the layer: {r} {g} {b}"
     );
+}
+
+/// The first device, a resize and a new device all fit the window through
+/// `fit_window`, so a scale that changed in between counts from then on.
+#[test]
+fn a_window_is_fitted_with_the_scale_it_has_now() {
+    let _cap = small_gpu();
+    let host = offscreen(1, 1).unwrap();
+    let application = ApplicationRenderer::default();
+    let scale = Arc::new(AtomicU32::new(1));
+    let read = scale.clone();
+    let now = Scale(Box::new(move || f64::from(read.load(Ordering::Relaxed))));
+    let window = Kept::new((6000, 1000), now, false);
+    let fitted = || application.fit_window(host.device(), &window);
+    assert_eq!(fitted(), (4096, 683));
+    scale.store(2, Ordering::Relaxed);
+    assert_eq!(fitted(), (4096, 682));
+    scale.store(5, Ordering::Relaxed);
+    assert_eq!(fitted(), (4095, 685));
 }
 
 #[test]

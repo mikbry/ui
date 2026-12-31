@@ -593,11 +593,11 @@ more than the defaults. `OffscreenRenderer::with_limits` asks for exactly what
 the caller gives.
 
 A window with a side longer than the largest texture is drawn at a lower
-resolution, both axes by the same factor, and the window system shows the
-picture. Both sides stay multiples of an integer window scale (1, 2, 3, 4 or 6),
-as Wayland requires of a buffer. macOS and Windows stretch the picture over the
-window; on Linux this is not verified. `SurfaceRenderer::size` stays the
-window's own size.
+resolution, both axes by the same factor up to rounding, and the window system
+shows the picture. The sides are rounded to whole pixels, or to multiples of the
+window's scale where that is an integer, as Wayland requires of a buffer. macOS
+and Windows stretch the picture over the window; on Linux this is not verified.
+`SurfaceRenderer::size` stays the window's own size.
 
 An image or a glyph picture larger than the limit is not drawn. An offscreen
 target larger than it is an error. There is no glyph atlas texture, and vector

@@ -385,41 +385,63 @@ impl ApplicationRenderer {
         lock(&self.0.device).unfitted = !fit;
     }
 
-    /// The size of the surface and frame of a window of `size` on `device`:
-    /// [`fitted_size`] for its largest texture.
-    pub(super) fn fit_window(&self, device: &wgpu::Device, size: (u32, u32)) -> (u32, u32) {
+    /// The size of the surface and frame of a window on `device`:
+    /// [`fitted_size`] for its largest texture and the window's present scale.
+    pub(super) fn fit_window(&self, device: &wgpu::Device, window: &Kept) -> (u32, u32) {
         if lock(&self.0.device).unfitted {
-            return size;
+            return window.size;
         }
         let largest = device.limits().max_texture_dimension_2d;
-        fitted_size(size, largest)
+        fitted_size(window.size, window.scale.now(), largest)
     }
 }
 
-/// `size`, both sides shrunk by the same factor until they are at most
-/// `largest`.
-///
-/// Wayland ends an application whose buffer is not a multiple of the window's
-/// integer scale. The window's own size is one, so the result keeps the factors
-/// it shares with 12, which holds the scales 1, 2, 3, 4 and 6.
-pub(super) fn fitted_size((width, height): (u32, u32), largest: u32) -> (u32, u32) {
-    let step = [12, 6, 4, 3, 2]
-        .into_iter()
-        .find(|step| width % step == 0 && height % step == 0)
-        .unwrap_or(1);
+/// `size` if no side is longer than `largest`, and otherwise both sides shrunk
+/// by the same factor, to whole steps of an integer window `scale`: Wayland
+/// ends an application whose buffer is not a multiple of it. A window with a
+/// fractional scale has no such rule.
+pub(super) fn fitted_size(size: (u32, u32), scale: f64, largest: u32) -> (u32, u32) {
+    let (width, height) = size;
+    if width.max(height) <= largest {
+        return size;
+    }
+    let whole = scale >= 1.0 && scale.fract() == 0.0;
+    let step = if whole { scale as u32 } else { 1 };
     let (width, height) = crate::types::clamped_physical_size(
         (width / step).into(),
         (height / step).into(),
         1.0,
-        largest / step,
+        (largest / step).max(1),
     );
     (width * step, height * step)
+}
+
+/// Reads a window's scale factor, which changes with its display.
+pub(super) struct Scale(pub(super) Box<dyn Fn() -> f64 + Send + Sync>);
+
+impl Scale {
+    /// For a window system that takes a surface of any size.
+    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+    pub(super) fn any() -> Self {
+        Self(Box::new(|| 1.0))
+    }
+
+    fn now(&self) -> f64 {
+        (self.0)()
+    }
+}
+
+impl fmt::Debug for Scale {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Scale({})", self.now())
+    }
 }
 
 /// What a window keeps across devices.
 #[derive(Debug)]
 pub(super) struct Kept {
     pub(super) size: (u32, u32),
+    pub(super) scale: Scale,
     /// The transparency that was asked for, not what a surface gave.
     pub(super) asked_transparent: bool,
     /// What the present or last surface gave.
@@ -437,9 +459,10 @@ pub(super) struct Kept {
 
 impl Kept {
     #[cfg_attr(not(any(winit_shell, target_os = "macos")), allow(dead_code))]
-    pub(super) fn new(size: (u32, u32), asked_transparent: bool) -> Self {
+    pub(super) fn new(size: (u32, u32), scale: Scale, asked_transparent: bool) -> Self {
         Self {
             size,
+            scale,
             asked_transparent,
             transparent: asked_transparent,
             sample_count: 1,
@@ -600,9 +623,7 @@ impl<W> SurfaceRenderer<'_, W> {
             .surface
             .as_ref()
             .ok_or_else(|| MikuiError::initialization("create_surface failed"))?;
-        let size = self
-            .application
-            .fit_window(&present.gpu.device, self.kept.size);
+        let size = self.application.fit_window(&present.gpu.device, &self.kept);
         let (config, mut frame) = super::surface_frame(&present, surface, &self.kept, size)?;
         self.kept.apply(&mut frame);
         self.kept.transparent = frame.transparent;

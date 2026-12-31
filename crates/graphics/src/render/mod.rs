@@ -1118,12 +1118,16 @@ impl Renderer {
                 instance.create_surface(window.clone()).ok()
             }))
         };
+        let scale = {
+            let window = window.clone();
+            device_loss::Scale(Box::new(move || window.scale_factor()))
+        };
         Self::from_surface(
             application,
             window,
             instance,
             surface,
-            Kept::new((width, height), transparent),
+            Kept::new((width, height), scale, transparent),
             Some(remake),
         )
         .await
@@ -1175,7 +1179,7 @@ impl<'window> AppKitRenderer<'window> {
             })
         }
         .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
-        let mut kept = Kept::new((width, height), false);
+        let mut kept = Kept::new((width, height), device_loss::Scale::any(), false);
         kept.bounded_drawables = true;
         // AppKit keeps its surface across devices: nothing remakes it.
         pollster::block_on(Self::from_surface(
@@ -1373,7 +1377,8 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     /// Reconfigure the surface (and the MSAA color attachment when
     /// applicable) for a new window size. No-op on `0×N` or `N×0` — wgpu
     /// refuses those. A window larger than the device's largest texture is
-    /// drawn at a lower resolution, both sides by the same factor.
+    /// drawn at a lower resolution, both sides by the same factor up to
+    /// rounding.
     pub fn resize(&mut self, width: u32, height: u32) {
         let Some((width, height)) = clamp_resize(width, height) else {
             return;
@@ -1382,9 +1387,7 @@ impl<'window, W> SurfaceRenderer<'window, W> {
         let Some(bound) = self.bound.as_mut().filter(|bound| !bound.present.probe()) else {
             return;
         };
-        let (width, height) = self
-            .application
-            .fit_window(&bound.frame.device, (width, height));
+        let (width, height) = self.application.fit_window(&bound.frame.device, &self.kept);
         bound.config.width = width;
         bound.config.height = height;
         // The surface first: a size it refuses may not fit the targets either.
