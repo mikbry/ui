@@ -4,10 +4,14 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-repository.workspace = true
 rust-version.workspace = true
-description = "Backend-neutral 2D path/curve model + deterministic Slug glyph curve/band encoder (no GPU deps)"
+description = "2D paths and curves, and a Slug glyph encoder, with no GPU dependency."
+repository.workspace = true
+readme = "README.md"
+keywords = ["vector", "path", "bezier", "glyph", "slug"]
+categories = ["graphics", "rendering", "gui"]
+include = ["/src/**", "/README.md", "/LICENSE-*"]
 
 [dependencies]
 thiserror = { workspace = true }
-mikui-text = { path = "../text" }
+mikui-text = { version = "0.10.0", path = "../text" }

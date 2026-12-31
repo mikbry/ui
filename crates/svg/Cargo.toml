@@ -4,14 +4,18 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-repository.workspace = true
 rust-version.workspace = true
-description = "Sanitized-subset SVG parser + mikui-vector lowering: roxmltree for XML, hand-written value parsers for numbers/path-data/transform/color (no svgtypes, no usvg)"
+description = "A parser for a limited subset of SVG that turns it into mikui-vector paths."
+repository.workspace = true
+readme = "README.md"
+keywords = ["svg", "parser", "vector", "icon", "gui"]
+categories = ["graphics", "parser-implementations", "gui"]
+include = ["/src/**", "/README.md", "/LICENSE-*"]
 
 [dependencies]
 thiserror = { workspace = true }
 roxmltree = { workspace = true }
-mikui-vector = { path = "../vector" }
+mikui-vector = { version = "0.10.0", path = "../vector" }
 
 [dev-dependencies]
 # `tests/icon_from_source.rs` proves an application can turn SVG source into an

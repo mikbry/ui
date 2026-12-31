@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 const code = ['code'];
 const scripts = ['scripts'];
+const packages = ['code', 'packages'];
 
 // For each job, the outputs of `changes` that may switch it off. `ci.test.mjs`
 // keeps this table equal to the `if:` lines of the workflow.
@@ -18,6 +19,8 @@ export const GATES = {
   'gpu-offscreen': code,
   'feature-slug': code,
   'mikui-backend-matrix': code,
+  'publish-rehearsal': packages,
+  'outside-project': packages,
   'mikui-examples': code,
   wasm32: code,
   'wasm32-browser-tests': code,
@@ -40,7 +43,7 @@ export const GATES = {
   'terminal-scripts': scripts,
 };
 
-const OUTPUTS = ['code', 'full-matrix', 'scripts'];
+const OUTPUTS = ['code', 'full-matrix', 'scripts', 'packages'];
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export function evaluate(text, gates = GATES) {
