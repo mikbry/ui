@@ -445,13 +445,18 @@ function compareContent(differ, spec, want, node, texts, mirrored, axis, under) 
     }
     const ink = ours.color.slice(0, 3).map(v => Math.round(v * 255));
     // A faded text may carry its opacity in its colour's alpha, or be blended
-    // beforehand with what lies under it: its colour then says both.
+    // beforehand with what lies under it: its colour then says both. With the
+    // opacity in the alpha it lies on the faded fill, so its colour is moved
+    // by what the fill lost.
     const [wanted, seen] = [theirs.opacity * theirs.color[3] / 255, ours.opacity * ours.color[3]];
     const blended = wanted < 1 && seen === 1 && under;
     const expected = blended
       ? over([...over(theirs.color.map((v, i) => i < 3 ? v / 255 : theirs.color[3] / 255), under.fill), theirs.opacity], under.page)
         .map(v => Math.round(v * 255))
-      : theirs.color;
+      : ours.color[3] < 1 && under
+        ? theirs.color.slice(0, 3).map((v, i) => Math.round(v - (1 - theirs.opacity)
+          * 255 * (under.fill[i] - under.page[i])))
+        : theirs.color;
     if (ink.some((v, i) => Math.abs(expected[i] - v) > PAINTED)) differ(part, 'colour', expected, ink);
     if (!blended && !(Math.abs(wanted - seen) <= PAINTED_OPACITY)) differ(part, 'opacity', wanted, seen);
   }

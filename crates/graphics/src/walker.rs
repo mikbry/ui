@@ -127,10 +127,10 @@ use mikui_text::{
 use crate::balance;
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
-    card, composite_over, disabled_dim, disabled_stroke_color, emit_inset_focus_ring,
-    image as render_image_primitive, paint_bar, AreaBar, BarAxis, BlendSpace, ScrollAreaViewport,
-    StrokeDrawShape, DISABLED_ALPHA_FACTOR, DISABLED_CSS_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA,
-    MIN_TOUCH_TARGET_PX,
+    card, composite_over, disabled_dim, disabled_stroke_color, disabled_text,
+    emit_inset_focus_ring, image as render_image_primitive, paint_bar, AreaBar, BarAxis,
+    BlendSpace, ScrollAreaViewport, StrokeDrawShape, DISABLED_ALPHA_FACTOR,
+    DISABLED_CSS_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
 };
 use crate::rich_text::{PreparedRichText, TextFaces};
 use crate::scroll::ScrollState;
@@ -9711,8 +9711,25 @@ fn render_button(
         } else {
             text_color
         };
+    // Only the label: a spinner or an icon is no outline text, and an
+    // underline is a quad.
+    let underlined = ctx
+        .tree
+        .presentation::<mikui_style::element::Underline>(node.id)
+        .is_some();
+    let premixed = button.disabled && !calendar_day && !use_layer && !use_label_layer;
     let label_style = TextStyle {
-        color: text_color,
+        color: if premixed && !underlined {
+            disabled_text(
+                base_label,
+                composite_over(base_fill, ctx.current_background, ctx.blend_space),
+                ctx.current_background,
+                ctx.blend_space,
+                ctx.slug_font_id.is_some(),
+            )
+        } else {
+            text_color
+        },
         align: TextAlign::Center,
         ..style.label_style
     };
@@ -12680,6 +12697,84 @@ mod tests {
             }
         }
         assert_eq!(scalars, "Résumé");
+    }
+
+    /// The linear-light text lane takes a glyph's coverage through a curve that
+    /// guesses the ground from the text's colour. A disabled label has to come
+    /// out of it as a browser's group opacity does: as much ink as
+    /// `opacity: 0.5` leaves, on the faded fill.
+    #[test]
+    fn a_disabled_label_keeps_the_ink_of_group_opacity_on_a_linear_target() {
+        use mikui_color::{linear_to_srgb, srgb_to_linear, text_coverage_for_linear_blend};
+        use mikui_core::components::Button as CoreButton;
+        use mikui_text::CompositeTextSystem;
+
+        const LATO: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+        let registry = WgpuRendererRegistry::with_defaults();
+        let paint = |theme: WgpuTheme, button: CoreButton| {
+            let core = CoreMikui::new().child(button);
+            let options = WalkOptions {
+                viewport: Size::new(800.0, 600.0),
+                root_backdrop: Some(theme.tokens.surface.with_alpha(1.0)),
+                theme,
+                text_system: &text_system,
+                slug_font_id: Some(font_id),
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &HashMap::new(),
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+                blend_space: BlendSpace::Linear,
+            };
+            let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+            let label = out.scene.primitives.iter().find_map(|p| match p {
+                Primitive::Text(text) => Some(text.style.color),
+                _ => None,
+            });
+            let fill = out.scene.primitives.iter().find_map(|p| match p {
+                Primitive::Quad(quad) => Some(quad.fill),
+                _ => None,
+            });
+            (label.expect("a label"), fill.expect("a box"))
+        };
+        // The curve takes a dark page for rgb 23: on the darker one here light
+        // text keeps a little more ink.
+        for (theme, within) in [(WgpuTheme::default(), 0.02), (WgpuTheme::dark(), 0.06)] {
+            let page = theme.tokens.surface.with_alpha(1.0);
+            for variant in [ButtonVariant::Secondary, ButtonVariant::Outline] {
+                let button = || CoreButton::new("Download").variant(variant);
+                let (enabled, fill) = paint(theme, button());
+                let (label, _) = paint(theme, button().disabled(true));
+                // What group opacity leaves of the box, and of a covered pixel.
+                let under = composite_over(fill, page, BlendSpace::Linear);
+                let ground = disabled_dim(under, page, page, BlendSpace::Linear);
+                let covered = disabled_dim(enabled, under, page, BlendSpace::Linear);
+                // A grey stands for the three channels of these themes.
+                let linear = [label.r, label.g, label.b].map(srgb_to_linear);
+                let behind = srgb_to_linear(ground.g);
+                let coverages = (1..20).map(|i| i as f32 / 20.0).chain([1.0]);
+                let (mut painted, mut wanted) = (0.0, 0.0);
+                for coverage in coverages {
+                    let alpha = text_coverage_for_linear_blend(coverage * label.a, linear);
+                    painted += linear_to_srgb(behind + (linear[1] - behind) * alpha) - ground.g;
+                    wanted += (covered.g - ground.g) * coverage;
+                }
+                let ink = painted / wanted;
+                assert!(
+                    (ink - 1.0).abs() < within,
+                    "{variant:?} on a page of {}: {ink} of the ink",
+                    page.g
+                );
+            }
+        }
     }
 
     /// #439 review round 1: a real font's glyph advances almost never land

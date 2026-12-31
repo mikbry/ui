@@ -146,7 +146,7 @@ pub(crate) use button::DISABLED_ALPHA_FACTOR;
 // Crate-private: `walker::render_button` reuses the exact same disabled-dim
 // helper `components::button::button_with` applies (#506), instead of a
 // second, independently-drifting copy of the correction.
-pub(crate) use button::disabled_dim;
+pub(crate) use button::{disabled_dim, disabled_text};
 // Crate-private: `walker::render_button` resolves its border through this
 // instead of a bare `disabled_dim` call (#533) — see that function's own
 // doc for why the border needs its own, non-`slug`/`slug`-forked path.
