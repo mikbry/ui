@@ -85,6 +85,8 @@ use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
 pub(crate) mod animation;
 #[cfg(winit_shell)]
 mod effects;
+#[cfg(any(winit_shell, all(target_os = "macos", feature = "appkit-host")))]
+mod late_clipboard;
 #[cfg(all(test, winit_shell))]
 mod renderer_added_tests;
 #[cfg(not(target_arch = "wasm32"))]
@@ -608,6 +610,9 @@ pub struct WgpuApp {
     /// is recorded there instead. See [`effects`].
     #[cfg(winit_shell)]
     outbox: Option<Rc<effects::Outbox>>,
+    /// Set by the AppKit host of a core application, which has no outbox.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    later: Option<late_clipboard::Later>,
     /// Opt-in F6 light/dark theme-toggle keybinding (#552) — `false` by
     /// default, matching `platform_host`/[`WgpuApp::set_theme`]'s own
     /// "the host decides, the library ships no default binding" shape.
@@ -1255,6 +1260,8 @@ impl WgpuApp {
             platform_host: None,
             #[cfg(winit_shell)]
             outbox: None,
+            #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+            later: None,
             theme_toggle_enabled: false,
             theme_toggle_requested: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
@@ -4462,15 +4469,23 @@ impl WgpuApp {
         if let Some(outbox) = &self.outbox {
             return Some(Rc::clone(outbox) as Rc<dyn mikui_core::platform::PlatformHost>);
         }
+        #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+        if let Some(later) = &self.later {
+            let host = self.platform_host.clone()?;
+            return Some(self.keeping(later, host));
+        }
         self.platform_host.clone()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn clipboard_may_be_late(&self) -> bool {
+        #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+        let kept = self.later.is_some();
+        #[cfg(not(all(target_os = "macos", feature = "appkit-host")))]
+        let kept = false;
         #[cfg(winit_shell)]
-        return self.outbox.is_some();
-        #[cfg(not(winit_shell))]
-        false
+        let kept = kept || self.outbox.is_some();
+        kept
     }
 
     /// Recompute [`WgpuApp::current_cursor`] from

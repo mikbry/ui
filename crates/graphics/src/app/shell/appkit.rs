@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use mikui_core::application::{Application, EventContext};
 use mikui_core::error::MikuiError;
-use mikui_core::platform::{Platform, PlatformEvent, PlatformHost, WindowId};
+use mikui_core::platform::{Platform, PlatformEvent, PlatformHost, WakeHandle, WindowId};
 use mikui_native::appkit::AppKitWindow;
 use mikui_runtime::NodeId;
 
@@ -22,6 +22,9 @@ struct RetainedHost {
     app: Option<Box<WgpuApp>>,
     host: Option<Box<AppKitHost<'static>>>,
     shared: Rc<RefCell<Shared>>,
+    /// Wakes the loop for a clipboard result that comes late. `None` without a
+    /// window.
+    wake: Option<WakeHandle>,
     /// The platform is to be asked for a redraw at the next `settle`.
     ask: bool,
     /// The redraw asked for is the retry of a frame that did not settle.
@@ -38,6 +41,7 @@ impl RetainedHost {
             app: Some(Box::new(app)),
             host: None,
             shared: Rc::default(),
+            wake: None,
             ask: false,
             retry: false,
         })
@@ -197,9 +201,12 @@ impl ShellHost for RetainedHost {
             .borrow()
             .window(window)
             .ok_or_else(|| MikuiError::initialization("no window"))?;
-        let Some(app) = self.app.take() else {
+        let Some(mut app) = self.app.take() else {
             return Ok(());
         };
+        if let Some(wake) = self.wake.clone() {
+            app.keep_late_clipboard(window, wake);
+        }
         // Made with the tree lent, so that accessibility knows it.
         let host = self
             .host
@@ -230,6 +237,12 @@ impl ShellHost for RetainedHost {
     fn waiting(&mut self) -> Option<Instant> {
         let host = self.host.as_mut()?;
         host.watch_device();
+        // Here, at the end of a turn: the frame it asks for is drawn in the
+        // next one, after the wake and the view that the change brings.
+        match host.apply_late_clipboard() {
+            Ok(changed) => self.ask |= changed,
+            Err(error) => self.shared.borrow_mut().failure = Some(error),
+        }
         let app = Rc::clone(host.app());
         let (due, deadline) = app.borrow_mut().owner_tick();
         self.ask |= due | host.follow_dark();
@@ -373,6 +386,7 @@ fn run_shell(
     }
     let shared = platform.shared();
     retained.shared = Rc::clone(&shared);
+    retained.wake = Some(platform.wake_handle());
     let mut shell = Shell::with_host(retained);
     let result = application.run_on(&mut platform, move |mut context| {
         shell.deliver(&mut context);
