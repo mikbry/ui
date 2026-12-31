@@ -1,6 +1,8 @@
 //! The shared Mik/ui recipe for the Base UI Button page.
 
-use mikui_core::components::{Button, ButtonGroup, ButtonIconPosition, ButtonSize, View};
+use mikui_core::components::{
+    Button, ButtonGroup, ButtonIconPosition, ButtonSize, DropdownMenu, MenuEntry, MenuWidth, View,
+};
 use mikui_core::headless::ButtonVariant;
 
 use ButtonIconPosition::{End, Start};
@@ -19,7 +21,6 @@ const MORE_OPTIONS: &str = r#"<circle cx="5" cy="12" r="1"/><circle cx="12" cy="
 const GIT_BRANCH: &str = r#"<path d="M5 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0M5 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M15 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 8v8m2 2h6a2 2 0 0 0 2-2v-5m-3 3 3-3 3 3"/>"#;
 const GIT_FORK: &str = r#"<path d="M10 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0M5 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M15 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 8v2a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V8m-5 4v4"/>"#;
 
-#[cfg(any(test, target_arch = "wasm32"))]
 const MENU_ICONS: [&str; 7] = [
     r#"<path d="M22 13V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h8"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/><path d="m16 19 2 2 4-4"/>"#,
     r#"<path d="M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>"#,
@@ -108,96 +109,32 @@ fn grouped() -> ButtonGroup {
     let snooze = ButtonGroup::new()
         .label("Snooze and more options")
         .child(button("Snooze", Outline, Default))
-        .child(icon_button("More Options", Icon, MORE_OPTIONS).class("button-sample-more-options"));
+        .child(more_options());
     ButtonGroup::new().child(back).child(archive).child(snooze)
 }
 
-#[cfg(target_arch = "wasm32")]
-fn group_menu_model() -> mikui_core::headless::Dropdown {
-    use mikui_core::headless::{Dropdown, MenuList};
-    Dropdown::builder()
-        .item("Mark as Read")
-        .item("Archive")
-        .item("Snooze")
-        .item("Add to Calendar")
-        .item("Add to List")
-        .submenu(
-            "Label As...",
-            MenuList::builder()
-                .items(["Personal", "Work", "Other"])
-                .build(),
-        )
-        .item("Trash")
-        .build()
-}
-
-#[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
-pub(super) fn canvas_group_menu_trigger(
-    app: &mikui_core::components::Mikui,
-) -> Option<mikui_runtime::NodeId> {
-    app.tree()
-        .nodes()
-        .find(|node| node.class.raw() == "button-sample-more-options")
-        .map(|node| node.id)
-}
-
-#[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
-pub(super) fn canvas_group_menu(
-    handle: &mikui_web::canvas::CanvasHandle,
-    trigger: mikui_runtime::NodeId,
-) -> Result<(), wasm_bindgen::JsValue> {
-    use mikui_web::canvas::{CanvasDropdown, CanvasDropdownItem};
-    let mut menu = CanvasDropdown::new(trigger, group_menu_model()).submenu_radio(5, 0);
-    for (index, paths) in MENU_ICONS.into_iter().enumerate() {
-        let icon = mikui_svg::parse_svg(&svg_source(paths)).expect("valid menu icon");
-        menu = menu.item(
-            index,
-            CanvasDropdownItem {
-                icon: Some(icon.into()),
-                separator_before: matches!(index, 2 | 6),
-                destructive: index == 6,
-            },
-        );
-    }
-    handle
-        .attach_dropdown(menu)
-        .map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
-}
-
-/// The DOM dropdown keeps the recipe's real button as its trigger and owns
-/// the submenu's pointer, keyboard, and dismissal behavior.
-#[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
-pub(super) fn mount_group_menu() -> Result<(), wasm_bindgen::JsValue> {
-    use mikui_web::dropdown::{DropdownItemVariant, WebDropdown, WebDropdownLayer};
-    use std::cell::RefCell;
-    use wasm_bindgen::{JsCast, JsValue};
-
-    thread_local! {
-        static MENU: RefCell<Option<WebDropdown>> = const { RefCell::new(None) };
-    }
-    let document = web_sys::window()
-        .and_then(|window| window.document())
-        .ok_or_else(|| JsValue::from_str("Button demo document is unavailable"))?;
-    let trigger = document
-        .query_selector(".button-sample-more-options")?
-        .ok_or_else(|| JsValue::from_str("More Options trigger is unavailable"))?;
-    let parent = trigger
-        .parent_element()
-        .ok_or_else(|| JsValue::from_str("More Options group is unavailable"))?;
-    let next = trigger.next_sibling();
-    let layer = WebDropdownLayer::new(&document)?;
-    let menu = WebDropdown::with_trigger(&layer, trigger.dyn_into()?, group_menu_model())?;
-    for (index, paths) in MENU_ICONS.into_iter().enumerate() {
-        let document = mikui_svg::parse_svg(&svg_source(paths)).expect("valid menu icon");
-        menu.set_item_icon(index, 16, &document)?;
-    }
-    menu.insert_separator_before(2)?;
-    menu.insert_separator_before(6)?;
-    menu.set_item_variant(6, DropdownItemVariant::Destructive)?;
-    menu.set_submenu_radio_value(5, 0)?;
-    parent.insert_before(&menu.element(), next.as_ref())?;
-    MENU.with_borrow_mut(|slot| *slot = Some(menu));
-    Ok(())
+fn more_options() -> DropdownMenu {
+    let [read, archive, snooze, calendar, list, tag, trash] =
+        MENU_ICONS.map(|paths| mikui_svg::parse_svg(&svg_source(paths)).expect("valid menu icon"));
+    let choice = |label: &str, checked| MenuEntry::new(label).radio("label", checked);
+    DropdownMenu::new(icon_button("More Options", Icon, MORE_OPTIONS))
+        .entries([
+            MenuEntry::new("Mark as Read").icon(read),
+            MenuEntry::new("Archive").icon(archive),
+            MenuEntry::separator(),
+            MenuEntry::new("Snooze").icon(snooze),
+            MenuEntry::new("Add to Calendar").icon(calendar),
+            MenuEntry::new("Add to List").icon(list),
+            MenuEntry::new("Label As...").icon(tag).submenu([
+                choice("Personal", true),
+                choice("Work", false),
+                choice("Other", false),
+            ]),
+            MenuEntry::separator(),
+            MenuEntry::new("Trash").icon(trash).destructive(),
+        ])
+        .width(MenuWidth::Medium)
+        .align_end(true)
 }
 
 fn styled_link() -> Button {
@@ -279,19 +216,7 @@ mod tests {
         let app = Mikui::new().child(buttons());
         for node in app.tree().nodes() {
             if let NodeKind::Button(props) = &node.kind {
-                // Both backends use this one hook to locate the menu trigger.
-                // All other controls must use the public API without CSS classes.
-                let trigger = props
-                    .details
-                    .as_ref()
-                    .and_then(|d| d.accessible_name.as_deref())
-                    == Some("More Options");
-                let expected = if trigger {
-                    "button-sample-more-options"
-                } else {
-                    ""
-                };
-                assert_eq!(node.class.raw(), expected, "{}", props.label);
+                assert_eq!(node.class.raw(), "", "{}", props.label);
             }
         }
     }

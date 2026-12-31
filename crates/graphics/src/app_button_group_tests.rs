@@ -533,37 +533,24 @@ fn a_vertical_group_moves_the_content_and_keeps_the_heights() {
 
 #[test]
 fn a_text_input_and_a_popups_trigger_join_as_buttons_do() {
-    use mikui_core::components::{ButtonSize, DropdownMenu, LowerToTree, TextField, View};
+    use mikui_core::components::{ButtonSize, DropdownMenu, TextField};
 
-    // The natural width of the group.
-    let width = |group: ButtonGroup, popup: bool| {
-        let core = Mikui::new().child(View::new().class("flex").child(group));
-        let row = core.tree().get(core.tree().root()).unwrap().children[0];
-        let outer = core.tree().get(row).unwrap().children[0];
-        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
-        if popup {
-            let core = app.core.as_ref().unwrap();
-            DropdownMenu::new(Button::new("Go").size(ButtonSize::Default))
-                .lower_to_tree(core.borrow_mut().tree_mut(), outer, &Default::default())
-                .unwrap();
-        }
-        assert!(app.update_frame());
-        let found = app.layouts.iter().find(|l| l.node == outer).unwrap();
-        found.rect.size.width
-    };
     let button = || Button::new("Go").size(ButtonSize::Default);
-    let alone = width(ButtonGroup::new().child(button()), false);
-    let popup = width(ButtonGroup::new().child(button()), true);
+    let alone = width_of(ButtonGroup::new().child(button()));
+    let popup = width_of(
+        ButtonGroup::new()
+            .child(button())
+            .child(DropdownMenu::new(button())),
+    );
     assert_eq!(popup, 2.0 * alone - 1.0);
     let search = || TextField::new("query");
-    let input = ButtonGroup::new().input(search());
-    let field = width_of(input);
+    let field = width_of(ButtonGroup::new().input(search()));
     let joined = width_of(ButtonGroup::new().child(button()).input(search()));
     assert_eq!(joined, alone + field - 1.0);
 }
 
-/// The natural width of a group with a text input.
-fn width_of(group: mikui_core::components::InputButtonGroup) -> f32 {
+/// The natural width of a group.
+fn width_of(group: impl mikui_core::components::Component + 'static) -> f32 {
     let core = Mikui::new().child(
         mikui_core::components::View::new()
             .class("flex")
@@ -575,4 +562,86 @@ fn width_of(group: mikui_core::components::InputButtonGroup) -> f32 {
     assert!(app.update_frame());
     let found = app.layouts.iter().find(|l| l.node == outer).unwrap();
     found.rect.size.width
+}
+
+/// What is painted for a group of three whose member `at` is a menu's trigger
+/// or, without `menu`, the same Button. `focus` is the member the Tab key
+/// reaches.
+fn painted(
+    case: (
+        ButtonGroupOrientation,
+        mikui_runtime::Direction,
+        Option<mikui_core::components::ButtonSize>,
+        usize,
+    ),
+    menu: bool,
+    at: usize,
+    focus: Option<usize>,
+) -> Vec<String> {
+    use mikui_core::components::{DropdownMenu, View};
+
+    let (orientation, direction, size, _) = case;
+    let mut group = ButtonGroup::new().orientation(orientation);
+    for i in 0..3 {
+        // The other members are wider than the trigger.
+        let label = if i == at { "Go" } else { "A longer label" };
+        let mut button = Button::new(label).variant(ButtonVariant::Outline);
+        if let Some(size) = size {
+            button = button.size(size);
+        }
+        group = if menu && i == at {
+            group.child(DropdownMenu::new(button))
+        } else {
+            group.child(button.on_press(|| {}))
+        };
+    }
+    let core = Mikui::new().child(
+        View::new()
+            .direction(direction)
+            .class("flex flex-col items-start")
+            .child(group),
+    );
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    assert!(app.update_frame());
+    for _ in 0..focus.map_or(0, |i| i + 1) {
+        assert!(app.apply_tab_press(false));
+    }
+    app.update_frame();
+    let hits = app.hit_test_entries().iter();
+    hits.map(|hit| format!("{:?} {:?}", hit.rect, hit.corner_radii))
+        .chain(
+            app.scene
+                .primitives
+                .iter()
+                .filter(|primitive| matches!(primitive, crate::Primitive::Quad(_)))
+                .map(|primitive| format!("{primitive:?}")),
+        )
+        .collect()
+}
+
+#[test]
+fn a_menus_trigger_is_painted_and_hit_as_a_button_in_every_place() {
+    use mikui_runtime::Direction::{Ltr, Rtl};
+
+    for orientation in [
+        ButtonGroupOrientation::Horizontal,
+        ButtonGroupOrientation::Vertical,
+    ] {
+        for direction in [Ltr, Rtl] {
+            use mikui_core::components::ButtonSize::{Default, Icon};
+            for size in [None, Some(Default), Some(Icon)] {
+                for at in 0..3 {
+                    let case = (orientation, direction, size, at);
+                    // Focus on the trigger raises it, on a neighbour that one.
+                    for focus in [None, Some(at), Some((at + 1) % 3)] {
+                        assert_eq!(
+                            painted(case, true, at, focus),
+                            painted(case, false, at, focus),
+                            "{orientation:?} {direction:?} {size:?} at={at} focus={focus:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

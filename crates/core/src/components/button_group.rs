@@ -1,7 +1,7 @@
 use mikui_runtime::{view_geometry::ViewGeometry, AppTree, ClassParseError, NodeId, NodeKind};
 
 use super::{
-    field::FieldTarget, Button, Component, LowerToTree, LoweringRegistry, Separator,
+    field::FieldTarget, Button, Component, DropdownMenu, LowerToTree, LoweringRegistry, Separator,
     SeparatorOrientation, TextField,
 };
 
@@ -13,6 +13,7 @@ const NESTED_GAP: u32 = 8;
 pub enum ButtonGroupChild {
     Button(Box<Button>),
     Group(ButtonGroup),
+    DropdownMenu(Box<DropdownMenu>),
 }
 
 impl From<Button> for ButtonGroupChild {
@@ -24,6 +25,12 @@ impl From<Button> for ButtonGroupChild {
 impl From<ButtonGroup> for ButtonGroupChild {
     fn from(value: ButtonGroup) -> Self {
         Self::Group(value)
+    }
+}
+
+impl From<DropdownMenu> for ButtonGroupChild {
+    fn from(value: DropdownMenu) -> Self {
+        Self::DropdownMenu(Box::new(value))
     }
 }
 
@@ -58,6 +65,19 @@ pub enum ButtonGroupOrientation {
 ///     .child(Button::new("Report"));
 /// let app = Mikui::new().child(ButtonGroup::new().child(history).child(edit));
 /// ```
+///
+/// The trigger of a [`DropdownMenu`] is joined like a Button. The menu's
+/// content is not part of the group.
+///
+/// ```
+/// use mikui_core::components::{DropdownMenu, MenuEntry};
+/// use mikui_core::prelude::*;
+/// let app = Mikui::new().child(
+///     ButtonGroup::new().child(Button::new("Snooze")).child(
+///         DropdownMenu::new(Button::new("More")).entries([MenuEntry::new("Archive")]),
+///     ),
+/// );
+/// ```
 pub struct ButtonGroup {
     label: String,
     class: String,
@@ -84,6 +104,7 @@ impl Default for ButtonGroup {
 enum Member {
     Button(Box<Button>),
     Group(Box<ButtonGroup>),
+    Menu(Box<DropdownMenu>),
     Input(TextField),
     Tooltip(Box<super::tooltip::ShortcutTooltip>),
 }
@@ -107,7 +128,7 @@ impl Component for InputButtonGroup {
     fn id(&self) -> Option<&str> {
         self.0.members.iter().find_map(|(member, _)| match member {
             Member::Input(input) => input.id(),
-            Member::Button(_) | Member::Group(_) | Member::Tooltip(_) => None,
+            _ => None,
         })
     }
 }
@@ -153,11 +174,12 @@ impl ButtonGroup {
         self
     }
 
-    /// Append a [`Button`] or an inner [`ButtonGroup`].
+    /// Append a [`Button`], a [`DropdownMenu`] or an inner [`ButtonGroup`].
     pub fn child(mut self, child: impl Into<ButtonGroupChild>) -> Self {
         let member = match child.into() {
             ButtonGroupChild::Button(button) => Member::Button(button),
             ButtonGroupChild::Group(group) => Member::Group(Box::new(group)),
+            ButtonGroupChild::DropdownMenu(menu) => Member::Menu(menu),
         };
         self.members.push((member, self.pending_separator));
         self.pending_separator = false;
@@ -229,6 +251,9 @@ impl LowerToTree for ButtonGroup {
                 }
                 Member::Group(mut inner) => {
                     inner.lower_to_tree(tree, group, registry)?;
+                }
+                Member::Menu(mut menu) => {
+                    menu.lower_to_tree(tree, group, registry)?;
                 }
                 Member::Tooltip(mut tooltip) => {
                     tooltip.lower_to_tree(tree, group, registry)?;
@@ -374,5 +399,32 @@ mod tests {
             assert_eq!(props["decorative"], true);
             assert!(!access_semantics(line).focusable);
         }
+    }
+
+    #[test]
+    fn a_menu_is_one_member_with_its_trigger_directly_inside() {
+        use crate::components::{overlay, MenuEntry};
+
+        let menu = || DropdownMenu::new(Button::new("More")).entries([MenuEntry::new("Archive")]);
+        let app = Mikui::new().child(
+            ButtonGroup::new()
+                .child(Button::new("Snooze"))
+                .separator()
+                .child(menu()),
+        );
+        let tree = app.tree();
+        let group = tree.get(tree.root()).unwrap().children[0];
+        let [_, _, root] = tree.get(group).unwrap().children[..] else {
+            panic!("a Button, a divider and a menu")
+        };
+        let (trigger, panel) = overlay::parts(tree, root).expect("a menu");
+        assert_eq!(tree.get(trigger).unwrap().parent, Some(root));
+        assert!(matches!(
+            tree.get(trigger).unwrap().kind,
+            NodeKind::Button(_)
+        ));
+        assert!(overlay::is_panel(tree, panel));
+        // A menu is no inner group, so the group adds no space.
+        assert!(tree.presentation::<ViewGeometry>(group).is_none());
     }
 }

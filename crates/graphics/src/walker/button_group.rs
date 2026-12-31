@@ -207,3 +207,28 @@ impl Edges {
         target
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mikui_core::components::{overlay, Button, ButtonGroup, DropdownMenu, MenuEntry, Mikui};
+    use mikui_runtime::ButtonVariant;
+
+    #[test]
+    fn what_a_menus_content_holds_is_not_part_of_the_group() {
+        let mut app =
+            Mikui::new().child(ButtonGroup::new().child(Button::new("Snooze")).child(
+                DropdownMenu::new(Button::new("More")).entries([MenuEntry::new("Archive")]),
+            ));
+        let tree = app.tree_mut();
+        let group = tree.get(tree.root()).unwrap().children[0];
+        let root = tree.get(group).unwrap().children[1];
+        let (trigger, panel) = overlay::parts(tree, root).unwrap();
+        let held = tree
+            .push_button(panel, "Inside", ButtonVariant::Primary, "", None)
+            .unwrap();
+        assert!(inside(tree, trigger));
+        assert!(!inside(tree, held));
+        assert!(member(tree, tree.get(held).unwrap()).is_none());
+    }
+}

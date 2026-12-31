@@ -2903,9 +2903,9 @@ fn layout_container(
                     Some(NodeKind::Button(_) | NodeKind::View(_))
                 )
             })
-            .map(|(_, _, child)| {
+            .map(|(id, _, child)| {
                 if vertical {
-                    child.size.width
+                    member_width(tree, *id, child)
                 } else {
                     child.size.height
                 }
@@ -2945,6 +2945,7 @@ fn layout_container(
                     content_height
                 };
             }
+            fill_trigger(tree, *id, child, vertical);
         }
     }
 
@@ -3011,6 +3012,47 @@ fn layout_container(
 
 fn is_button_group(node: &Node) -> bool {
     matches!(&node.kind, NodeKind::View(props) if props.button_group.is_some())
+}
+
+/// A View member that is no group, such as a popup around its trigger.
+fn is_wrapper(tree: &AppTree, id: NodeId) -> bool {
+    tree.get(id)
+        .is_some_and(|node| matches!(node.kind, NodeKind::View(_)) && !is_button_group(node))
+}
+
+/// The width a member asks of a vertical group. A wrapper asks for its
+/// Button's, not for all the room it was offered.
+fn member_width(tree: &AppTree, id: NodeId, computed: &ComputedNode) -> f32 {
+    computed
+        .children
+        .iter()
+        .filter(|(child, _, _)| {
+            is_wrapper(tree, id)
+                && matches!(tree.get(*child).map(|n| &n.kind), Some(NodeKind::Button(_)))
+        })
+        .map(|(_, _, child)| child.size.width)
+        .reduce(f32::max)
+        .unwrap_or(computed.size.width)
+}
+
+/// A wrapper's Button takes the wrapper's place as a direct Button does.
+fn fill_trigger(tree: &AppTree, member: NodeId, computed: &mut ComputedNode, vertical: bool) {
+    if !is_wrapper(tree, member) {
+        return;
+    }
+    let size = computed.size;
+    for (id, origin, child) in &mut computed.children {
+        let Some(node) = tree.get(*id) else { continue };
+        if !matches!(node.kind, NodeKind::Button(_)) {
+            continue;
+        }
+        if vertical {
+            origin.x = 0.0;
+            child.size.width = size.width;
+        } else if !has_size(node) {
+            child.size.height = size.height;
+        }
+    }
 }
 
 fn has_size(node: &Node) -> bool {

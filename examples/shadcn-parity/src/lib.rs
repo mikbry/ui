@@ -1444,8 +1444,6 @@ mod web {
                 "bubble" | "drawer" | "marker" | "questionnaire"
             ) {
                 super::viewer_toast::mount()?;
-            } else if id == "button" {
-                super::viewer_button::mount_group_menu()?;
             } else if id == "attachment" {
                 super::viewer_attachment::mount_preview()?;
             } else if id == "command" {
@@ -2475,7 +2473,7 @@ mod canvas_demo {
         })
     }
 
-    /// The Button fixture exposes the menu hit geometry to the CDP checks.
+    /// Attached menu hit geometry, for the CDP checks.
     #[wasm_bindgen]
     pub fn debug_dropdown() -> String {
         CANVAS_HANDLE.with_borrow(|slot| {
@@ -2901,14 +2899,6 @@ mod canvas_demo {
             )
             .map_err(JsValue::from_str)?;
         }
-        let group_trigger = if selected.as_deref() == Some("button") {
-            Some(
-                super::viewer_button::canvas_group_menu_trigger(&core)
-                    .ok_or_else(|| JsValue::from_str("More Options trigger is unavailable"))?,
-            )
-        } else {
-            None
-        };
         let avatar_menu = if selected.as_deref() == Some("avatar") {
             Some(
                 super::viewer_avatar::canvas_menu_trigger(&core)
@@ -2995,9 +2985,6 @@ mod canvas_demo {
             handle
                 .attach_dropdown(menu)
                 .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        }
-        if let Some(trigger) = group_trigger {
-            super::viewer_button::canvas_group_menu(&handle, trigger)?;
         }
         CANVAS_HANDLE.with(|cell| *cell.borrow_mut() = Some(handle.clone()));
 

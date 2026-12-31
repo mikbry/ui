@@ -1,5 +1,5 @@
 //! Generated from the measured button-group of shadcn-nova; do not edit.
-//! Source: shadcn-nova/button-group.json, sha256 7414696ef27e7f4bbe81b6bcf766d6720e2e81deee463e9ef83fd4d5a1bd6485
+//! Source: shadcn-nova/button-group.json, sha256 4b5b226ffe35f0b0e9ea852e3f1ea13adf047ca34f7d2427c106a4d8dbf78719
 
 use crate::element::{Corners, Edges, Radius};
 

@@ -96,13 +96,10 @@ export function collectSources() {
     }
     if (id === 'button-group') {
       rust['Button groups'] = fn(button, 'grouped');
-      rust['Menu items'] = fn(button, 'group_menu_model');
-      rust['DOM menu'] = fn(button, 'mount_group_menu');
-      rust['WebGPU trigger'] = fn(button, 'canvas_group_menu_trigger');
-      rust['WebGPU menu'] = fn(button, 'canvas_group_menu');
-      rust['DOM menu styles'] = excerpt('crates/web/styles.css', /^  :where\(\[data-slot="dropdown"\]/, /^}/, -1);
+      rust['Menu'] = fn(button, 'more_options');
+      rust['Menu icons'] = excerpt(button, /^const MENU_ICONS:/, /^\];/);
       rust['DOM group styles'] = excerpt('crates/web/styles.css', /^  :where\(\[data-slot="button-group"\]/, /^\/\* Keep the compact action/, -2);
-      rust['WebGPU menu renderer'] = fn('crates/graphics/src/components/dropdown_panel.rs', 'dropdown_panel');
+      rust['Dropdown menu'] = excerpt('crates/core/src/components/dropdown_menu.rs');
     }
     if (id === 'rtl') {
       rust['Language example'] = fn(rtl, 'examples');

@@ -1,5 +1,5 @@
 //! Generated from the measured button-size of shadcn-nova; do not edit.
-//! Source: shadcn-nova/button-size.json, sha256 780680ffdee51f0db17bd0f6e3c50219d95444aa3c0c21d49ff16963062597ab
+//! Source: shadcn-nova/button-size.json, sha256 ec858527c9741dbb487e9cff4305a4677a8051a1b2e8fcd8249967fe8e9c21d7
 
 use crate::element::{Edges, Inheritable, Radius, ScaledRadius};
 

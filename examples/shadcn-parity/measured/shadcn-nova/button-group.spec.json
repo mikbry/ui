@@ -48,7 +48,7 @@
   "parts": {
     "button-group/root": {
       "selector": "{specimen} [data-measured]",
-      "web": "[data-slot=button-group] > .btn[data-size]:not([data-size=inline])",
+      "web": ":is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline]))",
       "dom": "[data-measured]",
       "unlayered": ":is(button, a).btn:not([data-size=inline])",
       "target": {
@@ -59,21 +59,22 @@
         "focus": [
           "[data-slot=button-group] > button:not(.btn[data-size]:not([data-size=inline])):focus-visible",
           "[data-slot=button-group] > [data-group-member]:focus-within",
-          "[data-slot=button-group] > [data-slot=dropdown] > [data-slot=dropdown-trigger]:focus-visible"
+          "[data-slot=button-group] > [data-slot=dropdown] > [data-slot=dropdown-trigger]:focus-visible",
+          "[data-slot=button-group] > * > [data-slot=dropdown-menu-trigger]:not(.btn[data-size]:not([data-size=inline])):focus-visible"
         ]
       }
     }
   },
   "on": {
     "position": {
-      "first": ":first-child:not(:last-child)",
-      "middle": ":not(:first-child, :last-child)",
-      "last": ":last-child:not(:first-child)",
-      "only": ":only-child"
+      "first": ":is([data-slot=button-group] > :first-child:not(:last-child), [data-slot=button-group] > :first-child:not(:last-child) > [data-slot=dropdown-menu-trigger])",
+      "middle": ":is([data-slot=button-group] > :not(:first-child, :last-child), [data-slot=button-group] > :not(:first-child, :last-child) > [data-slot=dropdown-menu-trigger])",
+      "last": ":is([data-slot=button-group] > :last-child:not(:first-child), [data-slot=button-group] > :last-child:not(:first-child) > [data-slot=dropdown-menu-trigger])",
+      "only": ":is([data-slot=button-group] > :only-child, [data-slot=button-group] > :only-child > [data-slot=dropdown-menu-trigger])"
     },
     "orientation": {
-      "horizontal": ":is([data-orientation=horizontal] > *)",
-      "vertical": ":is([data-orientation=vertical] > *)"
+      "horizontal": ":is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])",
+      "vertical": ":is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])"
     },
     "focus": {
       "true": ":focus-visible"

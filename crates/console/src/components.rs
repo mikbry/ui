@@ -5962,6 +5962,51 @@ mod tests {
     }
 
     #[test]
+    fn a_menus_trigger_is_joined_and_its_action_is_reachable_in_a_group() {
+        use mikui_core::components::{overlay, ButtonGroup, DropdownMenu, MenuEntry};
+        use std::cell::Cell;
+        let calls = Rc::new(Cell::new(0));
+        let called = Rc::clone(&calls);
+        let mut app = Mikui::new().child(ButtonGroup::new().child(Button::new("Snooze")).child(
+            DropdownMenu::new(Button::new("More")).entries([
+                MenuEntry::new("Archive").on_select(move || called.set(called.get() + 1)),
+            ]),
+        ));
+        let walk = |app: &Mikui| {
+            let mut layout = Vec::new();
+            let mut selectables = Vec::new();
+            walk_tree_with_width(
+                app.tree(),
+                &mut layout,
+                &mut selectables,
+                ScrollWindow::default(),
+                80,
+            );
+            (layout, selectables)
+        };
+        let node = |selectables: &[Selectable], label: &str| {
+            let found = selectables.iter().find(|s| s.label() == label);
+            match found.expect(label).id() {
+                SelectableId::Node(node) => node,
+                _ => panic!("{label} is no node"),
+            }
+        };
+        let (layout, selectables) = walk(&app);
+        assert_eq!(layout, [Line::ButtonGroup(vec![Some(0), Some(1)])]);
+        let screen = overlay::Bounds {
+            x: 0.0,
+            y: 0.0,
+            width: 80.0,
+            height: 24.0,
+        };
+        let trigger = node(&selectables, "More");
+        overlay::activate(app.tree_mut(), trigger, screen).expect("the menu opens");
+        let row = node(&walk(&app).1, "Archive");
+        overlay::activate(app.tree_mut(), row, screen).expect("the row acts");
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
     fn disabled_button_has_no_activatable_action() {
         use std::cell::Cell;
         let pressed = Rc::new(Cell::new(false));

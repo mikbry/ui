@@ -33,7 +33,7 @@
   },
   "on": {
     "group": {
-      "true": ":is([data-slot=button-group] *)"
+      "true": ":is([data-slot=button-group] *):not([data-slot=button-group] [data-slot=dropdown-menu-content] *)"
     },
     "icon": {
       "end": ":has([data-icon=inline-end])",

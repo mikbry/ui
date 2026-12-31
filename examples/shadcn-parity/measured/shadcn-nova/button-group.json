@@ -61,14 +61,14 @@
       "true": ":focus-visible"
     },
     "orientation": {
-      "horizontal": ":is([data-orientation=horizontal] > *)",
-      "vertical": ":is([data-orientation=vertical] > *)"
+      "horizontal": ":is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])",
+      "vertical": ":is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])"
     },
     "position": {
-      "first": ":first-child:not(:last-child)",
-      "last": ":last-child:not(:first-child)",
-      "middle": ":not(:first-child, :last-child)",
-      "only": ":only-child"
+      "first": ":is([data-slot=button-group] > :first-child:not(:last-child), [data-slot=button-group] > :first-child:not(:last-child) > [data-slot=dropdown-menu-trigger])",
+      "last": ":is([data-slot=button-group] > :last-child:not(:first-child), [data-slot=button-group] > :last-child:not(:first-child) > [data-slot=dropdown-menu-trigger])",
+      "middle": ":is([data-slot=button-group] > :not(:first-child, :last-child), [data-slot=button-group] > :not(:first-child, :last-child) > [data-slot=dropdown-menu-trigger])",
+      "only": ":is([data-slot=button-group] > :only-child, [data-slot=button-group] > :only-child > [data-slot=dropdown-menu-trigger])"
     }
   },
   "parts": {
@@ -1104,7 +1104,7 @@
         "theme=light,dir=rtl,state=rest,position=only,orientation=vertical": {"differs":{"add":["border-bottom-right-radius","border-end-end-radius","border-start-end-radius","border-top-right-radius"],"drop":[]},"style":{"border-bottom-right-radius":{"factor":1,"value":"10px"},"border-end-end-radius":{"factor":1,"value":"10px"},"border-start-end-radius":{"factor":1,"value":"10px"},"border-top-right-radius":{"factor":1,"value":"10px"},"direction":"rtl"}}
       },
       "overrides": {},
-      "web": "[data-slot=button-group] > .btn[data-size]:not([data-size=inline])"
+      "web": ":is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline]))"
     }
   },
   "pin": {

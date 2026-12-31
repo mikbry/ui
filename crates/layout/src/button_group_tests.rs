@@ -180,3 +180,28 @@ fn a_button_with_a_size_does_not_follow_a_taller_group() {
     let height = |id| layout.get(id).unwrap().size.height;
     assert_eq!([flat, sized, plain].map(height), [48.0, 24.0, 48.0]);
 }
+
+#[test]
+fn a_button_in_a_member_that_is_no_group_takes_the_members_place() {
+    for class in ["flex", "flex flex-col"] {
+        let mut tree = AppTree::new();
+        let top = tree.root();
+        let root = view(&mut tree, top, "flex flex-col items-start");
+        let outer = group(&mut tree, root, class);
+        button(&mut tree, outer, "a longer label", "");
+        let tall = button(&mut tree, outer, "tall", "");
+        let wrapper = view(&mut tree, outer, "flex flex-col items-center");
+        let inner = button(&mut tree, wrapper, "b", "");
+        let layout = compute_layout(&tree, Size::new(600.0, 400.0), &Heights);
+        let rect = |id| layout.get(id).unwrap();
+        assert_eq!(rect(inner), rect(wrapper), "{class}");
+        if class != "flex" {
+            assert!(rect(outer).size.width < 600.0, "the wrapper sets no width");
+        }
+        if class == "flex" {
+            assert_eq!(rect(inner).size.height, rect(tall).size.height);
+        } else {
+            assert_eq!(rect(inner).size.width, rect(tall).size.width);
+        }
+    }
+}
