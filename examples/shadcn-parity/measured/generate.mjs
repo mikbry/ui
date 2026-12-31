@@ -122,7 +122,7 @@ function decide(cells, axes, value) {
           // focus, has the value it has with that state off.
           let near = at;
           const id = values => chosen.map(axis => values[axis]).join();
-          for (const state of ['pressed', 'focus', 'hover', 'highlighted']) {
+          for (const state of ['pressed', 'hover', 'focus', 'highlighted']) {
             if (found.has(id(near))) break;
             if (state in near) near = { ...near, [state]: 'false' };
           }
@@ -196,6 +196,8 @@ function cssValue(where, property, value, variables, radius) {
   }
   if (value === 'full') return 'calc(infinity * 1px)';
   if (typeof value !== 'string') fail(where, `the property ${property}`);
+  // Chrome says this for `flex-start`, and others do not read it.
+  if (value === 'flow-start') return 'flex-start';
   return transparent(value) ? 'transparent' : value;
 }
 
@@ -466,9 +468,11 @@ const concepts = {
   PADDING: edges(shorthands.padding),
   MARGIN: edges(shorthands.margin),
   SCROLL_MARGIN: edges(sides.map(side => `scroll-margin-${side}`)),
-  GAP: length(['column-gap', 'row-gap'], { equal: true }),
+  // `normal` is no gap in a flex box.
+  GAP: length(['column-gap', 'row-gap'], { equal: true, say: (w, [v]) => v === 'normal' ? float(0) : number(w, v) }),
   FONT_SIZE: length(['font-size']),
   LINE_HEIGHT: length(['line-height']),
+  FONT_WEIGHT: length(['font-weight']),
   TEXT_COLOR: color(['color']),
   BORDER_WIDTH: { from: shorthands['border-width'], type: 'f32', equal: true, say: (w, [v]) => number(w, v) },
   BORDER_COLOR: { from: shorthands['border-color'], type: 'Paint', equal: true, themes: true, say: (w, [light], [dark]) => themed(w, light, dark) },
@@ -488,6 +492,9 @@ const concepts = {
     },
   },
   OPACITY: { from: ['opacity'], type: 'f32', say: (w, [v]) => number(w, v) },
+  OUTLINE_STYLE: { from: ['outline-style'], type: '&str', skippable: true, say: (w, [v]) => `"${v}"` },
+  OUTLINE_WIDTH: length(['outline-width'], { skippable: true }),
+  OUTLINE_COLOR: { ...color(['outline-color']), skippable: true },
   TRANSLATION: { from: ['translate'], type: 'Translation', say: (w, [v]) => translation(w, v) },
   TRANSITION: {
     from: ['transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay'],
@@ -518,6 +525,8 @@ function items(where, constant, cells, axes, wanted, enums, animation, webOnly) 
   const found = [];
   for (const [name, concept] of Object.entries(concepts)) {
     if (!(concept.wants ? [concept.wants] : concept.from).some(property => wanted.includes(property))) continue;
+    // Listed as the DOM element's alone.
+    if (concept.skippable && concept.from.every(property => property in webOnly)) continue;
     // `auto` is left to layout: nothing to say but in the DOM rules.
     if (cells.every(cell => concept.from.every(property => cell.style[property] === 'auto'))) {
       for (const property of concept.from) said.add(property);
@@ -627,11 +636,11 @@ ${values.map(value => `    ${pascal(value)},\n`).join('')}}
     const used = names(list);
     return used.length === 0 ? '' : `use ${path}::${used.length === 1 ? used[0] : `{${used.join(', ')}}`};\n`;
   };
+  const uses = `${use('crate::element', ['Edges', 'Offset', 'Paint', 'PartialEdges', 'Radius', 'Shadow', 'Surface', 'Translation'])}${use('crate::motion', ['Animation', 'Iterations', 'Keyframe', 'Transition'])}${use('crate::recipe', ['Color', 'Token'])}${use('std::time', ['Duration'])}`;
   return `//! Generated from the measured ${data.component} of ${data.system}; do not edit.
 //! Source: ${source}
 
-${use('crate::element', ['Edges', 'Offset', 'Paint', 'PartialEdges', 'Radius', 'Shadow', 'Surface', 'Translation'])}${use('crate::motion', ['Animation', 'Iterations', 'Keyframe', 'Transition'])}${use('crate::recipe', ['Color', 'Token'])}${use('std::time', ['Duration'])}
-${body}`;
+${uses && `${uses}\n`}${body}`;
 }
 
 function css(data, source, parts) {
@@ -719,7 +728,7 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
       if (name.endsWith('.spec.json') || !existsSync(join(directory, system, name.replace(/json$/, 'spec.json')))) continue;
       const bytes = readFileSync(join(directory, system, name));
       const data = { ...JSON.parse(bytes), radius };
-      const { ring } = json(join(directory, system, name.replace(/json$/, 'spec.json')));
+      const { ring, rendered } = json(join(directory, system, name.replace(/json$/, 'spec.json')));
       // The digest makes a change to any value of the data show in the output.
       const source = `${system}/${name}, sha256 ${createHash('sha256').update(bytes).digest('hex')}`;
       const parts = Object.entries(data.parts).map(([id, part]) => {
@@ -743,7 +752,10 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
         };
       });
       files.set(`crates/style/src/measured/${module}/${data.component.replaceAll('-', '_')}.rs`, rust(data, source, parts));
-      styles = region(styles, data.component, css(data, source, parts));
+      // Built either way, so that what cannot be said stops here. Until a
+      // renderer draws the component, its rules are not put in the stylesheet.
+      const rules = css(data, source, parts);
+      if (rendered !== false) styles = region(styles, data.component, rules);
     }
   }
   files.set(stylesheet, styles);

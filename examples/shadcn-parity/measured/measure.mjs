@@ -765,7 +765,12 @@ async function measurePage(tools, page, system, spec, address, targets, instance
         // What is called unreachable must be.
         const claimed = instances.filter(instance => !instance.opening && !reachable.includes(instance));
         if (claimed.length && STATES[state].focus) {
-          await drive(cdp, evaluate, state, claimed, instance => {
+          // Reached with everything the state asks for: the keyboard alone does
+          // not reach a state that also needs a pointer the element lets through.
+          await drive(cdp, evaluate, state, claimed, async (instance, holds) => {
+            for (const [selector, matched, expected] of holds) {
+              if (await evaluate(cdp, inPage((s, m) => find(s).matches(m), selector, matched)) !== expected) return;
+            }
             throw new Error(`${state} reaches ${instance.focus}, which "unreachable" lists`);
           });
         }

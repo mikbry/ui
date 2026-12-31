@@ -592,6 +592,33 @@ together('a panel that never opens, or a press that would not open one, is an er
   assert.equal((await tool('sheet')).status, 0);
 });
 
+together('an element the pointer passes through keeps its focus, and an outline is said', async () => {
+  const { specs, tool, editSpec, data } = await open('tag');
+  assert.ok(data.parts['tag/root']);
+  const empty = '/* generated: tag, start */\n/* generated: tag, end */\n';
+  // Not drawn yet: no rule is put in the stylesheet.
+  const root = stylesheetFor('tag');
+  const files = generate(specs, root);
+  assert.equal(files.get('crates/web/styles.css'), empty);
+  const rust = files.get('crates/style/src/measured/acme/tag.rs');
+  for (const item of ['root_gap(loose: bool) -> f32', "root_outline_style(focus: bool) -> &'static str",
+    'root_outline_width(focus: bool) -> f32', 'root_outline_color(focus: bool) -> Paint']) {
+    assert.ok(rust.includes(`pub const fn ${item}`), item);
+  }
+  assert.match(rust, /pub const ROOT_FONT_WEIGHT: f32 = 600\.0;/);
+  // Focus with hover, which the pointer cannot reach here, looks like focus.
+  const arm = state => rust.slice(rust.indexOf('fn root_shadows')).split(`(${state}) => `)[1].split('\n        (')[0];
+  assert.equal(arm('true, true, true').split('\n    }\n}')[0], arm('true, true, false'));
+
+  editSpec('tag', spec => { delete spec.rendered; });
+  assert.match(generate(specs, root).get('crates/web/styles.css'), /justify-content: flex-start;/);
+
+  editSpec('tag', spec => { spec.unreachable.push({ state: 'focus-hover', loose: 'true' }); });
+  const failed = await tool('tag');
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /focus-hover reaches #tag-true-false, which "unreachable" lists/);
+});
+
 suite('the measured values', { concurrency: true }, () => {
   for (const [name, run] of cases) test(name, run);
 });
