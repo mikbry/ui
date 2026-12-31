@@ -527,6 +527,7 @@ const readEdges = `selector => {
   const sides = ['Top', 'Right', 'Bottom', 'Left'];
   return { widths: sides.map(side => parseFloat(style['border' + side + 'Width'])),
     colors: (${parse})(sides.map(side => style['border' + side + 'Color'])),
+    size: (({ width, height }) => [width, height])(document.querySelector(selector).getBoundingClientRect()),
     corners: ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map(at => parseFloat(style['border' + at + 'Radius'])) };
 }`;
 
@@ -587,6 +588,7 @@ function compareStyles(at, theirs, mine, backdrop) {
   same(`${at} shift`, theirs.shift, mine.shift, LENGTH);
   same(`${at} border widths`, theirs.widths, mine.widths, LENGTH);
   same(`${at} corners`, theirs.corners, mine.corners, LENGTH);
+  same(`${at} size`, theirs.size, mine.size, LENGTH);
   theirs.colors.forEach((color, side) => {
     if (theirs.widths[side]) same(`${at} border colour ${side}`, shown(color), shown(mine.colors[side]), COLOR);
   });
@@ -660,7 +662,7 @@ async function readMotions(cdp, cases, combined, found, body) {
 
 // With reduced motion, the canvas's first frame of each step is held against the
 // end of the reference's motion, which has no rule for it.
-async function buttons(theme, lang, family, cases, { reduced = false, combined = false, borderRow = false } = {}) {
+async function buttons(theme, lang, family, cases, { reduced = false, combined = false, borderRow = false, direct = false } = {}) {
   const query = `component=button-specimens&theme=${theme}&lang=${lang}`;
   const found = [];
   let backdrop;
@@ -683,7 +685,7 @@ async function buttons(theme, lang, family, cases, { reduced = false, combined =
       }, backdrop);
     });
   }
-  await canvasPage(`${query}&specimens=${family}`, TALL, async (cdp, { api, time, running, linear }) => {
+  await canvasPage(`${query}&specimens=${family}${direct ? '&canvasRenderMode=direct' : ''}`, TALL, async (cdp, { api, time, running, linear }) => {
     if (reduced) await media(cdp, true);
     const [ox, oy] = await evaluate(cdp, `(() => { const b = document.querySelector('canvas').getBoundingClientRect(); return [b.x, b.y]; })()`);
     const all = () => api('return JSON.parse(api.debug_painted_buttons());');
@@ -741,9 +743,9 @@ async function buttons(theme, lang, family, cases, { reduced = false, combined =
           for (const [n, ms] of times.entries()) {
             await time(base + ms);
             compareButton(`${at} at ${ms} ms`, want[n], await read(c.id), rest, under, linear);
-            // Not in dark: there the canvas's linear blend over the neighbour's
+            // In dark, only as CSS blends: the linear blend over the neighbour's
             // translucent fill reads 3 of 255 low, at rest too.
-            if (combined && step === 'focus' && theme === 'light') compareJoin(`${at} at ${ms} ms, canvas`,
+            if (combined && step === 'focus' && (theme === 'light' || direct)) compareJoin(`${at} at ${ms} ms, canvas`,
               { style: want[n], edges: found[index].edges[i][n] }, await canvasEdges(cdp, [ox + x, oy + y, width, height]));
             // The border's own pixels beside the ring, on a box on whole pixels.
             if (borderRow && step === 'focus') {
@@ -807,7 +809,7 @@ const SEGMENTS = ['middle horizontal', 'last vertical'].map(id => {
     selector: `[data-specimen-position=${position}][data-specimen-orientation=${orientation}] [data-measured]` };
 });
 const actions = (theme, lang) => buttons(theme, lang, 'data-action-variant', ACTIONS, { combined: true });
-const segments = (theme, lang) => buttons(theme, lang, 'data-specimen-position', SEGMENTS, { combined: true });
+const segments = (theme, lang, direct) => buttons(theme, lang, 'data-specimen-position', SEGMENTS, { combined: true, direct });
 
 // A Button alone, on whole pixels: a ring halfway must stay off its border.
 const RING = [{ name: 'outline', ...look('outline'), selector: look('outline').selector.replace('[data-slot=button]', 'button'),
@@ -842,6 +844,8 @@ const PARTS = {
   'button-group': () => segments('light', 'en'),
   'button-group-dark': () => segments('dark', 'en'),
   'button-group-rtl': () => segments('light', 'ar'),
+  'button-group-dark-direct': () => segments('dark', 'en', true),
+  'input-group-rtl': () => actions('light', 'ar'),
   // Reduced motion, the keyboard again on a page of its own.
   'button-still': async () => {
     await buttons('light', 'en', VARIANT, POINTER.slice(0, 2), { reduced: true });

@@ -53,6 +53,7 @@ export const MOTION_PARTS = {
   'motion-button-focus': ['button-focus', 'button-focus-dark'],
   'motion-input-group': ['input-group', 'input-group-dark'],
   'motion-button-group': ['button-group', 'button-group-dark', 'button-group-rtl', 'button-ring-dark'],
+  'motion-grouped-more': ['input-group-rtl', 'button-group-dark-direct'],
 };
 
 // `script` is relative to this folder; a `.test.mjs` file runs with `node --test`.
@@ -157,6 +158,7 @@ export const CHECKS = [
   motion('motion-button-focus', 150),
   motion('motion-input-group', 145),
   motion('motion-button-group', 165),
+  motion('motion-grouped-more', 125),
   check('native-select', 34),
   check('navigation-menu', 52),
   check('pagination', 29),
