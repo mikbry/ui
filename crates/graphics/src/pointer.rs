@@ -215,7 +215,7 @@ use crate::walker::HitTestEntry;
 
 // A Select has one focus stop and separate trigger and option targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PressTarget {
+pub(crate) enum PressTarget {
     Node,
     Trigger,
     Option(usize),
@@ -359,6 +359,15 @@ fn press_target(tree: Option<&AppTree>, hit: ClickHit, cursor: Point) -> PressTa
     }
 }
 
+/// The control at `point`, and the part of it that a press there would take.
+pub(crate) fn part_at(
+    hits: &[HitTestEntry],
+    point: Point,
+    tree: Option<&AppTree>,
+) -> Option<(NodeId, PressTarget)> {
+    hit_test(hits, point).map(|hit| (hit.node, press_target(tree, hit, point)))
+}
+
 /// Latched cursor and press state, shared by native and canvas input.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PointerState {
@@ -396,6 +405,13 @@ impl PointerState {
     pub fn update_cursor(&mut self, position: PhysicalPosition<f64>) {
         self.physical_pos = Some((position.x, position.y));
         self.cursor_present = true;
+    }
+
+    /// Put the latched position back to that of `before`. Whether the cursor is
+    /// in the window stays as it is.
+    #[cfg(native_shell)]
+    pub(crate) fn restore_position(&mut self, before: PointerState) {
+        self.physical_pos = before.physical_pos;
     }
 
     /// Convenience updater for tests that don't want to depend on winit
@@ -474,8 +490,7 @@ impl PointerState {
         cursor: Point,
         tree: Option<&AppTree>,
     ) -> Option<NodeId> {
-        self.pressed =
-            hit_test(hit_entries, cursor).map(|hit| (hit.node, press_target(tree, hit, cursor)));
+        self.pressed = part_at(hit_entries, cursor, tree);
         self.armed()
     }
 

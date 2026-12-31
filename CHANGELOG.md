@@ -130,6 +130,8 @@ breaking changes can land on minor bumps).
 ### Added
 - **The page's address (#1369).** `mikui::page_query` reads the query of the page and `mikui::replace_page_query` loads the page with another one. They act in the Web renderer; elsewhere the query is only kept.
 - **Tabs move on canvas and native (#1369).** A trigger's colours, shadows, ring, outline width and opacity, and the underline, take the reference's 150 ms instead of jumping to the end. Reduced motion shows the end at once.
+- `mikui` compiles for Android, and CI compiles it for iOS and Android in every pull request (#1477). It does not run on a phone yet.
+- In native windows a finger that taps presses the control under it, once and when it is lifted (#1479). A pan, a cancelled touch and a second finger press nothing, and no hover stays behind.
 - **`mikui` exports `parse_svg` and `SvgError` (#1435),** at `mikui::` and in the prelude, with every renderer and on wasm32. An application that depends on `mikui` only can turn SVG text into the document of `Button::icon` and `Icon::from_document`. The parser takes the same limited subset of SVG as before.
 - **The crates are ready for crates.io (#1445).** The 15 crates of the library have their description, README, licence files and package contents, and depend on each other by version. The bindings, the tool crates and the examples are not published. Both licence texts are in the repository: `LICENSE-MIT` (was `LICENSE`) and `LICENSE-APACHE`. The crates with style values of shadcn/ui carry its MIT licence.
 - **[The public names](docs/public-names.md) of `mikui` (#1445):** which names 0.11.x keeps, which may change and what is not exported. CI compares the lists with the crate.

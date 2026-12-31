@@ -568,15 +568,12 @@ fn a_tap_focuses_and_activates_and_a_touch_that_moves_away_does_nothing() {
     finger(&mut w, 6, Ended, off);
     assert_eq!(w.focused(), None);
     assert_eq!(heard(), NONE);
-    // Other controls still take no finger.
-    let after = w.center(w.after);
-    finger(&mut w, 7, Started, after);
-    finger(&mut w, 7, Ended, after);
-    assert_eq!(w.focused(), None);
+    // An unmarked group takes a tap as it takes a click.
     let mut plain = window(false);
     let two = plain.member(2);
     finger(&mut plain, 1, Started, two);
-    finger(&mut plain, 1, Ended, two);
     assert_eq!(plain.focused(), None);
-    assert_eq!(heard(), NONE);
+    finger(&mut plain, 1, Ended, two);
+    assert_eq!(plain.focus().0, Some(2));
+    assert_eq!(heard(), ["activate 2"]);
 }

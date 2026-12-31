@@ -109,8 +109,10 @@ mod group_focus;
 mod skipped_frames;
 #[cfg(not(target_arch = "wasm32"))]
 mod toast;
-#[cfg(winit_shell)]
+#[cfg(native_shell)]
 mod touch_pan;
+#[cfg(native_shell)]
+mod touch_tap;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_owner_frame_tests.rs"]
@@ -460,14 +462,13 @@ pub struct WgpuApp {
     resizable_input: resizable::ResizableInput,
     #[cfg(not(target_arch = "wasm32"))]
     toasts: toast::RetainedToasts,
-    #[cfg(winit_shell)]
+    #[cfg(native_shell)]
     touch_pan: Option<touch_pan::FingerPan>,
     /// The member of a marked group that the left button holds.
     #[cfg(not(target_arch = "wasm32"))]
     member_press: Option<NodeId>,
-    /// The finger on such a member, while it may still be a tap.
-    #[cfg(winit_shell)]
-    member_tap: Option<touch_pan::FingerTap>,
+    #[cfg(native_shell)]
+    touch_tap: Option<touch_tap::FingerTap>,
     #[cfg(not(target_arch = "wasm32"))]
     skipped_frames: skipped_frames::SkippedFrames,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1202,12 +1203,12 @@ impl WgpuApp {
             resizable_input: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             toasts: Default::default(),
-            #[cfg(winit_shell)]
+            #[cfg(native_shell)]
             touch_pan: None,
+            #[cfg(native_shell)]
+            touch_tap: None,
             #[cfg(not(target_arch = "wasm32"))]
             member_press: None,
-            #[cfg(winit_shell)]
-            member_tap: None,
             #[cfg(not(target_arch = "wasm32"))]
             skipped_frames: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -9835,11 +9836,11 @@ impl WgpuApp {
         {
             self.end_cleared_preedit(std::env::consts::OS);
         }
-        if self.route_toast(&event)
-            || self.route_resizable(&event)
-            || self.route_touch_pan(&event)
-            || self.route_menubar_event(&event)
-        {
+        if self.route_toast(&event) || self.route_resizable(&event) {
+            self.forget_ended_finger(&event);
+            return;
+        }
+        if self.route_touch(&event) || self.route_menubar_event(&event) {
             return;
         }
         match event {
@@ -14704,6 +14705,8 @@ mod tests {
 
     #[cfg(winit_shell)]
     mod scroll_touch;
+    #[cfg(winit_shell)]
+    mod touch_tap;
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
