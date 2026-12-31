@@ -298,10 +298,7 @@ pub(crate) fn run_application_on_appkit(
     application: Application,
     host: Option<Rc<dyn PlatformHost>>,
 ) -> Result<(), MikuiError> {
-    if std::env::var_os("HEADLESS").is_some() {
-        return run_headless(RetainedHost::new()?, application);
-    }
-    run_shell(application, host, |_, _, _| {})
+    __debug_run_application_on_appkit(application, host, |_, _, _| {})
 }
 
 /// [`run_application_on_appkit`], with `observe` seeing each event after the
@@ -309,9 +306,13 @@ pub(crate) fn run_application_on_appkit(
 #[doc(hidden)]
 pub fn __debug_run_application_on_appkit(
     application: Application,
+    host: Option<Rc<dyn PlatformHost>>,
     observe: impl FnMut(&mut EventContext<'_>, &DebugApp<'_>, &AppKitWindow) + 'static,
 ) -> Result<(), MikuiError> {
-    run_shell(application, None, observe)
+    if std::env::var_os("HEADLESS").is_some() {
+        return run_headless(RetainedHost::new()?, application);
+    }
+    run_shell(application, host, observe)
 }
 
 fn run_shell(
@@ -346,5 +347,31 @@ fn run_shell(
     match failure {
         Some(failure) => Err(failure),
         None => result,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use mikui_core::application::Window;
+    use mikui_core::components::Text;
+
+    use super::super::lay_out_once;
+    use super::*;
+
+    /// What a run with `HEADLESS` set does with this host.
+    #[test]
+    fn a_headless_run_lays_the_content_out_once() {
+        let laid_out = Rc::new(Cell::new(0));
+        let seen = Rc::clone(&laid_out);
+        let application = Application::new().window(Window::new().child(Text::new("hello")));
+        let host = RetainedHost::new().expect("a host");
+        lay_out_once(host, application, move |app| {
+            assert!(!app.layouts.is_empty());
+            seen.set(seen.get() + 1);
+        })
+        .expect("run");
+        assert_eq!(laid_out.get(), 1);
     }
 }

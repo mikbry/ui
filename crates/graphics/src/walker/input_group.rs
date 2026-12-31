@@ -2,12 +2,170 @@
 //! their hit geometry, text editing, selection and IME paths intact.
 use super::*;
 use mikui_core::components::input_group::{editor_id, slot_parent};
+use mikui_core::components::view_input::EditorProjection;
 use mikui_runtime::{Node, TextFieldKind};
 use mikui_style::input_group::{metrics as metrics_for, NOVA_CLASS};
+use mikui_text::bidi::{BaseDirection, BidiInfo};
+
+use crate::theme::TEXT_SM;
 
 pub(crate) const TIME_FIELD_PAD_TRIM_PX: f32 = 2.0;
 
-pub(crate) fn editor_style(tree: &AppTree, node: &Node, mut style: InputStyle) -> InputStyle {
+/// The input among the chips of a multiple Combobox.
+fn among_chips(tree: &AppTree, node: &Node) -> bool {
+    combobox_props(tree, node).is_some_and(|props| props["multiple"] == true)
+}
+
+fn combobox_props<'a>(tree: &'a AppTree, node: &Node) -> Option<&'a serde_json::Value> {
+    match &tree.get(node.parent?)?.kind {
+        NodeKind::Custom { type_name, props }
+            if type_name == mikui_core::components::combobox::TYPE_NAME =>
+        {
+            Some(props)
+        }
+        _ => None,
+    }
+}
+
+/// The screen's pixel ratio for a field of a set height, which places its line.
+/// The input among chips has none: a browser places it as any line.
+pub(crate) fn set_height_ratio(tree: &AppTree, node: &Node, ratio: f32) -> Option<f32> {
+    (!among_chips(tree, node)).then_some(ratio)
+}
+
+/// The text size and line an editor has of its own.
+pub(crate) fn own_text(tree: &AppTree, node: &Node, viewport: f32, text: &mut TextStyle) {
+    if among_chips(tree, node) {
+        text.font_size_px = TEXT_SM.font_size_px;
+        text.line_height_px = TEXT_SM.line_height_px;
+    }
+    // The node's own class: `resolved` also holds what it inherits.
+    let Ok(class) = node.class.parse() else {
+        return;
+    };
+    let class = class.at_viewport(viewport);
+    if class.text_size.is_some() || class.text_rem_08 {
+        text.font_size_px = text_font_size_px(TextVariant::Body, &class);
+        text.line_height_px = resolved_line_height_px(text.font_size_px, &class, None);
+    }
+}
+
+/// `muted` is the theme's placeholder colour, `value` the editor's text colour.
+pub(crate) fn placeholder_color(tree: &AppTree, node: &Node, value: Color, muted: Color) -> Color {
+    if among_chips(tree, node) {
+        value.multiply_alpha(0.5)
+    } else {
+        muted.multiply_alpha(group_fade(tree, node))
+    }
+}
+
+/// A disabled Nova Combobox fades its field, and the input again inside it. A
+/// popup's input is outside the field.
+fn group_fade(tree: &AppTree, node: &Node) -> f32 {
+    let faded = |props: &serde_json::Value| {
+        props["disabled"] == true && props["nova"] == true && props["popup"] != true
+    };
+    if combobox_props(tree, node).is_some_and(faded) {
+        DISABLED_CSS_ALPHA_FACTOR
+    } else {
+        1.0
+    }
+}
+
+/// Whether `node` is the character of a one-time code's slot.
+pub(crate) fn in_code_slot(tree: &AppTree, node: &Node) -> bool {
+    node.parent.is_some_and(|parent| {
+        tree.presentation::<mikui_runtime::view_geometry::ElementAttributes>(parent)
+            .is_some_and(|attributes| {
+                attributes
+                    .0
+                    .iter()
+                    .any(|(name, value)| *name == "data-slot" && value == "input-otp-slot")
+            })
+    })
+}
+
+/// The base direction of a field's, a Textarea's or a code slot's text: the page's, but a
+/// telephone number reads left to right. `Auto` for what has no text of its own.
+pub(crate) fn text_direction(tree: &AppTree, node: &Node) -> BaseDirection {
+    let telephone = match &node.kind {
+        NodeKind::TextField(f) if f.kind != TextFieldKind::File => f.kind == TextFieldKind::Tel,
+        NodeKind::Custom { type_name, .. } if type_name == "textarea" => false,
+        NodeKind::Text(_) if in_code_slot(tree, node) => false,
+        _ => return BaseDirection::Auto,
+    };
+    if !telephone && tree.direction(node.id) == mikui_runtime::Direction::Rtl {
+        BaseDirection::Rtl
+    } else {
+        BaseDirection::Ltr
+    }
+}
+
+/// Whether the Left key (`left`) or the Right key moves the caret of the
+/// editor `id` back in its text. Right to left the two trade places, as in a
+/// browser: the field's direction decides, not the letters'. A selection that
+/// collapses is the exception: between two left-to-right letters it keeps the
+/// sides.
+pub fn arrow_moves_back(tree: &AppTree, id: NodeId, left: bool, extend: bool) -> bool {
+    let turned = tree.get(id).is_some_and(|node| {
+        // Not a projected editor (a one-time code): its keys are left to it.
+        tree.binding::<EditorProjection>(id).is_none()
+            && text_direction(tree, node) == BaseDirection::Rtl
+            && (extend || !collapses_left_to_right(node))
+    });
+    left != turned
+}
+
+/// Whether both ends of the selection are at left-to-right letters.
+fn collapses_left_to_right(node: &Node) -> bool {
+    let (value, caret, anchor) = match &node.kind {
+        NodeKind::TextField(f) if f.kind != TextFieldKind::Password => {
+            (f.value.as_str(), f.caret, f.anchor)
+        }
+        NodeKind::Custom { props, .. } => {
+            let offset = |name| props.get(name).and_then(|v| v.as_u64()).map(|v| v as usize);
+            let value = props.get("value").and_then(|v| v.as_str());
+            (
+                value.unwrap_or_default(),
+                offset("caret").unwrap_or(0),
+                offset("anchor"),
+            )
+        }
+        // A password shows bullets, which follow the line.
+        _ => return false,
+    };
+    let Some(anchor) = anchor.filter(|&anchor| anchor != caret) else {
+        return false;
+    };
+    let info = BidiInfo::new(value, BaseDirection::Rtl);
+    [caret, anchor].into_iter().all(|offset| {
+        // The letter after the offset, or before it at the end of a line.
+        let ends_line = value
+            .get(offset..)
+            .is_none_or(|rest| rest.starts_with('\n') || rest.is_empty());
+        let at = offset.saturating_sub(usize::from(ends_line));
+        info.levels().get(at).is_some_and(|level| level % 2 == 0)
+    })
+}
+
+pub(crate) fn editor_style(
+    tree: &AppTree,
+    node: &Node,
+    viewport: f32,
+    mut style: InputStyle,
+) -> InputStyle {
+    if matches!(node.kind, NodeKind::TextField(_)) {
+        let line = style.text_style.line_height_px;
+        own_text(tree, node, viewport, &mut style.text_style);
+        style.text_style.base_direction = text_direction(tree, node);
+        // The line stays in the middle of the box.
+        let half = (line - style.text_style.line_height_px) / 2.0;
+        style.padding.top = (style.padding.top + half).max(0.0);
+        style.padding.bottom = (style.padding.bottom + half).max(0.0);
+        let fade = group_fade(tree, node);
+        style.text_color = style.text_color.multiply_alpha(fade);
+        style.caret_color = style.caret_color.multiply_alpha(fade);
+    }
     // A time field has the reference's `px-2.5`, 2px less than `px-3`.
     if matches!(&node.kind, NodeKind::TextField(f) if f.kind == TextFieldKind::Time) {
         style.padding.left -= TIME_FIELD_PAD_TRIM_PX;
@@ -61,9 +219,11 @@ pub(crate) fn area_style(
     viewport: f32,
     mut style: InputStyle,
 ) -> InputStyle {
+    style.text_style = theme.input_for_viewport(false, viewport).text_style;
+    own_text(tree, node, viewport, &mut style.text_style);
+    style.text_style.base_direction = text_direction(tree, node);
     if slot_parent(tree, node).is_some() {
-        style.text_style = theme.input_for_viewport(false, viewport).text_style;
-        style = editor_style(tree, node, style);
+        style = editor_style(tree, node, viewport, style);
         // A short explicit height (`h-8`) cannot spend 12px on each edge and
         // still show a line: give the line its room first, keeping the
         // outer height as set. The default rows height already includes it.

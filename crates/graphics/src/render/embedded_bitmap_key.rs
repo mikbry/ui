@@ -52,7 +52,7 @@ key_fields!(
 key_fields!(Backdrop, rect, corner_radii, blur_radius, tint);
 key_fields!(NodeTransform, pivot, rotation, scale, opacity);
 key_fields!(DisabledLayerMarker, rect, opacity);
-key_fields!(TextStyle, font_size_px, line_height_px, color; font, align, weight);
+key_fields!(TextStyle, font_size_px, line_height_px, color; font, align, weight, base_direction);
 key_fields!(Text, rect, style; content);
 key_fields!(Icon, rect, tint; icon);
 

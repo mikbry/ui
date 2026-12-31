@@ -7,13 +7,19 @@ use mikui_native::appkit::AppKitWindow;
 
 type Id = *mut c_void;
 
+/// Objective-C's `BOOL`.
+#[cfg(target_arch = "aarch64")]
+pub type Bool = bool;
+#[cfg(not(target_arch = "aarch64"))]
+pub type Bool = i8;
+
 #[link(name = "objc")]
 extern "C" {
     fn object_getClass(object: Id) -> Id;
     fn object_setClass(object: Id, class: Id) -> Id;
     fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra: usize) -> Id;
     fn objc_registerClassPair(class: Id);
-    fn class_addMethod(class: Id, name: Id, imp: *const c_void, types: *const c_char) -> i8;
+    fn class_addMethod(class: Id, name: Id, imp: *const c_void, types: *const c_char) -> Bool;
     fn sel_registerName(name: *const c_char) -> Id;
     fn objc_msgSend();
     fn objc_msgSendSuper();
@@ -22,6 +28,8 @@ extern "C" {
 thread_local! {
     /// Set to have the window say that it is covered.
     pub static COVERED: Cell<bool> = const { Cell::new(false) };
+    /// Set to have [`placed`] say no, as before the system has answered.
+    pub static UNPLACED: Cell<bool> = const { Cell::new(false) };
     static PLACED: Cell<bool> = const { Cell::new(false) };
     /// The class of the window before [`report_visible`].
     static CLASS: Cell<Id> = const { Cell::new(std::ptr::null_mut()) };
@@ -32,7 +40,7 @@ thread_local! {
 /// posts for another place in the window: it works the place out again from
 /// where the window is.
 pub fn placed() -> bool {
-    PLACED.get()
+    PLACED.get() && !UNPLACED.get()
 }
 
 /// `objc_super`.
@@ -71,8 +79,8 @@ unsafe extern "C" fn occlusion(_: Id, _: Id) -> usize {
     usize::from(!COVERED.get()) << 1
 }
 
-unsafe extern "C" fn key(_: Id, _: Id) -> i8 {
-    1
+unsafe extern "C" fn key(_: Id, _: Id) -> Bool {
+    Bool::from(true)
 }
 
 /// Have AppKit's own `occlusionState` of `window` say visible, and

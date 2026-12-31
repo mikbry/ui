@@ -137,11 +137,11 @@ pub use breadcrumb::breadcrumb;
 pub use button::{button, button_with, ButtonRegions, MIN_TOUCH_TARGET_PX};
 pub use calendar::{calendar, CalendarControl, CalendarDayRegion, CalendarRegions};
 pub use carousel::{carousel, CarouselControl, CarouselRegions};
+pub(crate) use input_otp::input_otp_in;
 pub use input_otp::{input_otp, SLOT_GAP_PX as INPUT_OTP_SLOT_GAP_PX};
 pub use navigation_menu::WgpuNavigationMenu;
-// Crate-private: `walker::render_text_field` dims its own disabled chrome
-// by this same nominal factor (#245/#270) — unaffected by #506's
-// sRGB-correct `disabled_dim` used by buttons and retained sliders.
+// Crate-private: `walker` dims the add-on text of a disabled Input Group by
+// this nominal factor.
 pub(crate) use button::DISABLED_ALPHA_FACTOR;
 // Crate-private: `walker::render_button` reuses the exact same disabled-dim
 // helper `components::button::button_with` applies (#506), instead of a
@@ -228,18 +228,21 @@ pub use slider::{
 pub(crate) use slider::{paint_slider, retained_geometry as slider_geometry};
 pub use swatch::swatch;
 pub use text::{heading, label, text};
+pub use text_field::line_left;
 pub(crate) use text_field::{
-    byte_index_for_char, glyph_offsets, line_spec, nearest_caret_column, text_field_with_edges,
+    byte_index_for_char, field_label, line_spec, nearest_caret_column, text_field_with_edges,
 };
 pub use text_field::{
     caret_for_x, text_field, text_field_editable, word_click_byte_at_x, word_range_at,
 };
-pub(crate) use textarea::line_and_column as textarea_line_and_column;
+#[cfg(target_os = "macos")]
+pub(crate) use text_field::{field_text_rect, shown_x};
 pub(crate) use textarea::textarea_composing;
 pub use textarea::{
     byte_offset_for_line_and_column, scroll_offset_x as textarea_scroll_offset_x,
     scroll_offset_y as textarea_scroll_offset_y, textarea, DEFAULT_WIDTH_PX as TEXTAREA_WIDTH_PX,
 };
+pub(crate) use textarea::{caret_scroll_x as textarea_caret_scroll_x, line_origin_x};
 #[cfg(native_shell)]
 pub(crate) use toast::toast_rows;
 pub use toast::{toast_history, toast_stack};

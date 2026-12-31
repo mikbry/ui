@@ -215,6 +215,7 @@ fn static_cff_scene_text_renders_through_public_capture() {
             rect: Rect::new(Point::new(8.0, 4.0), Size::new(80.0, 88.0)),
             content: content.into(),
             style: TextStyle {
+                base_direction: Default::default(),
                 font: FontFaceId(id.raw()),
                 font_size_px: 64.0,
                 line_height_px: 76.0,
@@ -404,6 +405,7 @@ fn cross_provider_slug_and_bitmap_fallback_compose_in_order() {
         ),
         content: "中".into(),
         style: TextStyle {
+            base_direction: Default::default(),
             font: FontFaceId(FontId::BITMAP.raw()),
             font_size_px: 32.0,
             line_height_px: 36.0,

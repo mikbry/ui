@@ -129,6 +129,7 @@ pub(crate) fn label(ctx: &mut WgpuRenderCtx<'_>, label: Text, underline: Option<
             line_height_px: line_height,
             align: map_align(label.style.align),
             max_lines: Some((label.rect.size.height / line_height).floor().max(1.) as usize),
+            base_direction: label.style.base_direction,
             ..LayoutSpec::default()
         };
         let shaped = ctx
@@ -228,6 +229,7 @@ mod tests {
                 rect: Rect::new(Point::new(8., top), Size::new(200., line)),
                 content: "HHHH".into(),
                 style: TextStyle {
+                    base_direction: Default::default(),
                     font: FontFaceId(0),
                     font_size_px: size,
                     line_height_px: line,

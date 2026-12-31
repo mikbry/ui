@@ -96,6 +96,21 @@ impl AppTree {
         })
     }
 
+    /// As [`AppTree::number_edit`], for what an input method has put in place
+    /// of the selection of `before`.
+    fn filter_composed_number(&mut self, id: NodeId, before: &HeldText) {
+        let Some(shown) = self.editor_text(id) else {
+            return;
+        };
+        let selection = before.selection.unwrap_or_default();
+        let (caret, anchor) = shown.selection.unwrap_or_default();
+        if let Some((text, caret, anchor)) =
+            self.number_edit_of(id, (&before.text, selection), (&shown.text, caret, anchor))
+        {
+            self.update_text_field(id, &text, caret, anchor, None);
+        }
+    }
+
     /// Put `write` on screen, whether or not the field is read-only.
     fn write_editor(&mut self, id: NodeId, write: &HeldText) {
         let Some(shown) = self.editor_text(id) else {
@@ -398,6 +413,7 @@ impl AppTree {
         let Some(Composition { before, held, .. }) = self.compositions.remove(&id) else {
             return;
         };
+        self.filter_composed_number(id, &before);
         let Some(shown) = self.editor_text(id) else {
             return;
         };

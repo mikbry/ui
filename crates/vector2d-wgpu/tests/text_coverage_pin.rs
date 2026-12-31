@@ -127,7 +127,15 @@ fn only_the_linear_text_entry_points_use_the_curve() {
         assert!(body.contains("slug_color("), "{entry}");
     }
     // The curve has one caller, gated on the instance's text flag.
-    assert_eq!(SLUG.matches("text_coverage_curve(outer,").count(), 1);
+    // It takes the colour's alpha too, which is then in no other factor.
+    assert_eq!(SLUG.matches("text_coverage_curve(").count(), 2);
+    assert_eq!(
+        SLUG.matches(
+            "return vec4<f32>(g.color.rgb, text_coverage_curve(outer * g.color.a, g.color.rgb));"
+        )
+        .count(),
+        1
+    );
     let color = extract_fn(SLUG, "slug_color");
     assert!(color.contains("text_curve && (g.fill_rule & TEXT_COVERAGE_FLAG) != 0u"));
 }

@@ -125,6 +125,9 @@ export const CHECKS = [
   check('empty', 26),
   check('field', 28),
   check('field-slider', 15),
+  // Measured on a developer machine, the canvas on Chrome's software adapter.
+  check('field-text-dom', 60, 'webgpu', 'verify-field-text.mjs', ['--pane', 'dom']),
+  check('field-text-gpu', 190, 'webgpu', 'verify-field-text.mjs', ['--pane', 'gpu']),
   check('focus-ring', 90),
   check('hover-card', 14),
   check('input', 13),

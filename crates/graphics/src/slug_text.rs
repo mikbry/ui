@@ -681,8 +681,31 @@ fn active_node_scale(transform_stack: &[crate::types::ActiveTransform]) -> f32 {
     }
 }
 
-/// Where a browser paints a line's baseline: the font's ascent and descent each
-/// rounded to whole device pixels, and the half-leading floored. The renderer
+/// The font's ascent and descent, each rounded to whole device pixels, and the
+/// floored half-leading of a line `line` pixels high. A browser's numbers, in
+/// device pixels.
+fn browser_line(face: &SfntFace, font_size_px: f32, line: f32, dpr: f32) -> (f32, f32, f32) {
+    let metrics = face.metrics();
+    let scale = font_size_px / f32::from(face.units_per_em()) * dpr;
+    let up = (f32::from(metrics.ascender) * scale).round();
+    let down = (-f32::from(metrics.descender) * scale).round();
+    (up, down, ((line * dpr - up - down) / 2.0).floor())
+}
+
+/// A browser lays out in 64ths of a pixel; this also drops float noise.
+fn layout_unit(px: f32) -> f32 {
+    (px * 64.0).round() / 64.0
+}
+
+/// How far below `center` the top of a line must be to stand as the value of a
+/// browser's `<input>` does: the font's ascent and descent are centred, whatever
+/// the line height.
+pub(crate) fn input_line_top(face: &SfntFace, font_size_px: f32, line: f32, dpr: f32) -> f32 {
+    let (up, down, half_leading) = browser_line(face, font_size_px, layout_unit(line), dpr);
+    -((up + down) / 2.0 + half_leading) / dpr
+}
+
+/// Where a browser paints a line's baseline: see [`browser_line`]. The renderer
 /// then rounds this, with the text's origin, to a pixel.
 ///
 /// `run` is a run of the line in `face`, the text's own face: its line top and
@@ -692,14 +715,11 @@ fn browser_baseline(run: &LayoutRun, face: &SfntFace, device_pixel_ratio: f32) -
     let scale = run.font_size_px / f32::from(face.units_per_em());
     let ascent = f32::from(metrics.ascender) * scale;
     let descent = -f32::from(metrics.descender) * scale;
-    // A browser lays out in 64ths of a pixel; this also drops float noise.
-    let layout_unit = |px: f32| (px * 64.0).round() / 64.0;
     let top = layout_unit(run.origin_y_px);
     let line = layout_unit(2.0 * (run.line_y_baseline_px - run.origin_y_px) - ascent + descent);
 
     let dpr = device_pixel_ratio;
-    let (up, down) = ((ascent * dpr).round(), (descent * dpr).round());
-    let half_leading = ((line * dpr - up - down) / 2.0).floor();
+    let (up, _, half_leading) = browser_line(face, run.font_size_px, line, dpr);
     top + (half_leading + up) / dpr
 }
 
@@ -827,6 +847,7 @@ pub(crate) fn layout_text(
     let max_lines = crate::tessellation::line_budget(text.rect.size.height, line_height);
 
     let spec = LayoutSpec {
+        base_direction: text.style.base_direction,
         font_id,
         font_generation: 0,
         font_size_px: text.style.font_size_px,
@@ -1302,6 +1323,90 @@ mod tests {
         assert!(result.bitmap_fallback.is_empty());
     }
 
+    /// A browser's painted baseline in an `<input>` of a set height, from its
+    /// top, in Lato. Padding and border do not change it.
+    #[test]
+    fn a_fields_value_stands_where_a_browser_puts_it() {
+        const HEIGHTS: [f32; 5] = [27.0, 28.0, 32.0, 36.0, 40.0];
+        // (screen scale, font size, line height, baseline at each height)
+        const CHROME: [(f32, f32, f32, [f32; 5]); 6] = [
+            (1.0, 12.0, 16.0, [18.0, 19.0, 21.0, 23.0, 25.0]),
+            (1.0, 14.0, 20.0, [19.0, 20.0, 22.0, 24.0, 26.0]),
+            (1.0, 16.0, 24.0, [20.0, 21.0, 23.0, 25.0, 27.0]),
+            (2.0, 12.0, 16.0, [18.5, 19.0, 21.0, 23.0, 25.0]),
+            (2.0, 14.0, 20.0, [19.0, 19.5, 21.5, 23.5, 25.5]),
+            (2.0, 16.0, 24.0, [20.0, 20.5, 22.5, 24.5, 26.5]),
+        ];
+        let mut sys = CompositeTextSystem::new();
+        let font = sys
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+        let mut wrong = Vec::new();
+        for (dpr, size, line, baselines) in CHROME {
+            for (height, expected) in HEIGHTS.into_iter().zip(baselines) {
+                for padding in [0.0, 4.0] {
+                    let mut style = crate::theme::WgpuTheme::default().input(true);
+                    style.text_style.font_size_px = size;
+                    style.text_style.line_height_px = line;
+                    style.padding = crate::types::Insets::all(padding);
+                    let rect = Rect::new(Point::new(0.0, 10.0), Size::new(150.0, height));
+                    let state = crate::text_edit::TextEditState::from_parts("HHHH", 0, Some(4));
+                    let mut scene = crate::types::Scene::new(Size::new(200.0, 80.0));
+                    let (text_rect, caret) = crate::components::text_field_with_edges(
+                        &mut scene,
+                        rect,
+                        &state,
+                        style,
+                        &sys,
+                        font,
+                        true,
+                        (rect, crate::types::CornerRadii::all(0.0)),
+                        Some((0, 4)),
+                        None,
+                        Some(dpr),
+                    );
+                    let text = scene
+                        .primitives
+                        .iter()
+                        .find_map(|p| match p {
+                            Primitive::Text(text) => Some(text.clone()),
+                            _ => None,
+                        })
+                        .expect("the value is painted");
+                    // The caret goes with the text.
+                    assert_eq!(caret.origin.y, text.rect.origin.y);
+                    assert_eq!(text_rect.origin.y, text.rect.origin.y);
+                    // And all are as high as the line, whatever the padding.
+                    assert_eq!(caret.size.height, line);
+                    let underline = scene.primitives.iter().any(|p| {
+                        matches!(p, Primitive::Quad(quad) if quad.rect.size.height == 1.0
+                            && quad.rect.origin.y == text.rect.origin.y + line - 1.0)
+                    });
+                    assert!(underline, "{size} {height} {padding}");
+                    let (_, runs) =
+                        layout_text(&text, [Some(font), None, None], HintingMode::None, &sys)
+                            .expect("Lato lays out");
+                    let origin = text.rect.origin;
+                    let lines = Baselines::read(
+                        runs.iter().map(|run| (run, origin)),
+                        &[Some(font)],
+                        &sys,
+                        dpr,
+                    );
+                    let baseline = lines.of(origin, &runs[0]).expect("an outline line");
+                    let painted = ((origin.y + baseline) * dpr).round() / dpr - rect.origin.y;
+                    if painted != expected {
+                        wrong.push((dpr, size, height, padding, painted, expected));
+                    }
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "(scale, size, height, padding, painted, browser): {wrong:?}"
+        );
+    }
+
     /// Register Lato (not [`ABEL`] — Lato is the real app's Slug font, and
     /// the font whose `:`/`;` are composite glyphs) and lay out `text` at
     /// `font_size_px`.
@@ -1664,6 +1769,7 @@ mod tests {
             rect: Rect::new(Point::new(4.0, 8.0), Size::new(400.0, line_height_px)),
             content: content.to_string(),
             style: TextStyle {
+                base_direction: Default::default(),
                 font: crate::types::FontFaceId(0),
                 font_size_px,
                 line_height_px,
@@ -2199,6 +2305,7 @@ mod tests {
             rect: Rect::new(Point::new(4.0, 8.0), Size::new(400.0, line_height_px)),
             content: content.to_string(),
             style: TextStyle {
+                base_direction: Default::default(),
                 font: crate::types::FontFaceId(0),
                 font_size_px,
                 line_height_px,
@@ -2868,6 +2975,7 @@ mod tests {
             rect: Rect::new(Point::new(4.0, 8.0), Size::new(400.0, line_height_px)),
             content: "M中".to_string(),
             style: TextStyle {
+                base_direction: Default::default(),
                 font: crate::types::FontFaceId(0),
                 font_size_px,
                 line_height_px,

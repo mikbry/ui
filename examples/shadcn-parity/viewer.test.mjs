@@ -600,7 +600,9 @@ test('Input and Input Group expose the editors, recipes and behavior behind ever
   const {sources,examples} = collectSources();
   for (const component of ['input','input-group']) {
     const path = './src/viewer_' + component.replaceAll('-', '_') + '.rs';
-    const sample = readFileSync(new URL(path, import.meta.url), 'utf8');
+    // The page gives one textarea `font-mono text-sm` itself. Nothing else is styled here.
+    const sample = readFileSync(new URL(path, import.meta.url), 'utf8')
+      .replaceAll('.class("font-mono text-sm")', '');
     assert.doesNotMatch(sample, /\.(?:class|recipe|nova|rhea|set_presentation)\(|mikui_style::|set_property\(/);
     for (const {id} of readJson('./viewer-' + component + '-rows.json')) {
       const {rust,ref} = examples[component + '/' + id];

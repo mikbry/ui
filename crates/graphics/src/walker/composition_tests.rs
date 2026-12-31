@@ -388,7 +388,12 @@ impl TextSystem for Hebrew {
     }
     fn layout(&self, text: &str, spec: &LayoutSpec, max_width_px: Option<f32>) -> Vec<LayoutRun> {
         let chars: Vec<char> = text.chars().collect();
-        let mut runs = self.0.layout(text, spec, max_width_px);
+        // This fake orders Hebrew itself, so the bitmap system must not.
+        let written = LayoutSpec {
+            base_direction: Default::default(),
+            ..spec.clone()
+        };
+        let mut runs = self.0.layout(text, &written, max_width_px);
         for run in &mut runs {
             let is_hebrew = |cluster: u32| chars.get(cluster as usize).is_some_and(|&c| hebrew(c));
             for word in run

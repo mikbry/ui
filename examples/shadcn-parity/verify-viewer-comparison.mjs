@@ -225,6 +225,19 @@ try {
     assert.ok(texts.length && texts.every(t => t.ground), 'a reference text has no surface');
   });
 
+  check('findings', 'what CSS content writes is read as text, and the reference against itself has no finding in it', async () => {
+    // The DOM pane draws a tick with CSS besides, as an icon: that is no text.
+    const tick = style('[data-slot="code-block"]::after { content: "✓"; position: absolute; top: 4px; right: 4px }');
+    const got = await run({ components: ['code-block'], reads: true, dom: { script: tick } });
+    const words = example => JSON.parse(readFileSync(join(got.outDir, 'reads', 'code-block', `${example}-light-rest-reference.json`), 'utf8'))
+      .texts.filter(t => t.block.startsWith('generated ')).map(t => t.text);
+    // A counter from its reset on, and the signs of added and removed lines.
+    assert.deepEqual(words('demo'), Array.from({ length: 13 }, (_, i) => String(i + 1)));
+    assert.deepEqual(words('start-line'), Array.from({ length: 11 }, (_, i) => String(i + 995)));
+    assert.deepEqual([...new Set(words('diff'))].sort(), ['+', '−']);
+    assert.deepEqual(of(got.structure, 'dom').flatMap(r => (r.findings ?? []).map(f => `${r.example} ${r.state} ${describeFinding(f)}`)), []);
+  });
+
   check('panes', 'a component taller than the largest texture is measured in batches', async () => {
     // Every adapter gets the limit of the software one.
     const limit = "Object.defineProperty(window, '__maxTexture', { get: () => 8192, set() {} });";
@@ -505,6 +518,33 @@ try {
     assert.deepEqual(await keyboardOf(), []);
     const found = await keyboardOf("addEventListener('focusin', () => setTimeout(() => scrollTo(0, 0)), true);");
     assert.ok(found.some(line => /^outline focused control "Outline" is \d+ px below the window; the reference scrolls it into view$/.test(line)), found.join('\n') || 'no finding');
+  });
+
+  // The reference as the pane, the scroller of the viewer put back to its end after each focus.
+  const viewerKeyboardOf = async script => {
+    const got = await run({ components: ['button'], renderers: ['dom'], dom: script ? { script } : {} });
+    const list = got.structure.filter(r => r.state === 'keyboard-viewer');
+    assert.deepEqual(list.filter(r => !r.findings).map(r => `${r.example} ${r.reason}`), []);
+    return list.flatMap(r => r.findings.map(f => `${r.example} ${describeFinding(f)}`));
+  };
+
+  check('behaviour', 'a viewer that does not scroll to the focused control of the next pane is named', async () => {
+    assert.deepEqual(await viewerKeyboardOf(), []);
+    const found = await viewerKeyboardOf(`addEventListener('focusin', () => setTimeout(() => {
+      const scroller = parent.document.querySelector('.comparison-scroll');
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    }), true);`);
+    assert.ok(found.some(line => /^demo focused control "Button", the first after the pane before it, is \d+ px above the window/.test(line)), found.join('\n') || 'no finding');
+  });
+
+  // No component is without a control, so the panes are made to take no focus.
+  check('behaviour', 'panes with nothing to focus are read in the viewer, with no finding', async () => {
+    const inert = { script: "addEventListener('DOMContentLoaded', () => { document.documentElement.inert = true; });" };
+    const got = await run({ components: ['skeleton'], expected: { url: reference, ...inert }, dom: inert, webgpu: inert });
+    const list = got.structure.filter(r => r.state === 'keyboard-viewer');
+    assert.ok(list.some(r => r.renderer === 'webgpu') && list.some(r => r.renderer === 'dom'), 'no result');
+    assert.deepEqual(list.map(r => `${r.renderer} ${r.example} ${r.reason ?? r.notCompared[0]?.reason} ${r.findings?.length}`)
+      .filter(line => !line.endsWith(' the reference focuses nothing in it 0')), []);
   });
 
   check('panes', 'a row removed from the DOM is not measured', async () => {

@@ -194,10 +194,19 @@ fn render_draws(limits: wgpu::Limits, buffers: usize) -> [Vec<u8>; 3] {
         let offset = (64 * y + x) * 4;
         rgba[offset..offset + 4].try_into().unwrap()
     };
-    let [r, _, b, a] = pixel(&warm, 20, 20);
-    assert!(b > r && r > 0 && (190..=192).contains(&a));
-    let [r, _, b, a] = pixel(&other, 20, 20);
-    assert!(r > b && b > 0 && (190..=192).contains(&a));
+    // The text curve takes each glyph's alpha; the later glyph lies on top.
+    let shown = |rgb| mikui_color::text_coverage_for_linear_blend(0.5, rgb);
+    let (red, blue) = (shown([1.0, 0.0, 0.0]), shown([0.0, 0.0, 1.0]));
+    let near = |got: [u8; 4], [r, b]: [f32; 2]| {
+        let want = [r, 0.0, b, r + b].map(|light| light * 255.0);
+        let same = got
+            .iter()
+            .zip(want)
+            .all(|(&got, want)| (f32::from(got) - want).abs() <= 1.5);
+        assert!(same, "{got:?}, not {want:?}");
+    };
+    near(pixel(&warm, 20, 20), [red * (1.0 - blue), blue]);
+    near(pixel(&other, 20, 20), [red, blue * (1.0 - red)]);
     assert_eq!(pixel(&warm, 40, 40), [0; 4]);
     assert_ne!(pixel(&other, 40, 40), [0; 4]);
     assert_eq!(pixel(&other, 16, 16), [0; 4]);

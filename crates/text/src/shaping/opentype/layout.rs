@@ -4,6 +4,7 @@
 use std::{num::NonZeroUsize, ops::Range};
 
 use super::{shape_latin_span, ShapeError};
+use crate::bidi::BaseDirection;
 use crate::{
     CompositeTextSystem, GlyphFormat, HintingMode, LayoutGlyph, LayoutSpec, TextAlign, TextLayout,
     TextRenderClass, TextSystem,
@@ -58,6 +59,10 @@ pub fn layout_latin_span(
     max_width_px: Option<f32>,
     max_clusters: NonZeroUsize,
 ) -> Result<LatinLayout, LatinLayoutError> {
+    // Text of this seam is placed as it is written.
+    if spec.base_direction == BaseDirection::Rtl {
+        return Err(LatinLayoutError::Spec);
+    }
     validate_spec(spec, max_width_px)?;
     let line = shape_latin_span(system, source, spec.font_size_px, &[spec.font_id])?;
     if line.clusters().is_empty() {

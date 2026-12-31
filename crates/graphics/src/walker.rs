@@ -155,6 +155,7 @@ pub mod frames;
 pub(crate) mod hover_card;
 pub(crate) mod icon;
 pub(crate) mod input_group;
+pub use input_group::arrow_moves_back;
 #[cfg(native_shell)]
 pub(crate) mod menubar;
 
@@ -171,6 +172,10 @@ mod conversation;
 mod copy_cache_probe;
 #[cfg(test)]
 mod custom_cache_probe;
+#[cfg(test)]
+mod field_rtl_tests;
+#[cfg(test)]
+mod field_text_tests;
 #[cfg(test)]
 mod hover_presentation_tests;
 #[cfg(test)]
@@ -647,6 +652,20 @@ pub(crate) struct EditorPaint {
     pub composing: Option<Composing>,
     /// The focused editor and its painted caret, in window coordinates.
     pub caret: Option<(NodeId, Rect)>,
+}
+
+/// What a painter gave one text editor, for browser checks.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct FieldPaint {
+    /// The value's style, painted or not.
+    pub text: TextStyle,
+    pub caret: Color,
+    /// Set while a placeholder is painted.
+    pub placeholder: Option<TextStyle>,
+    pub text_rect: Rect,
+    /// Set for the focused editor.
+    pub caret_rect: Option<Rect>,
 }
 
 /// Where `local` shows if painted next: under the transforms and clips still
@@ -1153,6 +1172,30 @@ impl WgpuLeafMeasure<'_> {
         max_width_px: Option<f32>,
         weight: FontWeight,
     ) -> Measured {
+        self.measure_directed_text(
+            content,
+            font_size_px,
+            line_height_px,
+            align,
+            max_width_px,
+            weight,
+            Default::default(),
+        )
+    }
+
+    /// [`Self::measure_sized_text`] in a given base direction, which a field's
+    /// width depends on: right to left has no kerning.
+    #[allow(clippy::too_many_arguments)]
+    fn measure_directed_text(
+        &self,
+        content: &str,
+        font_size_px: f32,
+        line_height_px: f32,
+        align: TextAlign,
+        max_width_px: Option<f32>,
+        weight: FontWeight,
+        base_direction: mikui_text::bidi::BaseDirection,
+    ) -> Measured {
         // #434: measure against the same face `expand_text_primitive` will
         // actually paint this weight with — a bold/medium-resolving
         // `FontId` falling back to `slug_font_id` (not `FontId::BITMAP`)
@@ -1163,6 +1206,7 @@ impl WgpuLeafMeasure<'_> {
             .for_weight(weight)
             .unwrap_or(FontId::BITMAP);
         let spec = LayoutSpec {
+            base_direction,
             font_id,
             font_generation: 0,
             font_size_px,
@@ -1322,6 +1366,54 @@ impl WgpuLeafMeasure<'_> {
             },
             |width| balance::line_count(&self.text_system.layout(content, &spec, Some(width))),
         )
+    }
+}
+
+impl WgpuLeafMeasure<'_> {
+    fn text_field_measure(
+        &self,
+        text_style: TextStyle,
+        value: &str,
+        placeholder: &str,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        let input_style = self.theme.input_for_viewport(false, self.viewport_width);
+        let height = self.theme.tokens.spacing.input_height;
+        match max_width_px {
+            Some(width) => Measured::new(width, height),
+            None => {
+                // Measured with the text style and the regular weight that paint uses.
+                let value_width = self
+                    .measure_directed_text(
+                        value,
+                        text_style.font_size_px,
+                        text_style.line_height_px,
+                        TextAlign::Start,
+                        None,
+                        crate::types::FontWeight::Regular,
+                        text_style.base_direction,
+                    )
+                    .size
+                    .width;
+                let placeholder_width = self
+                    .measure_directed_text(
+                        placeholder,
+                        text_style.font_size_px,
+                        text_style.line_height_px,
+                        TextAlign::Start,
+                        None,
+                        crate::types::FontWeight::Regular,
+                        text_style.base_direction,
+                    )
+                    .size
+                    .width;
+                let content_width = value_width.max(placeholder_width);
+                Measured::new(
+                    content_width + input_style.padding.left + input_style.padding.right,
+                    height,
+                )
+            }
+        }
     }
 }
 
@@ -1512,55 +1604,30 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         _style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured {
-        let input_style = self.theme.input_for_viewport(false, self.viewport_width);
-        let height = self.theme.tokens.spacing.input_height;
-        match max_width_px {
-            Some(width) => Measured::new(width, height),
-            None => {
-                // #437: measure against `input_style.text_style`'s own
-                // font size/line-height, not a `TextVariant`-derived one —
-                // `render_text_field` never reads `_style`'s resolved
-                // weight *or* `TextVariant::Body`'s flat (viewport-
-                // independent) 16px at all, it always paints at
-                // `WgpuTheme::input_for_viewport`'s own resolved
-                // `text_style`, so measuring against anything else is
-                // exactly the "measured box disagrees with painted font
-                // size" bug this issue exists to close (pre-#437, this
-                // measured a fixed `TextVariant::Body` size — 16px,
-                // unrelated to `WgpuTheme::input`'s 14px `md:text-sm` —
-                // regardless of viewport). Regular weight, same reasoning
-                // as `measure_button`'s fixed `Medium` above: the paint
-                // path never resolves a weight from `_style` either.
-                let text_style = input_style.text_style;
-                let value_width = self
-                    .measure_sized_text(
-                        value,
-                        text_style.font_size_px,
-                        text_style.line_height_px,
-                        TextAlign::Start,
-                        None,
-                        crate::types::FontWeight::Regular,
-                    )
-                    .size
-                    .width;
-                let placeholder_width = self
-                    .measure_sized_text(
-                        placeholder,
-                        text_style.font_size_px,
-                        text_style.line_height_px,
-                        TextAlign::Start,
-                        None,
-                        crate::types::FontWeight::Regular,
-                    )
-                    .size
-                    .width;
-                let content_width = value_width.max(placeholder_width);
-                Measured::new(
-                    content_width + input_style.padding.left + input_style.padding.right,
-                    height,
-                )
-            }
+        let text = self
+            .theme
+            .input_for_viewport(false, self.viewport_width)
+            .text_style;
+        self.text_field_measure(text, value, placeholder, max_width_px)
+    }
+
+    fn measure_text_field_leaf(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        value: &str,
+        placeholder: &str,
+        _style: &ResolvedStyle,
+    ) -> Measured {
+        let mut text = self
+            .theme
+            .input_for_viewport(false, self.viewport_width)
+            .text_style;
+        if let Some(node) = tree.get(id) {
+            input_group::own_text(tree, node, self.viewport_width, &mut text);
+            text.base_direction = input_group::text_direction(tree, node);
         }
+        self.text_field_measure(text, value, placeholder, None)
     }
 
     /// Mirrors `bridge.rs::builtins::BadgeRenderer`'s own `width`/`height`
@@ -2442,6 +2509,18 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
             .measure_text_field(value, placeholder, style, max_width_px)
     }
 
+    fn measure_text_field_leaf(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        value: &str,
+        placeholder: &str,
+        style: &ResolvedStyle,
+    ) -> Measured {
+        self.leaf
+            .measure_text_field_leaf(tree, id, value, placeholder, style)
+    }
+
     fn measure_custom_leaf(
         &self,
         tree: &AppTree,
@@ -2459,7 +2538,23 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
                 .leaf
                 .measure_custom_leaf(tree, id, type_name, props, style, max_width_px);
         }
-        self.measure_custom(type_name, props, style, max_width_px)
+        let mut measured = self.measure_custom(type_name, props, style, max_width_px);
+        // The rows of a textarea have the line it paints.
+        if type_name == "textarea"
+            && mikui_layout::explicit_height_px(style).is_none()
+            && props.get("height").is_none()
+        {
+            if let Some(node) = tree.get(id) {
+                let theme = self.leaf.theme;
+                let width = self.leaf.viewport_width;
+                let mut text = theme.input_for_viewport(false, width).text_style;
+                input_group::own_text(tree, node, width, &mut text);
+                let rows = props.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as f32;
+                measured.size.height +=
+                    rows * (text.line_height_px - theme.input(true).text_style.line_height_px);
+            }
+        }
+        measured
     }
 
     fn measure_custom(
@@ -7971,6 +8066,7 @@ pub fn debug_text_lines(
         line_height_px: line_height,
         align: map_align(text.style.align),
         max_lines: Some(line_budget(text.rect.size.height, line_height)),
+        base_direction: text.style.base_direction,
         ..LayoutSpec::default()
     };
     let chars: Vec<char> = text.content.chars().collect();
@@ -8108,14 +8204,30 @@ fn render_text(
 
     let align = text_leaf_align(layout.geometry, node);
 
+    // The one-time code shows its value as texts in slots.
+    let in_slot = input_group::in_code_slot(ctx.tree, node);
     let text_style = TextStyle {
         font_size_px: font_size,
         line_height_px: line_height,
         color,
         align,
         weight: resolved_font_weight(style),
+        base_direction: if in_slot {
+            input_group::text_direction(ctx.tree, node)
+        } else {
+            body_style.base_direction
+        },
         ..body_style
     };
+    if in_slot && ctx.registry.records_field_paint() {
+        ctx.registry.note_field_paint(node.id, || FieldPaint {
+            text: text_style,
+            caret: color,
+            placeholder: None,
+            text_rect: rect,
+            caret_rect: None,
+        });
+    }
 
     // #432: a bare `Text` leaf's own `border`/`border-t`/`border-b` paints
     // a hairline on `rect` (its own border-box, already widened by any
@@ -8239,6 +8351,7 @@ fn render_text(
             line_height,
             align,
             weight: text_style.weight,
+            base_direction: text_style.base_direction,
             faces: layout.text_measure.text_faces(),
             plain: !(decorated || shimmer),
             prepared,
@@ -8297,6 +8410,7 @@ fn render_text(
             line_height_px: line_height,
             align: map_align(align),
             max_lines: Some(line_budget(content_rect.size.height, line_height)),
+            base_direction: text_style.base_direction,
             ..LayoutSpec::default()
         };
         let mut runs = ctx
@@ -9739,13 +9853,8 @@ fn render_button(
         ));
     }
     if calendar_day {
-        // A note's opacity is composited on the cell as CSS does.
-        let cell = crate::theme::srgb_over(quad_fill, ctx.current_background);
-        let note = crate::theme::css_neutral_fill(
-            label_style.color.multiply_alpha(0.7),
-            cell,
-            ctx.blend_space,
-        );
+        // Text is blended as CSS does by the renderer.
+        let note = label_style.color.multiply_alpha(0.7);
         calendar::day_label(ctx.scene, rect, &button.label, label_style, note, booked);
     } else if let (Some(details), Some(parts)) = (details, sized) {
         let rtl = ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl;
@@ -10000,7 +10109,7 @@ fn render_button(
 /// value/selection with no caret, matching a real `<input>` that has lost
 /// focus. `invalid` gets its own destructive-stroke chrome
 /// ([`WgpuTheme::input_invalid`]) regardless of focus; `disabled` dims
-/// fill/stroke/text/caret by [`DISABLED_ALPHA_FACTOR`] — `render_button`'s
+/// fill/stroke/text/caret by [`DISABLED_CSS_ALPHA_FACTOR`] — `render_button`'s
 /// own disabled dimming moved to a separate, sRGB-correct helper (#506:
 /// [`crate::components::disabled_dim`]), which this field-chrome path
 /// doesn't share — and leaves a non-activating hit blocker (never
@@ -10031,6 +10140,16 @@ pub(crate) struct TextFieldStyleInput<'a> {
     pub inherited: Option<Color>,
 }
 
+/// The text colour the node's class names.
+pub(crate) fn class_text_colour(
+    theme: &WgpuTheme,
+    resolved: &ResolvedStyle,
+    viewport_width: f32,
+) -> Option<Color> {
+    let role = resolved.at_viewport(viewport_width).foreground?;
+    Some(color_role_foreground(role, theme))
+}
+
 /// Resolves a [`mikui_runtime::NodeKind::TextField`]'s full chrome
 /// (fill/stroke/text/caret color, corner radius, text style) for the
 /// current frame (#589, promoted from `render_text_field`'s own inline
@@ -10040,7 +10159,7 @@ pub(crate) struct TextFieldStyleInput<'a> {
 /// Returns `(style, base_style)` (#558 vibrancy review round 8, extending
 /// round 6's own audit beyond `Button`): `style` is this function's
 /// original single-`InputStyle` result (dimmed by
-/// [`DISABLED_ALPHA_FACTOR`] when disabled, unchanged otherwise);
+/// [`DISABLED_CSS_ALPHA_FACTOR`] when disabled, unchanged otherwise);
 /// `base_style` is the same resolution with disabled-dimming never
 /// applied — equal to `style` whenever `input.disabled` is `false`.
 /// `render_text_field` paints `base_style`'s colors instead of `style`'s
@@ -10108,6 +10227,11 @@ pub(crate) fn resolve_text_field_style(
     } else {
         idle_style
     };
+    let base_style = InputStyle {
+        text_color: class_text_colour(theme, input.resolved, input.viewport_width)
+            .unwrap_or(base_style.text_color),
+        ..base_style
+    };
     // #359: while focused, a class-declared `focus:` override picks the
     // fill/text-color *role* in place of the theme's own built-in focus
     // look — mirroring how #294's `hover:` override wins over
@@ -10136,17 +10260,25 @@ pub(crate) fn resolve_text_field_style(
     {
         Some(color) => InputStyle {
             text_color: color,
-            caret_color: color,
             ..base_style
         },
         None => base_style,
     };
+    // As CSS's `caret-color: auto`.
+    let base_style = InputStyle {
+        caret_color: base_style.text_color,
+        ..base_style
+    };
     if input.disabled {
         let dimmed = InputStyle {
-            fill: base_style.fill.multiply_alpha(DISABLED_ALPHA_FACTOR),
-            stroke: base_style.stroke.multiply_alpha(DISABLED_ALPHA_FACTOR),
-            text_color: base_style.text_color.multiply_alpha(DISABLED_ALPHA_FACTOR),
-            caret_color: base_style.caret_color.multiply_alpha(DISABLED_ALPHA_FACTOR),
+            fill: base_style.fill.multiply_alpha(DISABLED_CSS_ALPHA_FACTOR),
+            stroke: base_style.stroke.multiply_alpha(DISABLED_CSS_ALPHA_FACTOR),
+            text_color: base_style
+                .text_color
+                .multiply_alpha(DISABLED_CSS_ALPHA_FACTOR),
+            caret_color: base_style
+                .caret_color
+                .multiply_alpha(DISABLED_CSS_ALPHA_FACTOR),
             ..base_style
         };
         (dimmed, base_style)
@@ -10158,7 +10290,7 @@ pub(crate) fn resolve_text_field_style(
 /// A `TextField`'s placeholder color (#589, promoted from
 /// `render_text_field`'s own inline logic for the same reason as
 /// [`resolve_text_field_style`]): the theme's `muted_foreground`, dimmed by
-/// [`DISABLED_ALPHA_FACTOR`] while disabled.
+/// [`DISABLED_CSS_ALPHA_FACTOR`] while disabled.
 ///
 /// Returns `(color, base_color)` (#558 vibrancy review round 8, same
 /// reason [`resolve_text_field_style`]'s own return grew a second
@@ -10170,7 +10302,7 @@ pub(crate) fn resolve_text_field_placeholder_color(
 ) -> (Color, Color) {
     let base = theme.tokens.muted_foreground;
     if disabled {
-        (base.multiply_alpha(DISABLED_ALPHA_FACTOR), base)
+        (base.multiply_alpha(DISABLED_CSS_ALPHA_FACTOR), base)
     } else {
         (base, base)
     }
@@ -10196,6 +10328,68 @@ pub(crate) fn record_caret(ctx: &WgpuRenderCtx<'_>, editor: NodeId, caret: Rect)
     ctx.registry.editor.borrow_mut().caret = shown.map(|rect| (editor, rect));
 }
 
+/// [`resolve_text_field_style`] for the field `node`: dimmed while disabled,
+/// then undimmed.
+#[allow(clippy::too_many_arguments)]
+fn field_style(
+    theme: &WgpuTheme,
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    field: &mikui_runtime::TextFieldProps,
+    focused: bool,
+    viewport_width: f32,
+    blend_space: BlendSpace,
+    backdrop: Color,
+) -> (InputStyle, InputStyle) {
+    resolve_text_field_style(
+        theme,
+        TextFieldStyleInput {
+            resolved: &node.resolved,
+            invalid: field.invalid,
+            disabled: field.disabled,
+            focused,
+            viewport_width,
+            blend_space,
+            backdrop,
+            // A grouped editor has the group's colours.
+            inherited: (in_invalid_field(tree, node.id)
+                && mikui_core::components::input_group::slot_parent(tree, node).is_none())
+            .then_some(theme.tokens.destructive),
+        },
+    )
+}
+
+/// The style a field's text is painted with, and its placeholder's colour: for
+/// a painter that covers the field and paints the text itself.
+#[doc(hidden)]
+pub fn covered_field_style(
+    theme: &WgpuTheme,
+    tree: &AppTree,
+    editor: NodeId,
+    viewport_width: f32,
+    blend_space: BlendSpace,
+) -> Option<(InputStyle, Color)> {
+    let node = tree.get(editor)?;
+    let NodeKind::TextField(field) = &node.kind else {
+        return None;
+    };
+    let focused = !field.disabled && tree.focused_text_field() == Some(editor);
+    let (style, _) = field_style(
+        theme,
+        tree,
+        node,
+        field,
+        focused,
+        viewport_width,
+        blend_space,
+        theme.tokens.surface,
+    );
+    let style = input_group::editor_style(tree, node, viewport_width, style);
+    let (muted, _) = resolve_text_field_placeholder_color(theme, field.disabled);
+    let placeholder = input_group::placeholder_color(tree, node, style.text_color, muted);
+    Some((style, placeholder))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_text_field(
     tree: &AppTree,
@@ -10215,21 +10409,15 @@ fn render_text_field(
     } else {
         ctx.focus_ring_fade_delta
     };
-    let (style, base_style) = resolve_text_field_style(
+    let (style, base_style) = field_style(
         theme,
-        TextFieldStyleInput {
-            resolved: &node.resolved,
-            invalid: field.invalid,
-            disabled: field.disabled,
-            focused,
-            viewport_width: ctx.viewport_width,
-            blend_space: ctx.blend_space,
-            backdrop: ctx.current_background,
-            // A grouped editor has the group's colours.
-            inherited: (in_invalid_field(tree, node.id)
-                && mikui_core::components::input_group::slot_parent(tree, node).is_none())
-            .then_some(theme.tokens.destructive),
-        },
+        tree,
+        node,
+        field,
+        focused,
+        ctx.viewport_width,
+        ctx.blend_space,
+        ctx.current_background,
     );
 
     // #558 vibrancy review round 8: same overlap-compounding/backdrop-
@@ -10252,10 +10440,14 @@ fn render_text_field(
         field.disabled && ctx.supports_disabled_layers && ctx.current_background.a < 1.0;
     if use_layer {
         ctx.scene
-            .push_layer_with_opacity(rect, DISABLED_ALPHA_FACTOR);
+            .push_layer_with_opacity(rect, DISABLED_CSS_ALPHA_FACTOR);
     }
-    let paint_style =
-        input_group::editor_style(tree, node, if use_layer { base_style } else { style });
+    let paint_style = input_group::editor_style(
+        tree,
+        node,
+        ctx.viewport_width,
+        if use_layer { base_style } else { style },
+    );
 
     let committed;
     let (state, show_caret) = if let Some(preedit) = preedit.filter(|_| focused) {
@@ -10316,6 +10508,7 @@ fn render_text_field(
         (edges.chrome(rect, paint_style.stroke_width), radii),
         composing,
         clause,
+        input_group::set_height_ratio(tree, node, ctx.registry.device_pixel_ratio),
     );
     if focused {
         record_caret(ctx, node.id, caret.intersect(rect));
@@ -10342,23 +10535,63 @@ fn render_text_field(
         input_group::editor_ring(ctx, rect, radii, field.invalid, focus_ring_fade_delta);
     }
 
+    let mut painted_placeholder = None;
     // The placeholder is never part of `TextEditState` (#185's logical
     // model has no notion of one) — painted separately, only while the
     // field is empty, so `text_field_editable`'s own signature/tests stay
     // untouched by this promotion.
     if state.text().is_empty() && !field.placeholder.is_empty() && text_rect.size.width >= 1.0 {
         let (muted, base_muted) = resolve_text_field_placeholder_color(theme, field.disabled);
+        let color = input_group::placeholder_color(
+            tree,
+            node,
+            paint_style.text_color,
+            if use_layer { base_muted } else { muted },
+        );
         let placeholder_style = TextStyle {
             align: TextAlign::Start,
-            color: if use_layer { base_muted } else { muted },
-            ..style.text_style
+            color,
+            ..paint_style.text_style
         };
-        ctx.scene.text(Text {
-            rect: text_rect,
-            content: field.placeholder.clone(),
-            style: placeholder_style,
-        });
+        let font_id = ctx.slug_font_id.unwrap_or(FontId::BITMAP);
+        let width = crate::editor_line::EditorLine::measure(
+            ctx.text_system,
+            &field.placeholder,
+            font_id,
+            &placeholder_style,
+        )
+        .width();
+        crate::components::field_label(
+            ctx.scene,
+            rect,
+            text_rect,
+            &field.placeholder,
+            placeholder_style,
+            width,
+        );
+        painted_placeholder = Some(placeholder_style);
     }
+    ctx.registry.note_field_paint(node.id, || {
+        let layer = if use_layer {
+            DISABLED_CSS_ALPHA_FACTOR
+        } else {
+            1.0
+        };
+        let faded = |style: TextStyle| TextStyle {
+            color: style.color.multiply_alpha(layer),
+            ..style
+        };
+        FieldPaint {
+            text: faded(TextStyle {
+                color: paint_style.text_color,
+                ..paint_style.text_style
+            }),
+            caret: paint_style.caret_color.multiply_alpha(layer),
+            placeholder: painted_placeholder.map(faded),
+            text_rect,
+            caret_rect: focused.then_some(caret),
+        }
+    });
     if grouped {
         ctx.scene.pop_clip();
     }
@@ -10574,7 +10807,7 @@ fn color_role_fill(role: ColorRole, theme: &WgpuTheme) -> Color {
 }
 
 /// Resolve a `text-*` [`ColorRole`] to a concrete text color.
-fn color_role_foreground(role: ColorRole, theme: &WgpuTheme) -> Color {
+pub(crate) fn color_role_foreground(role: ColorRole, theme: &WgpuTheme) -> Color {
     match role {
         ColorRole::Card => theme.tokens.card_fill,
         ColorRole::CardForeground => theme.tokens.surface_foreground,
@@ -12229,6 +12462,7 @@ mod tests {
         let reserved_lines = ((text.rect.size.height / line_height).round() as usize).max(1);
 
         let spec = LayoutSpec {
+            base_direction: text.style.base_direction,
             font_id: FontId::BITMAP,
             font_generation: 0,
             font_size_px: text.style.font_size_px,
@@ -12587,6 +12821,7 @@ mod tests {
             // Mirrors `tessellate_text`'s own re-layout call exactly: same
             // spec, same content, same primitive width it was actually given.
             let spec = LayoutSpec {
+                base_direction: t.style.base_direction,
                 font_id,
                 font_generation: 0,
                 font_size_px: t.style.font_size_px,
@@ -12742,6 +12977,7 @@ mod tests {
         // Mirrors `tessellate_text`'s own re-layout call exactly: same
         // spec, same content, same primitive width it was actually given.
         let spec = LayoutSpec {
+            base_direction: t.style.base_direction,
             font_id,
             font_generation: 0,
             font_size_px: t.style.font_size_px,
@@ -12837,6 +13073,7 @@ mod tests {
             // Mirrors `tessellate_text`'s own re-layout call exactly: same
             // spec, same content, same primitive width it was actually given.
             let spec = LayoutSpec {
+                base_direction: t.style.base_direction,
                 font_id,
                 font_generation: 0,
                 font_size_px: t.style.font_size_px,
@@ -13217,6 +13454,7 @@ mod tests {
             ),
             content: title.to_string(),
             style: crate::types::TextStyle {
+                base_direction: Default::default(),
                 font: crate::types::FontFaceId(0),
                 font_size_px: 18.0,
                 line_height_px: 22.5,
@@ -21591,10 +21829,8 @@ mod tests {
     /// (`ctx.supports_disabled_layers && backdrop.a < 1.0`), per the
     /// user's own explicit decision to extend round 8's fix to `TextField`
     /// too in this PR (see the PR description's own "Review round 8"
-    /// heading). The opacity carried on the marker is `DISABLED_ALPHA_FACTOR`
-    /// — `TextField`'s own long-standing disabled-dim factor (#245/#270),
-    /// distinct from `Button`'s `DISABLED_CSS_ALPHA_FACTOR` — proving the
-    /// marker threads the right one through, not a shared hardcoded value.
+    /// heading). The opacity carried on the marker is the CSS
+    /// `disabled:opacity-50`.
     #[test]
     fn disabled_text_field_over_a_transparent_backdrop_brackets_its_chrome_in_a_layer_at_enabled_colors(
     ) {
@@ -21654,10 +21890,8 @@ mod tests {
             unreachable!("checked above")
         };
         assert!(
-            (marker.opacity - DISABLED_ALPHA_FACTOR).abs() < f32::EPSILON,
-            "the layer's own opacity must be TextField's own DISABLED_ALPHA_FACTOR \
-             constant, not Button's DISABLED_CSS_ALPHA_FACTOR or a hardcoded guess — \
-             got {}",
+            (marker.opacity - DISABLED_CSS_ALPHA_FACTOR).abs() < f32::EPSILON,
+            "the layer's own opacity must be the CSS factor, got {}",
             marker.opacity
         );
 
@@ -22698,6 +22932,7 @@ mod tests {
 
                 for text in text_primitives(&out.scene) {
                     let spec = LayoutSpec {
+                        base_direction: text.style.base_direction,
                         font_id: FontId::BITMAP,
                         font_generation: 0,
                         font_size_px: text.style.font_size_px,

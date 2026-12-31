@@ -184,3 +184,38 @@ fn text_close_to_its_assumed_backdrop_stays_well_behaved() {
         }
     }
 }
+
+/// The shader gives the curve coverage times the colour's alpha: translucent
+/// text then lands where a browser blends it, inside a glyph and on its edge.
+#[test]
+fn translucent_text_lands_on_the_srgb_blend() {
+    for (text, page) in [
+        (115.0 / 255.0, TEXT_COVERAGE_LIGHT_BACKDROP),
+        (10.0 / 255.0, TEXT_COVERAGE_LIGHT_BACKDROP),
+        (161.0 / 255.0, TEXT_COVERAGE_DARK_BACKDROP),
+        (250.0 / 255.0, TEXT_COVERAGE_DARK_BACKDROP),
+    ] {
+        for alpha in [0.25, 0.5, 0.7, 1.0] {
+            for coverage in [0.1, 0.5, 0.9, 1.0] {
+                let share = alpha * coverage;
+                let blended = text_coverage_for_linear_blend(share, grey(text));
+                let got = linear_to_srgb(
+                    srgb_to_linear(text) * blended + srgb_to_linear(page) * (1.0 - blended),
+                );
+                let want = text * share + page * (1.0 - share);
+                assert!(
+                    (got - want).abs() < 0.5 / 255.0,
+                    "{text} at {alpha}, {coverage}: {got}, not {want}"
+                );
+                // The colour's alpha after the curve misses, unless it is 1.
+                let after = alpha * text_coverage_for_linear_blend(coverage, grey(text));
+                let missed = linear_to_srgb(
+                    srgb_to_linear(text) * after + srgb_to_linear(page) * (1.0 - after),
+                );
+                if alpha < 1.0 && coverage == 1.0 {
+                    assert!((missed - want).abs() > 6.0 / 255.0, "{text} at {alpha}");
+                }
+            }
+        }
+    }
+}

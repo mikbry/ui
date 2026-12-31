@@ -119,9 +119,10 @@ pub fn paired_bracket(c: char) -> Option<(char, bool)> {
 }
 
 /// Requested paragraph direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum BaseDirection {
     /// P2/P3 per paragraph; LTR when no strong character exists.
+    #[default]
     Auto,
     Ltr,
     Rtl,

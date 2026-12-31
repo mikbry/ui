@@ -546,7 +546,23 @@ impl<'window> AppKitRetainedInput<'window> {
                     &edit
                 }
             };
-            let style = app.theme.input_for_viewport(true, app.scene.viewport.width);
+            let width = app.scene.viewport.width;
+            let mut style = app.theme.input_for_viewport(true, width);
+            let mut ratio = None;
+            if let Some(core) = app.core() {
+                let core = core.borrow();
+                if let Some(editor) = core.tree().get(node) {
+                    style =
+                        crate::walker::input_group::editor_style(core.tree(), editor, width, style);
+                    ratio = app.registry.as_ref().and_then(|registry| {
+                        crate::walker::input_group::set_height_ratio(
+                            core.tree(),
+                            editor,
+                            registry.device_pixel_ratio,
+                        )
+                    });
+                }
+            }
             text_caret(
                 hit.rect,
                 &style,
@@ -554,6 +570,7 @@ impl<'window> AppKitRetainedInput<'window> {
                 app.text_field_font_id(),
                 visible,
                 zoom,
+                ratio,
             )
         };
         if let Some((editor, session)) = self.editor.as_mut().zip(self.router.text_input()) {
@@ -1134,6 +1151,45 @@ mod tests {
         assert!(editor.apply(&mut app, &marked("Nextに", 4)));
         assert!(tree(&app, |tree| tree.is_composing(next)
             && !tree.is_composing(node)));
+    }
+
+    #[test]
+    fn left_moves_forward_through_a_right_to_left_field() {
+        use mikui_core::components::View;
+
+        let core = Mikui::new().child(
+            View::new()
+                .direction(mikui_runtime::Direction::Rtl)
+                .child(TextField::new("abc")),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(480, 320, 1.);
+        app.rebuild_scene_from_tree();
+        let node = tree(&app, |tree| {
+            let id = tree
+                .nodes()
+                .find(|n| matches!(n.kind, mikui_runtime::NodeKind::TextField(_)))
+                .unwrap()
+                .id;
+            tree.focus_text_field(id);
+            tree.edit_text_field(id, "abc", 1, None);
+            id
+        });
+        let caret = |app: &WgpuApp| {
+            tree(app, |tree| match &tree.get(node).unwrap().kind {
+                mikui_runtime::NodeKind::TextField(f) => (f.caret, f.anchor),
+                _ => unreachable!(),
+            })
+        };
+        app.appkit_key(KeyCode::ArrowLeft.into(), true, false, false);
+        assert_eq!(caret(&app), (2, None));
+        app.appkit_key(KeyCode::ArrowRight.into(), true, false, true);
+        assert_eq!(caret(&app), (1, Some(2)), "Shift+Right");
+        // "abc" runs left to right: its left end is the lower offset.
+        app.appkit_key(KeyCode::ArrowLeft.into(), true, false, false);
+        assert_eq!(caret(&app), (1, None));
+        app.appkit_key(KeyCode::ArrowRight.into(), true, false, false);
+        assert_eq!(caret(&app), (0, None));
     }
 
     #[test]

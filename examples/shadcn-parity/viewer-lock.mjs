@@ -254,7 +254,12 @@ export function growthSince(ref, dir = here) {
   try { commit = git('rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`).trim(); }
   catch { throw new Error(`cannot resolve ${ref || '(empty)'} to a commit`); }
   const current = readLock(dir);
-  const at = (file, parse) => (git('ls-tree', commit, '--', file).trim() ? parse(git('show', `${commit}:./${file}`)) : null);
+  const at = (file, parse) => {
+    if (!git('ls-tree', commit, '--', file).trim()) return null;
+    const text = git('show', `${commit}:./${file}`);
+    try { return parse(text); }
+    catch (error) { throw new Error(`the list of ${ref} cannot be compared with, take a commit whose list has the form of today: ${error.message}`); }
+  };
   const result = growth(at(LOCK_FILE, parseLock), current);
   // The known wrong findings only shrink; the first list of them has nothing to compare with.
   const known = at(WRONG_FILE, parseWrong);

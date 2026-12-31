@@ -9,6 +9,8 @@ use std::fmt;
 #[cfg(feature = "slug")]
 use std::sync::Arc;
 
+pub use mikui_text::bidi::BaseDirection;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point {
     pub x: f32,
@@ -793,6 +795,9 @@ pub struct TextStyle {
     /// (`tessellation::tessellate_text`) ignores this; the built-in bitmap
     /// glyph table has one weight.
     pub weight: FontWeight,
+    /// The side the text starts from, and so the order of its glyphs.
+    /// `align` still says where the line stands.
+    pub base_direction: BaseDirection,
 }
 
 /// Semantic text weight a [`TextStyle`] asks the renderer to draw with —

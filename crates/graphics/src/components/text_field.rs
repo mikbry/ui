@@ -29,9 +29,11 @@ use crate::text_edit::TextEditState;
 use crate::theme::InputStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
 use mikui_core::headless::word_range;
+use mikui_text::bidi::BaseDirection;
 use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
 
 use super::label;
+#[cfg(test)]
 pub(crate) use crate::editor_line::glyph_offsets;
 
 fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle, corner_radii: CornerRadii) {
@@ -55,6 +57,7 @@ fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle, corner_radii: Co
 /// The layout of one unwrapped line of an editor.
 pub(crate) fn line_spec(font_id: FontId, text_style: &TextStyle) -> LayoutSpec {
     LayoutSpec {
+        base_direction: text_style.base_direction,
         font_id,
         font_generation: 0,
         font_size_px: text_style.font_size_px,
@@ -65,6 +68,56 @@ pub(crate) fn line_spec(font_id: FontId, text_style: &TextStyle) -> LayoutSpec {
         variations: VariationSettings::empty(),
         synthesis_flags: 0,
     }
+}
+
+/// The x where a field's line starts. A right to left line ends at the right of
+/// the box; a longer one than the box runs out of its left.
+pub fn line_left(text_rect: Rect, width: f32, base: BaseDirection) -> f32 {
+    if base == BaseDirection::Rtl {
+        text_rect.width_end() - width
+    } else {
+        text_rect.origin.x
+    }
+}
+
+/// `x`, not past the side of the box that a long line runs out of.
+pub(crate) fn shown_x(text_rect: Rect, x: f32, base: BaseDirection) -> f32 {
+    if base == BaseDirection::Rtl {
+        x.max(text_rect.origin.x)
+    } else {
+        x.min(text_rect.width_end())
+    }
+}
+
+/// Paints a field's line of `width` where [`line_left`] puts it.
+pub(crate) fn field_label(
+    scene: &mut Scene,
+    field: Rect,
+    text_rect: Rect,
+    content: &str,
+    mut style: TextStyle,
+    width: f32,
+) {
+    if style.base_direction != BaseDirection::Rtl {
+        label(scene, text_rect, content, style);
+        return;
+    }
+    // Of a paragraph laid out right to left, `Start` is still the left.
+    style.align = TextAlign::End;
+    if width <= text_rect.size.width {
+        label(scene, text_rect, content, style);
+        return;
+    }
+    // A box as wide as the line, so that paint does not cut it short.
+    let mut wide = text_rect;
+    wide.size.width = width.ceil() + 1.0;
+    wide.origin.x = text_rect.width_end() - wide.size.width;
+    scene.push_clip(Rect::new(
+        Point::new(text_rect.origin.x, field.origin.y),
+        Size::new(text_rect.size.width, field.size.height),
+    ));
+    label(scene, wide, content, style);
+    scene.pop_clip();
 }
 
 /// The left and right of each underline of `start..end` in one line, from the
@@ -95,7 +148,7 @@ pub(crate) fn byte_index_for_char(text: &str, char_idx: usize) -> usize {
 /// x-coordinate `x` in the same (absolute, logical) coordinate space as
 /// `rect`'s own origin, returns the nearest caret byte offset into `text`,
 /// clamping to the start/end of the text for a click before/after it —
-/// nearest-distance search over `glyph_offsets` naturally clamps there,
+/// nearest-distance search over `EditorLine`'s offsets naturally clamps there,
 /// since the first/last entries are the extreme positions a click can ever
 /// be closer to than any other.
 ///
@@ -103,7 +156,7 @@ pub(crate) fn byte_index_for_char(text: &str, char_idx: usize) -> usize {
 /// does (the field's *outer* rect, not yet inset) rather than a pre-inset
 /// text rect, so a caller resolving a raw hit-test rect never has to
 /// re-derive that function's own padding/text-style transform itself —
-/// same contract, same `glyph_offsets` cache, so a hit-test and the
+/// same contract, same `EditorLine` measurement, so a hit-test and the
 /// caret it then paints always agree on the same glyph positions.
 pub fn caret_for_x(
     text_system: &dyn TextSystem,
@@ -119,7 +172,8 @@ pub fn caret_for_x(
         color: style.text_color,
         ..style.text_style
     };
-    EditorLine::measure(text_system, text, font_id, &text_style).caret_at(x - text_rect.origin.x)
+    let line = EditorLine::measure(text_system, text, font_id, &text_style);
+    line.caret_at(x - line_left(text_rect, line.width(), text_style.base_direction))
 }
 
 /// Resolve a point on one line to its closest source-character boundary.
@@ -178,8 +232,8 @@ pub fn word_click_byte_at_x(
         color: style.text_color,
         ..style.text_style
     };
-    EditorLine::measure(text_system, text, font_id, &text_style)
-        .character_at(x - text_rect.origin.x)
+    let line = EditorLine::measure(text_system, text, font_id, &text_style);
+    line.character_at(x - line_left(text_rect, line.width(), text_style.base_direction))
 }
 
 /// #571: the byte range of the "word" — or, symmetrically, the
@@ -197,6 +251,33 @@ pub fn word_click_byte_at_x(
 pub fn word_range_at(value: &str, at: usize) -> (usize, usize) {
     let range = word_range(value, at);
     (range.start, range.end)
+}
+
+/// Where the line of a single-line field is. With the screen's pixel ratio, it
+/// stands as the value of a browser's `<input>` of a set height does.
+pub(crate) fn field_text_rect(
+    rect: Rect,
+    style: &InputStyle,
+    text_system: &dyn TextSystem,
+    font_id: FontId,
+    device_pixel_ratio: Option<f32>,
+) -> Rect {
+    let text_rect = rect.inset(style.padding);
+    #[cfg(feature = "slug")]
+    if let Some((face, dpr)) = text_system.sfnt_face(font_id).zip(device_pixel_ratio) {
+        let size = style.text_style.font_size_px;
+        let line = style.text_style.line_height_px.max(size);
+        let center =
+            rect.origin.y + (rect.size.height + style.padding.top - style.padding.bottom) / 2.0;
+        let top = center + crate::slug_text::input_line_top(face, size, line, dpr);
+        return Rect::new(
+            Point::new(text_rect.origin.x, top),
+            Size::new(text_rect.size.width, line),
+        );
+    }
+    #[cfg(not(feature = "slug"))]
+    let _ = (text_system, font_id, device_pixel_ratio);
+    text_rect
 }
 
 /// Text input chrome. Draws the input box and right-aligned value text;
@@ -247,12 +328,14 @@ pub fn text_field_editable(
         (rect, CornerRadii::all(style.corner_radius)),
         state.composing(),
         state.composing_selection(),
+        None,
     )
     .0
 }
 
 /// The paint of [`text_field_editable`], with the composing range and its
-/// selected clause given apart from `state`. Returns the text rect and where
+/// selected clause given apart from `state`. The pixel ratio is
+/// [`field_text_rect`]'s. Returns the text rect and where
 /// the caret is, painted or in its blink-off phase.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn text_field_with_edges(
@@ -266,6 +349,7 @@ pub(crate) fn text_field_with_edges(
     (chrome, radii): (Rect, CornerRadii),
     composing: Option<(usize, usize)>,
     clause: Option<(usize, usize)>,
+    device_pixel_ratio: Option<f32>,
 ) -> (Rect, Rect) {
     if chrome != rect {
         scene.push_clip(rect);
@@ -274,7 +358,8 @@ pub(crate) fn text_field_with_edges(
     if chrome != rect {
         scene.pop_clip();
     }
-    let text_rect = chrome.inset(style.padding);
+    // Value, caret, selection, underline and placeholder all go by this.
+    let text_rect = field_text_rect(chrome, &style, text_system, font_id, device_pixel_ratio);
     let text_style = TextStyle {
         align: TextAlign::Start,
         color: style.text_color,
@@ -282,13 +367,12 @@ pub(crate) fn text_field_with_edges(
     };
     let text = state.text();
     let line = EditorLine::measure(text_system, text, font_id, &text_style);
-    // Clamped to the text box's own right edge (#351 review follow-up):
-    // once the value overflows `text_rect` (the one edge case the module
-    // doc flags — unwrapped measurement here vs. the real paint pass's
-    // width-clamped/ellipsized layout), an unclamped x would paint the
-    // caret/selection/underline past the input's own border.
-    let max_x = text_rect.origin.x + text_rect.size.width;
-    let x_for = |byte_idx: usize| (text_rect.origin.x + line.x(byte_idx)).min(max_x);
+    // A value wider than the box must not put marks past its edge.
+    let base = text_style.base_direction;
+    let width = line.width();
+    let left = line_left(text_rect, width, base);
+    let x_for = |x: f32| shown_x(text_rect, left + x, base);
+    let paint = |scene: &mut Scene, style| field_label(scene, rect, text_rect, text, style, width);
 
     // #504 sixth follow-up review, fourth round: `highlight_rect`'s edges
     // flow through *unrounded* — true fractional logical coordinates, not
@@ -308,8 +392,7 @@ pub(crate) fn text_field_with_edges(
             line.spans(start, end)
                 .into_iter()
                 .map(|(left, right)| {
-                    let x0 = (text_rect.origin.x + left).min(max_x);
-                    let x1 = (text_rect.origin.x + right).min(max_x);
+                    let (x0, x1) = (x_for(left), x_for(right));
                     Rect::new(
                         Point::new(x0, text_rect.origin.y),
                         Size::new((x1 - x0).max(0.0), text_rect.size.height),
@@ -362,28 +445,28 @@ pub(crate) fn text_field_with_edges(
             use crate::types::SelectionPass;
 
             scene.push_selection_pass(first, SelectionPass::PlainLeft);
-            label(scene, text_rect, text, text_style);
+            paint(scene, text_style);
             scene.pop_clip();
 
             scene.push_selection_pass(last, SelectionPass::PlainRight);
-            label(scene, text_rect, text, text_style);
+            paint(scene, text_style);
             scene.pop_clip();
 
             for gap in highlights.windows(2) {
                 scene.push_selection_pass(gap[0], SelectionPass::PlainRight);
                 scene.push_selection_pass(gap[1], SelectionPass::PlainLeft);
-                label(scene, text_rect, text, text_style);
+                paint(scene, text_style);
                 scene.pop_clip();
                 scene.pop_clip();
             }
 
             for &highlight_rect in &highlights {
                 scene.push_selection_pass(highlight_rect, SelectionPass::Top);
-                label(scene, text_rect, text, text_style);
+                paint(scene, text_style);
                 scene.pop_clip();
 
                 scene.push_selection_pass(highlight_rect, SelectionPass::Bottom);
-                label(scene, text_rect, text, text_style);
+                paint(scene, text_style);
                 scene.pop_clip();
 
                 scene.push_selection_pass(highlight_rect, SelectionPass::Selected);
@@ -415,17 +498,16 @@ pub(crate) fn text_field_with_edges(
                     color: style.selected_text_color,
                     ..text_style
                 };
-                label(scene, text_rect, text, selected_text_style);
+                paint(scene, selected_text_style);
                 scene.pop_clip();
             }
         }
-        _ => label(scene, text_rect, text, text_style),
+        _ => paint(scene, text_style),
     }
 
     if let Some(range) = composing {
         for (left, right) in composing_spans(text_system, text, font_id, &text_style, range) {
-            let x0 = (text_rect.origin.x + left).min(max_x);
-            let x1 = (text_rect.origin.x + right).min(max_x);
+            let (x0, x1) = (x_for(left), x_for(right));
             // Minimum underline width for a zero-width composing run (e.g. a
             // single combining IME candidate not yet shaped to its final
             // width) — a fraction of the font's own size rather than the old
@@ -445,7 +527,7 @@ pub(crate) fn text_field_with_edges(
     }
 
     let caret = Rect::new(
-        Point::new(x_for(state.caret()), text_rect.origin.y),
+        Point::new(x_for(line.x(state.caret())), text_rect.origin.y),
         Size::new(1.0, text_rect.size.height),
     );
     if caret_visible {

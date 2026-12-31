@@ -24,6 +24,7 @@
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
+use crate::bidi::BaseDirection;
 use crate::canonical::{Affine2Fixed, OpenTypeTag, VariationSettings};
 use crate::font_id::allocate_serial;
 use crate::outline::{GlyphOutline, OutlineKey};
@@ -187,6 +188,9 @@ pub struct LayoutSpec {
     /// Canonical variation coordinate, keyed into the glyph cache.
     pub variations: VariationSettings,
     pub synthesis_flags: u32,
+    /// Which side each paragraph starts from. It orders the glyphs; `align`
+    /// still says where a line stands in its width.
+    pub base_direction: BaseDirection,
 }
 
 impl Default for LayoutSpec {
@@ -201,6 +205,7 @@ impl Default for LayoutSpec {
             hinting: HintingMode::None,
             variations: VariationSettings::empty(),
             synthesis_flags: 0,
+            base_direction: BaseDirection::Auto,
         }
     }
 }

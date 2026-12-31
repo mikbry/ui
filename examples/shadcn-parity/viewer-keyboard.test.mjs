@@ -104,3 +104,99 @@ test('a control is not called unreached where the canvas focuses something that 
   assert.deepEqual([got.findings, got.notCompared.length], [[], 1]);
   assert.match(describeFinding(pair({ acts: 'textbox', label: 'Code', ...box }, controls, []).findings[0]), /is not reached with the Tab key/);
 });
+
+test('what a canvas focuses without stating it stands for one control, the nearest, and hides no other', () => {
+  const window = { width: 640, height: 500 }, rows = [{ id: 'one', x: 0, y: 0, width: 640, height: 900 }];
+  const box = y => ({ x: 100, y, width: 192, height: 32 });
+  const controls = [['Name', 20], ['Code', 100]].map(([label, y]) => ({ row: 'one', kind: 'input', acts: 'textbox', label, ...box(y) }));
+  const reference = { window, rows, ended: 'left', controls, steps: controls.map((c, control) => ({ control, row: 'one', name: c.label, box: box(c.y), shown: box(c.y) })) };
+  // The walk may come to the same stop again.
+  const stop = (other, y) => ({ control: -1, other, at: { x: 110, y } });
+  const walk = (...steps) => compareWalks(reference, { canvas: true, window, rows, ended: 'left', controls, steps }).get('one');
+  const got = walk(stop('a', 120), stop('a', 120));
+  assert.deepEqual(got.findings.map(describeFinding), ['focused control "Name" is not reached with the Tab key; the reference reaches it']);
+  assert.deepEqual(got.notCompared.map(n => n.count), [1]);
+  assert.deepEqual(walk(stop('a', 120), stop('b', 40)).findings, []);
+});
+
+// ---- the walk from pane to pane, in the viewer ----
+
+const viewer = () => JSON.parse(readFileSync(new URL('./structure-fixtures/button-demo-light-keyboard-viewer.json', import.meta.url), 'utf8'));
+
+test('the saved walk of the viewer is named where a pane is wrong, with control, side and distance', () => {
+  const { reference, dom, webgpu } = viewer();
+  assert.deepEqual(words(compareWalks(reference, dom)), []);
+  const found = words(compareWalks(reference, webgpu));
+  assert.equal(found[0], 'demo: focused control "Button", the first after the pane before it, is 1038 px above the window, the first of 2 such controls; the reference scrolls them into view');
+  assert.ok(found.includes('outline: focused control "Outline" is 558 px above the window; the reference scrolls it into view'), found.join('\n'));
+  assert.deepEqual(found.map(line => line.split(':')[0]), ['demo', 'size', 'default', 'outline', 'secondary', 'ghost']);
+});
+
+test('the reference cut out of the viewer against itself has no finding', () => {
+  const results = compareWalks(viewer().reference, viewer().reference);
+  assert.deepEqual(words(results), []);
+  assert.deepEqual([...results.values()].flatMap(r => r.notCompared), []);
+});
+
+test('the first control after the pane before it is named as that, under the same name', () => {
+  const { reference, webgpu } = viewer();
+  const first = compareWalks(reference, webgpu).get('demo').findings[0];
+  const later = compareWalks(reference, { ...webgpu, entered: false }).get('demo').findings[0];
+  assert.deepEqual([first.part, first.members], [later.part, later.members]);
+  assert.match(describeFinding(first), /^focused control "Button", the first after the pane before it, is 1038 px above the window/);
+  assert.match(describeFinding(later), /^focused control "Button" is 1038 px above the window/);
+});
+
+test('1 px past the edge of the scroller passes, 3 px does not', () => {
+  const { reference, dom } = viewer();
+  const step = dom.steps.find(s => s.name === 'Outline');
+  const cut = by => {
+    step.box = { ...step.box, y: dom.window.height - step.box.height + by };
+    step.shown = { ...step.box, height: step.box.height - by };
+    return words(compareWalks(reference, dom));
+  };
+  assert.deepEqual(cut(1), []);
+  assert.deepEqual(cut(3), ['outline: focused control "Outline" is 3 px below the window; the reference scrolls it into view']);
+});
+
+test('a link that has the focus is not unreached for its text being found first', () => {
+  const window = { width: 640, height: 500 }, rows = [{ id: 'one', x: 0, y: 0, width: 640, height: 900 }];
+  const box = { x: 8, y: 100, width: 310, height: 20 };
+  const reference = { window, rows, ended: 'left', controls: [{ row: 'one', acts: 'link', label: 'View', ...box }], steps: [{ control: 0, row: 'one', name: 'View', box, shown: box }] };
+  const pane = { canvas: true, window, rows, ended: 'left', controls: [{ kind: 'marker-content', label: 'View', ...box, width: 130 }, { kind: 'marker', label: 'View', ...box }],
+    steps: [{ control: 1, holder: 'a', box, shown: box }] };
+  for (const entered of [false, true]) assert.deepEqual(compareWalks(reference, { ...pane, entered }).get('one').findings, []);
+  assert.match(describeFinding(compareWalks(reference, { ...pane, steps: [] }).get('one').findings[0]), /is not reached/);
+});
+
+test('a walk of the viewer that ended by its limit calls nothing unreached', () => {
+  const { reference, dom } = viewer();
+  assert.equal(dom.ended, 'cap');
+  const got = compareWalks(reference, { ...dom, steps: dom.steps.slice(0, 2) });
+  assert.deepEqual(words(got), []);
+  assert.deepEqual(got.get('outline').notCompared, [{ reason: 'the walk of the pane did not end by itself', count: 1 }]);
+});
+
+test('the first focus of a pane that the reference has no partner for is named out of view, and passes in view', () => {
+  const window = { width: 640, height: 500 };
+  const rows = [{ id: 'one', x: 0, y: 0, width: 640, height: 300 }, { id: 'two', x: 0, y: 300, width: 640, height: 300 }];
+  const box = { x: 8, y: 400, width: 100, height: 30 };
+  const reference = { window, rows, ended: 'left', controls: [{ row: 'two', acts: 'button', label: 'Go', kind: 'button', ...box }], steps: [{ control: 0, other: 0, row: 'two', name: 'Go', box, shown: box }] };
+  // The pane focuses a picture in the first example, then the button: `y` is where the window has the picture.
+  const pane = (y, more) => {
+    const picture = { x: 8, y, width: 200, height: 100 };
+    return { canvas: true, entered: true, window, rows, ended: 'left', controls: [{ kind: 'chart', label: '', x: 8, y: 50, width: 200, height: 100 }, { kind: 'button', label: 'Go', ...box }],
+      steps: [{ control: 0, name: '', box: picture, shown: picture }, { control: 1, name: 'Go', box, shown: box }], ...more };
+  };
+  assert.deepEqual(words(compareWalks(reference, pane(-240))),
+    ['one: focused control "chart", the first after the pane before it, is 240 px above the window; the reference shows the first control that it focuses']);
+  assert.deepEqual(words(compareWalks(reference, pane(20))), []);
+  // Inside an example nothing was entered.
+  assert.deepEqual(words(compareWalks(reference, pane(-240, { entered: false }))), []);
+  // A reference that focuses nothing at all.
+  assert.deepEqual(words(compareWalks({ ...reference, steps: [] }, pane(-240))),
+    ['one: focused control "chart", the first after the pane before it, is 240 px above the window; the reference focuses nothing there']);
+  // Without a box nothing can be judged, and that is said.
+  const blind = compareWalks(reference, pane(0, { steps: [{ control: -1, other: 'a', name: '', at: { x: 100, y: 100 } }] })).get('one');
+  assert.deepEqual([blind.findings, blind.notCompared], [[], [{ reason: 'the first focus after the pane before it has no box that the canvas states', count: 1 }]]);
+});

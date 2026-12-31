@@ -2,7 +2,8 @@
 //!
 //! The standalone example owns application policy. This adapter borrows its
 //! window and pairs the last presented hit list with the native input session.
-use crate::components::glyph_offsets;
+use crate::components::{field_text_rect, line_left, shown_x};
+use crate::editor_line::EditorLine;
 use crate::input_router::appkit::AppKitInputRouter;
 use crate::render::{report, AppKitRenderer, LostHandler};
 use crate::walker::{walk_app_tree_windowed_with_preedit, PreeditPaint};
@@ -10,6 +11,7 @@ use crate::{
     text_field_caret_hit, BlendSpace, HitTestEntry, RenderOutcome, Size, TextEditState, WalkCache,
     WalkOptions, WgpuRendererRegistry, WgpuTheme,
 };
+use mikui_core::components::view_input::{EditorInput, EditorProjection};
 use mikui_core::error::MikuiError;
 use mikui_native::appkit::{
     AppKitEvent, AppKitInput, AppKitInputSessionId, AppKitPointerPosition, AppKitTextCaret,
@@ -337,11 +339,11 @@ impl<'window> AppKitTextWindow<'window> {
             return Ok(());
         }
         // Printable text comes only from NSTextInputClient.
-        let apply: fn(&mut TextEditState, bool) = match code {
+        let mut apply: fn(&mut TextEditState, bool) = match code {
             51 => |edit, _| edit.backspace(),
             117 => |edit, _| edit.delete(),
-            123 => TextEditState::move_left,
-            124 => TextEditState::move_right,
+            // Left and Right, which the field's direction settles below.
+            123 | 124 => TextEditState::move_left,
             115 => TextEditState::move_home,
             119 => TextEditState::move_end,
             _ => return Ok(()),
@@ -352,7 +354,23 @@ impl<'window> AppKitTextWindow<'window> {
         let Some(mut edit) = field(&self.tree, node) else {
             return Ok(());
         };
-        apply(&mut edit, shift);
+        let arrow = matches!(code, 123 | 124);
+        let input = EditorInput::Arrow {
+            left: code == 123,
+            extend: shift,
+        };
+        // A one-time code moves by slot, with its own rule for the direction.
+        if arrow && EditorProjection::edit(&mut self.tree, node, input) {
+            let Some(moved) = field(&self.tree, node) else {
+                return Ok(());
+            };
+            edit = moved;
+        } else {
+            if arrow && !crate::walker::arrow_moves_back(&self.tree, node, code == 123, shift) {
+                apply = TextEditState::move_right;
+            }
+            apply(&mut edit, shift);
+        }
         if let Some(session) = self.input.text_input() {
             session
                 .update(session.version(), edit.text(), selection(&edit))
@@ -431,7 +449,8 @@ impl<'window> AppKitTextWindow<'window> {
                 break;
             }
             let edit = visible_edit(&routed.edit.state);
-            if edit.is_composing() {
+            let composing = edit.is_composing();
+            if composing {
                 show_preview(&mut self.tree, &mut self.preview, routed.node, edit);
                 self.window.request_redraw();
             } else {
@@ -442,8 +461,49 @@ impl<'window> AppKitTextWindow<'window> {
                 return Err(MikuiError::generic("AppKit edit lost its focus generation"));
             }
             self.fire_action_reports();
+            if !composing {
+                self.follow_tree(routed.node, &routed.edit.state)?;
+            }
         }
         Ok(())
+    }
+
+    /// The tree can keep other than what was typed, as a number field and a
+    /// change handler do. The session is then written from the tree. A queued
+    /// edit was made on the old text: it is dropped, as the application does.
+    fn follow_tree(&mut self, node: NodeId, native: &AppKitTextState) -> Result<(), MikuiError> {
+        if self.tree.focused_text_field() != Some(node) {
+            return Ok(());
+        }
+        let Some(edit) = field(&self.tree, node) else {
+            return Ok(());
+        };
+        let selected = selection(&edit);
+        if edit.text() == native.text && selected == native.selection {
+            return Ok(());
+        }
+        let Some(session) = self.input.text_input() else {
+            return Ok(());
+        };
+        match session.update(session.version(), edit.text(), selected.clone()) {
+            Ok(_) => Ok(()),
+            Err(AppKitTextInputError::PendingEdits | AppKitTextInputError::Composing) => {
+                let width = self
+                    .presentation
+                    .geometry
+                    .map(|geometry| geometry.viewport(self.zoom).width);
+                let caret =
+                    width.and_then(|width| self.caret(&self.presentation.hits, node, &edit, width));
+                self.input.blur_text_input();
+                if let Some(caret) = caret {
+                    self.input
+                        .focus_text_input(node, edit.text(), selected, caret)
+                        .map_err(input_error)?;
+                }
+                Ok(())
+            }
+            Err(error) => Err(input_error(error)),
+        }
     }
 
     fn caret(
@@ -453,7 +513,13 @@ impl<'window> AppKitTextWindow<'window> {
         edit: &TextEditState,
         width: f32,
     ) -> Option<AppKitTextCaret> {
-        let style = WgpuTheme::default().input_for_viewport(true, width);
+        let field = self.tree.get(node)?;
+        let style = crate::walker::input_group::editor_style(
+            &self.tree,
+            field,
+            width,
+            WgpuTheme::default().input_for_viewport(true, width),
+        );
         let rect = hits.iter().find(|hit| hit.node == node)?.rect;
         Some(text_caret(
             rect,
@@ -462,6 +528,11 @@ impl<'window> AppKitTextWindow<'window> {
             self.font,
             edit,
             self.zoom,
+            crate::walker::input_group::set_height_ratio(
+                &self.tree,
+                field,
+                self.registry.device_pixel_ratio,
+            ),
         ))
     }
 
@@ -675,13 +746,16 @@ pub(crate) fn text_caret(
     font: FontId,
     edit: &TextEditState,
     zoom: f64,
+    device_pixel_ratio: Option<f32>,
 ) -> AppKitTextCaret {
-    let rect = rect.inset(style.padding);
-    let offsets = glyph_offsets(text, edit.text(), font, &style.text_style);
-    let x = offsets[edit.text()[..edit.caret()].chars().count()].min(rect.size.width);
+    let rect = field_text_rect(rect, style, text, font, device_pixel_ratio);
+    let line = EditorLine::measure(text, edit.text(), font, &style.text_style);
+    let base = style.text_style.base_direction;
+    let left = line_left(rect, line.width(), base);
+    let x = shown_x(rect, left + line.x(edit.caret()), base);
     let points = |v: f32| v as f64 * zoom;
     AppKitTextCaret {
-        position: [points(rect.origin.x + x), points(rect.origin.y)],
+        position: [points(x), points(rect.origin.y)],
         size: [zoom, points(rect.size.height.max(1.0))],
     }
 }

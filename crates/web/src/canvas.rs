@@ -1749,7 +1749,10 @@ impl CanvasApp {
             blend: blend_space,
             system: self.text_system.as_ref(),
             font: self.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
+            width: self.logical_size.0,
+            own: None,
             caret: combo_caret,
+            queries: Vec::new(),
         };
         self.comboboxes.paint(
             self.core.tree(),
@@ -3495,6 +3498,7 @@ impl CanvasApp {
             armed,
             x,
         )?;
+        let caret = self.combobox_caret_at(node_id, x, false).unwrap_or(caret);
         let changed = self
             .core
             .tree_mut()
@@ -3503,6 +3507,18 @@ impl CanvasApp {
             self.restart_caret_blink();
         }
         Some((node_id, caret))
+    }
+
+    /// [`combobox::Comboboxes::caret_at`] for this canvas.
+    fn combobox_caret_at(&self, editor: NodeId, x: f32, word: bool) -> Option<usize> {
+        self.comboboxes.caret_at(
+            self.core.tree(),
+            self.text_system.as_ref(),
+            self.slug_font_id.unwrap_or(FontId::BITMAP),
+            editor,
+            x,
+            word,
+        )
     }
 
     /// Place a `"textarea"` node's caret at `cursor`'s resolved
@@ -3569,6 +3585,7 @@ impl CanvasApp {
         ) else {
             return;
         };
+        let caret = self.combobox_caret_at(node_id, x, false).unwrap_or(caret);
         let changed = self
             .core
             .tree_mut()
@@ -3660,6 +3677,7 @@ impl CanvasApp {
             armed,
             x,
         )?;
+        let at = self.combobox_caret_at(node_id, x, true).unwrap_or(at);
         let (start, end) = word_range_at(&value, at);
         let anchor = (start != end).then_some(start);
         let changed = self
@@ -6674,8 +6692,13 @@ fn apply_focused_text_field_key(
     }
     let mut state = TextEditState::from_parts(value, caret, anchor);
     match key {
-        Key::Left => state.move_left(shift),
-        Key::Right => state.move_right(shift),
+        Key::Left | Key::Right => {
+            if mikui_graphics::arrow_moves_back(tree, id, *key == Key::Left, shift) {
+                state.move_left(shift)
+            } else {
+                state.move_right(shift)
+            }
+        }
         Key::Home => state.move_home(shift),
         Key::End => state.move_end(shift),
         Key::Backspace => state.backspace(),
@@ -6766,8 +6789,13 @@ fn apply_focused_textarea_key(
     let mut state =
         TextareaEditState::from_parts(value, caret, anchor).with_preferred_column(preferred_column);
     match key {
-        Key::Left => state.move_left(shift),
-        Key::Right => state.move_right(shift),
+        Key::Left | Key::Right => {
+            if mikui_graphics::arrow_moves_back(tree, id, *key == Key::Left, shift) {
+                state.move_left(shift)
+            } else {
+                state.move_right(shift)
+            }
+        }
         Key::Up => state.move_up(shift),
         Key::Down => state.move_down(shift),
         Key::Home => state.move_home(shift),
@@ -8001,6 +8029,47 @@ impl CanvasHandle {
                 .map(|layout| (layout.node, painted_quads(&scene.primitives, layout.rect)))
                 .collect();
             (linear, nodes)
+        })
+    }
+
+    /// Test/debug: what each text editor, and each character of a one-time
+    /// code, was painted with. Colours are sRGB with linear alpha.
+    #[doc(hidden)]
+    pub fn debug_field_paint(&self) -> Vec<(NodeId, serde_json::Value)> {
+        CanvasApp::update(&self.inner, |app| {
+            app.registry.debug_record_field_paint();
+            let _ = app.rebuild_scene();
+            let rect = |r: Rect| [r.origin.x, r.origin.y, r.size.width, r.size.height];
+            let style = |s: mikui_graphics::TextStyle| {
+                serde_json::json!({
+                    "size": s.font_size_px,
+                    "line": s.line_height_px,
+                    "weight": match s.weight {
+                        mikui_graphics::FontWeight::Regular => 400,
+                        mikui_graphics::FontWeight::Medium => 500,
+                        mikui_graphics::FontWeight::Bold => 700,
+                    },
+                    "color": [s.color.r, s.color.g, s.color.b, s.color.a],
+                })
+            };
+            let mut painted = app.registry.debug_take_field_paint();
+            // Text painted over a covered field is what shows.
+            for &(node, stand_in) in app.comboboxes.painted() {
+                painted.retain(|&(covered, _)| covered != node);
+                painted.push((node, stand_in));
+            }
+            painted
+                .into_iter()
+                .map(|(node, paint)| {
+                    let caret = paint.caret;
+                    let mut value = style(paint.text);
+                    value["caret"] = serde_json::json!([caret.r, caret.g, caret.b, caret.a]);
+                    value["placeholder"] = paint.placeholder.map(style).into();
+                    value["textRect"] = serde_json::json!(rect(paint.text_rect));
+                    value["caretX"] = paint.caret_rect.map(|r| r.origin.x).into();
+                    (node, value)
+                })
+                .collect()
         })
     }
 

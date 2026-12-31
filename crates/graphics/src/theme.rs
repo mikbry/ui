@@ -131,6 +131,51 @@ pub(crate) fn stroke_for_blend_space(
     css_neutral_fill(stroke, srgb_over(fill, backdrop), space)
 }
 
+/// A translucent text colour for a painter that knows what lies behind it. The
+/// glyph shader blends text as CSS does over the page it assumes from the
+/// colour; this is the alpha that gives CSS's pixel over `backdrop` instead.
+/// Without that shader text is blended as any other fill.
+pub(crate) fn text_for_backdrop(text: Color, backdrop: Color, space: BlendSpace) -> Color {
+    if space == BlendSpace::SrgbDirect || text.a >= 1.0 || backdrop.a < 1.0 {
+        return text;
+    }
+    text_shown_at(
+        text,
+        linear_alpha_for_srgb_blend(text, backdrop, text.a),
+        space,
+    )
+}
+
+/// The alpha a target blends `text` with where a glyph covers a pixel whole.
+pub(crate) fn text_alpha_shown(text: Color, space: BlendSpace) -> f32 {
+    if space == BlendSpace::SrgbDirect || cfg!(not(feature = "slug")) {
+        return text.a;
+    }
+    let rgb = [text.r, text.g, text.b].map(mikui_color::srgb_to_linear);
+    mikui_color::text_coverage_for_linear_blend(text.a, rgb)
+}
+
+/// `text` with the alpha whose [`text_alpha_shown`] is `wanted`.
+pub(crate) fn text_shown_at(text: Color, wanted: f32, space: BlendSpace) -> Color {
+    if space == BlendSpace::SrgbDirect || cfg!(not(feature = "slug")) {
+        return text.with_alpha(wanted);
+    }
+    if wanted <= 0.0 || wanted >= 1.0 {
+        return text.with_alpha(wanted.clamp(0.0, 1.0));
+    }
+    // The curve rises with the alpha, so halving finds the one that gives it.
+    let (mut low, mut high) = (0.0_f32, 1.0_f32);
+    for _ in 0..24 {
+        let middle = (low + high) / 2.0;
+        if text_alpha_shown(text.with_alpha(middle), space) < wanted {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    text.with_alpha((low + high) / 2.0)
+}
+
 /// Resolves the translucent `border`/`card_border` tokens on the primitives a
 /// component painter pushed since `from` (#1240), for painters that take only
 /// a theme and so cannot resolve their own chrome against a blend space. A
@@ -759,7 +804,7 @@ pub struct ThemeTokens {
     /// segmented-control active label — see `grep -n "tokens\.primary\b"`).
     /// Every other focus-visible resolver in this file already draws its
     /// ring from [`Self::primary_ring`] (`ButtonStyle::focus_ring_color`,
-    /// `ScrollAreaStyle::focus_ring_color`, `InputStyle::caret_color`) —
+    /// `ScrollAreaStyle::focus_ring_color`) —
     /// `WgpuTheme::input`'s focused `stroke` was the one holdout still
     /// reusing `primary` directly. #424 initially defaulted this to
     /// `primary`'s own value so splitting it off wouldn't change
@@ -948,7 +993,7 @@ pub struct BadgeSizeTokens {
     pub label: FontMetrics,
 }
 
-const TEXT_SM: FontMetrics = FontMetrics {
+pub(crate) const TEXT_SM: FontMetrics = FontMetrics {
     font_size_px: 14.0,
     line_height_px: 20.0,
 };
@@ -1865,6 +1910,7 @@ impl WgpuTheme {
     /// from `self.tokens` — see the [`WgpuTheme`] doc comment.
     pub fn title_style(&self) -> TextStyle {
         TextStyle {
+            base_direction: Default::default(),
             font: FontFaceId(0),
             font_size_px: 15.0,
             line_height_px: 20.0,
@@ -1878,6 +1924,7 @@ impl WgpuTheme {
     /// — see the [`WgpuTheme`] doc comment.
     pub fn body_style(&self) -> TextStyle {
         TextStyle {
+            base_direction: Default::default(),
             font: FontFaceId(0),
             font_size_px: BODY_TEXT.font_size_px,
             line_height_px: BODY_TEXT.line_height_px,
@@ -2527,7 +2574,7 @@ impl WgpuTheme {
                 // `selection:bg-primary` has no opacity suffix.
                 selection_fill: self.tokens.input_selection_fill,
                 selected_text_color: self.tokens.primary_foreground,
-                caret_color: self.tokens.primary_ring,
+                caret_color: self.tokens.surface_foreground.with_alpha(1.0),
             }
         } else {
             InputStyle {
@@ -2557,7 +2604,7 @@ impl WgpuTheme {
                 // branch's own comment above.
                 selection_fill: self.tokens.input_selection_fill,
                 selected_text_color: self.tokens.primary_foreground,
-                caret_color: self.tokens.primary_ring,
+                caret_color: self.tokens.surface_foreground.with_alpha(1.0),
                 padding,
             }
         }
@@ -5328,8 +5375,7 @@ mod tests {
 
     /// #540: shadcn's real `Input` recipe never conditions its
     /// `dark:bg-input/30` background on `focus-visible` — only the
-    /// border/ring do (`input_focus_stroke`, `InputStyle::caret_color`'s
-    /// halo). A prior `input_active_fill` token brightened the fill on
+    /// border/ring do (`input_focus_stroke`). A prior `input_active_fill` token brightened the fill on
     /// focus (`rgb(44,44,44)`-ish vs. the idle `rgb(12,12,12)`-ish look)
     /// where shadcn's own fill stays flat regardless of focus. Checked
     /// against both `default()` and `alt_theme()` (distinct `input`/

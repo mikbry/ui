@@ -319,6 +319,8 @@ pub struct WgpuRendererRegistry {
     /// The tooltips the current walk painted.
     pub(crate) painted_tooltips: std::cell::RefCell<Vec<crate::walker::frames::PaintedTooltip>>,
     pub(crate) editor: std::cell::RefCell<crate::walker::EditorPaint>,
+    /// Filled only between the two `debug_*_field_paint` calls.
+    field_paint: std::cell::RefCell<Option<Vec<(NodeId, crate::walker::FieldPaint)>>>,
     #[cfg(native_shell)]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     visible_viewport: Option<crate::types::Rect>,
@@ -436,6 +438,7 @@ impl WgpuRendererRegistry {
             animation_slots: Default::default(),
             painted_tooltips: Default::default(),
             editor: Default::default(),
+            field_paint: Default::default(),
             #[cfg(native_shell)]
             resizable: Default::default(),
             visible_viewport: None,
@@ -573,6 +576,32 @@ impl WgpuRendererRegistry {
 
     pub(crate) fn has_navigation_geometry(&self) -> bool {
         self.navigation_geometry == [true; 2]
+    }
+
+    /// Starts to record what the text editors are painted with.
+    #[doc(hidden)]
+    pub fn debug_record_field_paint(&self) {
+        *self.field_paint.borrow_mut() = Some(Vec::new());
+    }
+
+    /// What was recorded, in paint order; recording stops.
+    #[doc(hidden)]
+    pub fn debug_take_field_paint(&self) -> Vec<(NodeId, crate::walker::FieldPaint)> {
+        self.field_paint.borrow_mut().take().unwrap_or_default()
+    }
+
+    pub(crate) fn records_field_paint(&self) -> bool {
+        self.field_paint.borrow().is_some()
+    }
+
+    pub(crate) fn note_field_paint(
+        &self,
+        node: NodeId,
+        paint: impl FnOnce() -> crate::walker::FieldPaint,
+    ) {
+        if let Some(list) = self.field_paint.borrow_mut().as_mut() {
+            list.push((node, paint()));
+        }
     }
 
     pub fn has_renderer_for(&self, type_name: &str) -> bool {
@@ -946,7 +975,7 @@ pub mod builtins {
                 .unwrap_or(ctx.cursor_y);
             let focused = ctx.focused_node == Some(node.id);
             let from = ctx.scene.primitives.len();
-            let width = crate::components::input_otp(
+            let width = crate::components::input_otp_in(
                 ctx.scene,
                 Point::new(x, y),
                 slot_size,
@@ -954,6 +983,7 @@ pub mod builtins {
                 length,
                 focused,
                 ctx.theme,
+                ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl,
             );
             crate::theme::resolve_border_tokens(
                 ctx.scene,
@@ -1062,7 +1092,7 @@ pub mod builtins {
                 disabled && ctx.supports_disabled_layers && ctx.current_background.a < 1.0;
             if use_layer {
                 ctx.scene
-                    .push_layer_with_opacity(rect, DISABLED_ALPHA_FACTOR);
+                    .push_layer_with_opacity(rect, crate::components::DISABLED_CSS_ALPHA_FACTOR);
             }
             let text_rect = crate::components::text_field_editable(
                 ctx.scene,
@@ -3089,7 +3119,11 @@ pub mod builtins {
                     )
                 };
                 trigger_style.stroke = ink(trigger_style.stroke);
-                trigger_style.text_color = ink(trigger_style.text_color);
+                trigger_style.text_color = crate::theme::text_for_backdrop(
+                    trigger_style.text_color,
+                    crate::theme::srgb_over(trigger_style.fill, ctx.current_background),
+                    ctx.blend_space,
+                );
                 icon = icon.map(|(inset, size, color)| (inset, size, ink(color)));
                 trigger_style.fill = crate::theme::css_neutral_fill(
                     trigger_style.fill,
@@ -3235,8 +3269,21 @@ pub mod builtins {
                 && mikui_core::components::input_group::slot_parent(ctx.tree, node).is_none()
             {
                 base_style.text_color = ctx.theme.tokens.destructive;
-                base_style.caret_color = ctx.theme.tokens.destructive;
             }
+            if let Some(color) =
+                crate::walker::class_text_colour(ctx.theme, &node.resolved, ctx.viewport_width)
+            {
+                base_style.text_color = color;
+            }
+            if let Some(role) = node
+                .resolved
+                .focus_colors()
+                .filter(|_| focused)
+                .and_then(|(_, text)| text)
+            {
+                base_style.text_color = crate::walker::color_role_foreground(role, ctx.theme);
+            }
+            base_style.caret_color = base_style.text_color;
             let line_height = base_style
                 .text_style
                 .line_height_px
@@ -3288,11 +3335,13 @@ pub mod builtins {
             let use_layer =
                 disabled && ctx.supports_disabled_layers && ctx.current_background.a < 1.0;
             let style = if disabled && !use_layer {
-                dim_input_style(base_style, DISABLED_ALPHA_FACTOR)
+                dim_input_style(base_style, crate::components::DISABLED_CSS_ALPHA_FACTOR)
             } else {
                 base_style
             };
             let painted_caret = focused.then_some(caret);
+            let value_style = style;
+            let mut painted_placeholder = None;
             let (display_value, style) = if value.is_empty() && !placeholder.is_empty() {
                 let (muted, base_muted) =
                     crate::walker::resolve_text_field_placeholder_color(ctx.theme, disabled);
@@ -3300,13 +3349,14 @@ pub mod builtins {
                     text_color: if use_layer { base_muted } else { muted },
                     ..style
                 };
+                painted_placeholder = Some(placeholder_style);
                 (placeholder, placeholder_style)
             } else {
                 (value, style)
             };
             if use_layer {
                 ctx.scene
-                    .push_layer_with_opacity(rect, DISABLED_ALPHA_FACTOR);
+                    .push_layer_with_opacity(rect, crate::components::DISABLED_CSS_ALPHA_FACTOR);
             }
             let mark = ctx
                 .registry
@@ -3332,6 +3382,24 @@ pub mod builtins {
             if let Some(caret_rect) = caret_rect {
                 crate::walker::record_caret(ctx, node.id, caret_rect);
             }
+            ctx.registry.note_field_paint(node.id, || {
+                let layer = if use_layer {
+                    crate::components::DISABLED_CSS_ALPHA_FACTOR
+                } else {
+                    1.0
+                };
+                let text_of = |input: InputStyle| crate::types::TextStyle {
+                    color: input.text_color.multiply_alpha(layer),
+                    ..input.text_style
+                };
+                crate::walker::FieldPaint {
+                    text: text_of(value_style),
+                    caret: value_style.caret_color.multiply_alpha(layer),
+                    placeholder: painted_placeholder.map(text_of),
+                    text_rect: rect.inset(value_style.padding),
+                    caret_rect,
+                }
+            });
             if use_layer {
                 ctx.scene.pop_layer();
             }
@@ -4968,7 +5036,7 @@ mod tests {
             let primitive_opacity = if expected_layer {
                 1.0
             } else {
-                crate::components::DISABLED_ALPHA_FACTOR
+                crate::components::DISABLED_CSS_ALPHA_FACTOR
             };
             let expected_fill = theme
                 .input_and_blend_space(false, blend_space, backdrop)
@@ -4985,7 +5053,7 @@ mod tests {
             assert!(primitives.iter().any(|p| matches!(p, Primitive::Text(t) if t.content == "Type here" && t.style.color == expected_placeholder)));
             if expected_layer {
                 assert!(
-                    matches!(primitives.first(), Some(Primitive::PushLayer(layer)) if layer.opacity == crate::components::DISABLED_ALPHA_FACTOR)
+                    matches!(primitives.first(), Some(Primitive::PushLayer(layer)) if layer.opacity == crate::components::DISABLED_CSS_ALPHA_FACTOR)
                 );
                 assert!(matches!(primitives.last(), Some(Primitive::PopLayer)));
             } else {

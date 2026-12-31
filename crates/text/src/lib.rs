@@ -58,6 +58,7 @@ pub mod bidi;
 pub mod bitmap;
 pub mod canonical;
 pub mod composite;
+mod directed;
 pub mod engine;
 mod fallback;
 pub mod font_id;

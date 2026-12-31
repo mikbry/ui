@@ -27,6 +27,16 @@ pub enum ParagraphDirection {
     Rtl,
 }
 
+impl From<BaseDirection> for ParagraphDirection {
+    fn from(base: BaseDirection) -> Self {
+        match base {
+            BaseDirection::Auto => Self::Auto,
+            BaseDirection::Ltr => Self::Ltr,
+            BaseDirection::Rtl => Self::Rtl,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanScript {
     Latin,
@@ -148,17 +158,10 @@ pub(super) fn plan_bidi_label(
     source: &str,
     size_px: f32,
     candidates: &[FontId],
+    direction: ParagraphDirection,
     levels: Option<&[u8]>,
 ) -> Result<BidiPlan, ShapeError> {
-    plan_bidi_text_inner(
-        system,
-        source,
-        size_px,
-        candidates,
-        ParagraphDirection::Auto,
-        true,
-        levels,
-    )
+    plan_bidi_text_inner(system, source, size_px, candidates, direction, true, levels)
 }
 
 fn plan_bidi_text_inner(

@@ -839,6 +839,10 @@ impl CanvasApp {
             self.on_canvas_focus(id);
         }
         let tree = self.core.tree_mut();
+        // A number field takes a part of it, and the offsets move with that.
+        let (value, caret, anchor) = tree
+            .number_edit(id, &value, caret, anchor)
+            .unwrap_or((value, caret, anchor));
         match edit_text(tree, id, TextAccess::SetValue(&value)) {
             Ok(_) => {
                 let _ = edit_text(

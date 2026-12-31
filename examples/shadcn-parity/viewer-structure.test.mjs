@@ -609,6 +609,9 @@ test('parts that moved together have the worst severity and the largest move', (
   const at = moves => moves.map((dy, i) => text('abc'[i], 10 + i * 40, 40 + dy));
   const [finding] = compare([at([0, 0, 0])], [at([3, 3.5, 4])]).findings;
   assert.deepEqual([finding.level, finding.actual], ['wrong', 'moved 0 right, 4 down']);
+  assert.deepEqual([finding.members, finding.wrong], [['text "a"', 'text "b"', 'text "c"'], ['text "b"', 'text "c"']]);
+  // Named apart only where they differ.
+  assert.equal(compare([at([0, 0, 0])], [at([4, 4, 4])]).findings[0].wrong, undefined);
 });
 
 test('a finding about several parts names each of them, as one about it alone does', () => {
@@ -1016,4 +1019,102 @@ test('the panel is the largest of what appeared outside the control, and the bac
   const part = (x, y, width, height, around = -1) => ({ x, y, width, height, around, opacity: 1, alpha: 1 });
   const parts = [part(0, 0, 640, 400), part(100, 100, 200, 100), part(110, 110, 180, 40, 1), part(10, 10, 20, 20), null];
   assert.deepEqual(panelOf(parts, { x: 8, y: 8, width: 40, height: 32 }, { width: 640, height: 400 }), { panel: 1, backdrop: 0 });
+});
+
+// ---- one control under another role, and words that CSS writes ----
+
+const atRest = (name, pane) => fixture(`${name}-light-rest-${pane}`);
+const role = (kind, expected) => `nobody sees it: the role is ${kind}, in the reference ${expected}`;
+const presence = findings => findings.filter(f => f.property === 'presence').map(describeFinding);
+const unseen = result => result.notCompared.filter(({ reason }) => reason.startsWith('nobody sees it: '));
+
+test('a link for a button, and a radio for its row, are one control and not a missing and an extra one', () => {
+  for (const pane of ['dom', 'webgpu']) {
+    const links = compareStructure(atRest('pagination-demo', 'reference'), atRest('pagination-demo', pane));
+    assert.deepEqual(presence(links.findings), [], pane);
+    assert.deepEqual(unseen(links), [{ reason: role('link', 'button'), count: 5 }], pane);
+    // The radios are named by their title, the rows by all they say.
+    const radios = compareStructure(atRest('questionnaire-demo', 'reference'), atRest('questionnaire-demo', pane));
+    assert.deepEqual(presence(radios.findings).filter(words => /^(radio|questionnaire-choice) /.test(words)), [], pane);
+    assert.deepEqual(unseen(radios), [{ reason: role('radio', 'questionnaire-choice'), count: 3 }], pane);
+  }
+});
+
+test('the line numbers that the reference writes with CSS are its texts', () => {
+  for (const pane of ['dom', 'webgpu']) {
+    const { findings } = compareStructure(atRest('code-block-line-numbers', 'reference'), atRest('code-block-line-numbers', pane));
+    assert.deepEqual(presence(findings), [], pane);
+  }
+  const reference = atRest('code-block-line-numbers', 'reference');
+  const elsewhere = { ...reference, texts: [...reference.texts, { ...reference.texts.find(t => t.text === '1'), x: 400 }] };
+  assert.deepEqual(presence(compareStructure(reference, elsewhere).findings), ['text "1" is there, and not in the reference']);
+});
+
+test('a read with another role or CSS words has no finding against itself', () => {
+  for (const name of ['pagination-demo', 'questionnaire-demo', 'code-block-line-numbers']) {
+    const reference = atRest(name, 'reference');
+    assert.deepEqual(compareStructure(reference, reference).findings, [], name);
+  }
+});
+
+const changed = (pane, label, change) => {
+  const read = atRest('pagination-demo', pane);
+  return { ...read, controls: read.controls.flatMap(c => (c.kind === 'link' && c.label === label ? change(c) : [c])) };
+};
+
+test('a link for a button is still compared in size', () => {
+  const { findings } = compareStructure(atRest('pagination-demo', 'reference'), changed('dom', '2', c => [{ ...c, width: c.width + 12 }]));
+  has(findings, 'button "2"', 'width', 32, 44);
+});
+
+test('a button that is missing is named, also where its label is still drawn', () => {
+  for (const pane of ['dom', 'webgpu']) {
+    const { findings } = compareStructure(atRest('pagination-demo', 'reference'), changed(pane, '3', () => []));
+    assert.ok(presence(findings).includes('button "3" is missing'), `${pane}: ${presence(findings)}`);
+  }
+});
+
+test('two that could be the one control are paired with neither', () => {
+  const twice = changed('dom', '3', c => [c, { ...c, kind: 'tab' }]);
+  const names = presence(compareStructure(atRest('pagination-demo', 'reference'), twice).findings);
+  for (const words of ['button "3" is missing', 'link "3" is there, and not in the reference']) assert.ok(names.includes(words), `${words}: ${names}`);
+});
+
+test('the same words at another place are two controls', () => {
+  const found = compare([[], [control('button', 0, { label: 'Save' })]], [[], [control('link', 300, { label: 'Save' })]]);
+  assert.deepEqual(presence(found.findings), ['button "Save" is missing', 'link "Save" is there, and not in the reference']);
+});
+
+const row = (x, more) => control('choice', x, { label: 'Tests', width: 300, height: 44, ...more });
+const radio = (x, more) => control('radio', x, { label: 'Tests', slot: 'choice', width: 16, height: 16, ...more });
+
+test('a radio inside the reference\'s row is paired, and their sizes are not compared', () => {
+  const found = compare([[], [row(0)]], [[], [radio(10)]]);
+  assert.deepEqual(found.findings, []);
+  assert.deepEqual(found.notCompared.map(({ reason }) => reason).filter(reason => /role|row/.test(reason)),
+    [role('radio', 'choice'), 'the reference names a row and the pane the control inside it: place, size, border and surface are not compared']);
+});
+
+test('a radio that the canvas lacks is named, where it names the other ones', () => {
+  const at = (item, y) => ({ ...item, y, label: `Choice ${y}` });
+  const rows = [at(row(0), 40), at(row(0), 100)];
+  const found = compare([[], rows], [[], [at(radio(10), 40)], { canvas: true }]);
+  assert.deepEqual(presence(found.findings), ['choice "Choice 100" is missing']);
+});
+
+test('a wrapper is not missing where the canvas names another one under its control', () => {
+  const group = (x, width) => control('group', x, { width, height: 32 });
+  const drawn = [[text('Framework', 20)], [control('select', 0, { label: 'Framework', width: 200, height: 32 })], { canvas: true }];
+  const found = compare([[text('Framework', 20)], [group(0, 200), group(168, 24)]], drawn);
+  assert.ok(found.notCompared.some(({ reason }) => reason === role('select', 'group')));
+  assert.deepEqual(presence(found.findings), []);
+  assert.deepEqual(found.notCompared.filter(({ reason }) => /wrapper/.test(reason)), [{ reason: 'a "group" wrapper has no partner', count: 1 }]);
+});
+
+test('the differences that nobody sees have a heading of their own', () => {
+  const table = structureSection([{
+    component: 'pagination', example: 'demo', renderer: 'dom', theme: 'light', state: 'rest', findings: [],
+    notCompared: [{ reason: role('link', 'button'), count: 5 }, { reason: 'the pane states no panel', count: 1 }],
+  }]);
+  assert.match(table, /Differences that nobody sees:\n\n- nobody sees it: the role is link, in the reference button: 5\n\nNot compared:\n\n- the pane states no panel: 1\n/);
 });
