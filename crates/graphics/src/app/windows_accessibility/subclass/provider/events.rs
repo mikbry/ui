@@ -313,6 +313,7 @@ fn shown(tree: &TreeState, choices: &Choices<u64>) -> Vec<Shown<NodeId>> {
             Role::Menu => Control::Menu,
             Role::Tooltip => Control::ToolTip,
             Role::MenuItemRadio => Control::RadioItem,
+            Role::Tab => Control::Tab,
             _ => Control::Other,
         };
         let announce = match live_setting(&node) {

@@ -1122,6 +1122,8 @@ mod appkit {
             },
             node(70, None, group, "Saved", false),
             item(71, 70, button, "Dismiss"),
+            node(80, None, group, "Sections", false),
+            item(81, 80, button, "Account"),
         ];
         let values = [
             (10, AccessibilityValue::MenuBar),
@@ -1143,6 +1145,8 @@ mod appkit {
             ),
             (50, AccessibilityValue::HelpTag),
             (60, AccessibilityValue::ComboboxText("Pear".into())),
+            (80, AccessibilityValue::TabList),
+            (81, AccessibilityValue::Tab { selected: true }),
         ];
         assert!(attachment.publish_with_values(
             attachment.generation().unwrap(),
@@ -1157,8 +1161,8 @@ mod appkit {
                 std::mem::transmute(objc_msgSend as *const ());
             send(children, at, index)
         };
-        let [bar, menu, list, popup, help, combo, toast] =
-            [0, 1, 2, 3, 4, 5, 6].map(|index| child(view, index));
+        let [bar, menu, list, popup, help, combo, toast, tabs] =
+            [0, 1, 2, 3, 4, 5, 6, 7].map(|index| child(view, index));
         for (object, role) in [
             (bar, c"AXMenuBar"),
             (child(bar, 0), c"AXMenuBarItem"),
@@ -1171,9 +1175,17 @@ mod appkit {
             (combo, c"AXComboBox"),
             (toast, c"AXGroup"),
             (child(toast, 0), c"AXButton"),
+            (tabs, c"AXTabGroup"),
+            (child(tabs, 0), c"AXRadioButton"),
         ] {
             assert_eq!(property(object, c"accessibilityRole"), role);
         }
+        assert_eq!(
+            property(child(tabs, 0), c"accessibilitySubrole"),
+            c"AXTabButton"
+        );
+        let selected: Id = query(child(tabs, 0), c"accessibilityValue");
+        assert_eq!(query::<isize>(selected, c"integerValue"), 1);
         let checked: Id = query(child(menu, 0), c"accessibilityValue");
         assert_eq!(query::<isize>(checked, c"integerValue"), 1);
         assert_eq!(property(popup, c"accessibilityValue"), c"Plum");

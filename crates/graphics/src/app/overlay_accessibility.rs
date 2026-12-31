@@ -279,7 +279,10 @@ pub(super) fn placed_tree(
 
     let order = app.focus_order();
     for &id in &order {
-        access.amend(id.into(), |node| node.focusable = !node.disabled);
+        // A disabled tab holds the focus, as its semantics say.
+        access.amend(id.into(), |node| {
+            node.focusable = !node.disabled || matches!(node.role, AccessRole::Tab(_));
+        });
     }
     access.set_focus_order(order.into_iter().map(AccessTarget::Node));
     if !gone.is_empty() {

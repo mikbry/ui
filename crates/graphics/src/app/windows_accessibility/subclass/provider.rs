@@ -262,7 +262,10 @@ impl Provider {
 
     fn resolve_action(&self, action: Action) -> Result<(Arc<Admissions>, ActionRequest)> {
         self.resolve(|live, node| {
-            if node.is_disabled() || !node.data().supports_action(action) {
+            // A disabled tab is still a focus stop.
+            let inert =
+                node.is_disabled() && !(action == Action::Focus && node.role() == Role::Tab);
+            if inert || !node.data().supports_action(action) {
                 return Err(HRESULT(UIA_E_ELEMENTNOTENABLED as i32).into());
             }
             self.request(live, action)
@@ -347,7 +350,7 @@ fn toggle_state(node: &Node<'_>) -> Option<ToggleState> {
 /// Whether an option or a radio row is chosen, not merely highlighted.
 fn chosen(node: &Node<'_>) -> Option<bool> {
     match node.role() {
-        Role::ListBoxOption => node.data().is_selected(),
+        Role::ListBoxOption | Role::Tab => node.data().is_selected(),
         Role::MenuItemRadio => node.data().toggled().map(|on| on == Toggled::True),
         _ => None,
     }
@@ -419,7 +422,7 @@ fn text_value<'a>(node: &Node<'a>) -> Option<&'a str> {
 }
 
 fn is_list(node: &Node<'_>) -> bool {
-    node.role() == Role::ListBox
+    matches!(node.role(), Role::ListBox | Role::TabList)
 }
 
 fn is_dialog(node: &Node<'_>) -> bool {
@@ -493,6 +496,9 @@ fn control_type(role: Role) -> UIA_CONTROLTYPE_ID {
         Role::MenuItemRadio => UIA_RadioButtonControlTypeId,
         Role::ListBox => UIA_ListControlTypeId,
         Role::ListBoxOption => UIA_ListItemControlTypeId,
+        Role::TabList => UIA_TabControlTypeId,
+        Role::Tab => UIA_TabItemControlTypeId,
+        Role::TabPanel => UIA_PaneControlTypeId,
         Role::ComboBox => UIA_ComboBoxControlTypeId,
         // For several lines too.
         Role::TextInput | Role::PasswordInput => UIA_EditControlTypeId,

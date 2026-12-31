@@ -26,6 +26,7 @@ extern "C" {
     static NSAccessibilityCheckBoxRole: Id;
     static NSAccessibilityComboBoxRole: Id;
     static NSAccessibilityRadioButtonRole: Id;
+    static NSAccessibilityTabGroupRole: Id;
     static NSAccessibilityGroupRole: Id;
     static NSAccessibilityLinkRole: Id;
     static NSAccessibilityMenuBarRole: Id;
@@ -145,6 +146,11 @@ pub enum AccessibilityValue {
     MenuItem { checked: Option<bool> },
     /// Specializes a [AccessibilityRole::Button] as one choice of a list.
     ListOption { selected: bool },
+    /// Specializes a named [AccessibilityRole::Group] that holds tabs.
+    TabList,
+    /// A tab, which specializes a [AccessibilityRole::Button]. It takes focus
+    /// while disabled too.
+    Tab { selected: bool },
     /// Specializes a [AccessibilityRole::Disclosure] as a pop-up button that
     /// shows the chosen value.
     PopUpButton { selected: String },
@@ -209,6 +215,7 @@ impl PartialEq for AccessibilityValue {
             ) => equal(*l, *r) && equal(*a, *b) && equal(*m, *n) && o == p && t == u,
             (Self::MenuItem { checked: a }, Self::MenuItem { checked: b }) => a == b,
             (Self::ListOption { selected: a }, Self::ListOption { selected: b }) => a == b,
+            (Self::Tab { selected: a }, Self::Tab { selected: b }) => a == b,
             (Self::PopUpButton { selected: a }, Self::PopUpButton { selected: b }) => a == b,
             (Self::ComboboxText(a), Self::ComboboxText(b)) => a == b,
             (Self::IndeterminateProgress, Self::IndeterminateProgress)
@@ -216,6 +223,7 @@ impl PartialEq for AccessibilityValue {
             | (Self::Menu, Self::Menu)
             | (Self::MenuBar, Self::MenuBar)
             | (Self::ListBox, Self::ListBox)
+            | (Self::TabList, Self::TabList)
             | (Self::HelpTag, Self::HelpTag)
             | (Self::Dialog, Self::Dialog)
             | (Self::AlertDialog, Self::AlertDialog) => true,
@@ -290,7 +298,8 @@ impl AccessibilityValue {
                 node.role,
                 AccessibilityRole::Button | AccessibilityRole::Disclosure { .. }
             ),
-            Self::ListOption { .. } => node.role == AccessibilityRole::Button,
+            Self::TabList => node.role == AccessibilityRole::Group && !node.pressable,
+            Self::ListOption { .. } | Self::Tab { .. } => node.role == AccessibilityRole::Button,
             Self::PopUpButton { .. } => {
                 matches!(node.role, AccessibilityRole::Disclosure { .. })
             }
@@ -647,13 +656,18 @@ fn with_element(object: Id, f: impl FnOnce(&Publication, &mut State, u64) -> boo
         .unwrap_or(false)
 }
 
+/// Whether an element takes focus while disabled.
+fn keeps_focus(values: &Values, id: u64) -> bool {
+    matches!(values.get(&id), Some(AccessibilityValue::Tab { .. }))
+}
+
 fn supports(state: &State, id: u64, action: AccessibilityAction) -> bool {
     state
         .nodes
         .iter()
         .find(|node| node.id == id)
         .is_some_and(|node| {
-            node.enabled
+            (node.enabled || action == AccessibilityAction::Focus && keeps_focus(&state.values, id))
                 && match action {
                     AccessibilityAction::Focus => node.focusable,
                     AccessibilityAction::Press => node.pressable,
@@ -1300,9 +1314,9 @@ impl<'window> AccessibilityAttachment<'window> {
         let new_ids: Vec<_> = new_elements.keys().copied().collect();
         state.elements.extend(new_elements);
         let focus = focus.filter(|id| {
-            nodes
-                .iter()
-                .any(|node| node.id == *id && node.enabled && node.focusable)
+            nodes.iter().any(|node| {
+                node.id == *id && node.focusable && (node.enabled || keeps_focus(&values, *id))
+            })
         });
         for node in &nodes {
             let object = state.elements[&node.id].0;
@@ -1332,6 +1346,16 @@ impl<'window> AccessibilityAttachment<'window> {
                         if matches!(value, Some(AccessibilityValue::ListBox)) =>
                     {
                         NSAccessibilityListRole
+                    }
+                    AccessibilityRole::Group
+                        if matches!(value, Some(AccessibilityValue::TabList)) =>
+                    {
+                        NSAccessibilityTabGroupRole
+                    }
+                    AccessibilityRole::Button
+                        if matches!(value, Some(AccessibilityValue::Tab { .. })) =>
+                    {
+                        NSAccessibilityRadioButtonRole
                     }
                     AccessibilityRole::Button
                         if matches!(value, Some(AccessibilityValue::ListOption { .. })) =>
@@ -1437,7 +1461,8 @@ impl<'window> AccessibilityAttachment<'window> {
                     )),
                     Some(
                         AccessibilityValue::ToggleButton(pressed)
-                        | AccessibilityValue::Radio(pressed),
+                        | AccessibilityValue::Radio(pressed)
+                        | AccessibilityValue::Tab { selected: pressed },
                     ) => Some(send1(
                         class("NSNumber"),
                         sel("numberWithInt:"),
@@ -1464,6 +1489,7 @@ impl<'window> AccessibilityAttachment<'window> {
                         | AccessibilityValue::Menu
                         | AccessibilityValue::MenuBar
                         | AccessibilityValue::ListBox
+                        | AccessibilityValue::TabList
                         | AccessibilityValue::MenuItem { checked: None }
                         | AccessibilityValue::ListOption { .. }
                         | AccessibilityValue::HelpTag
@@ -1487,6 +1513,7 @@ impl<'window> AccessibilityAttachment<'window> {
                 let subrole = match value {
                     Some(AccessibilityValue::Dialog) => Some("AXDialog"),
                     Some(AccessibilityValue::AlertDialog) => Some("AXApplicationAlertDialog"),
+                    Some(AccessibilityValue::Tab { .. }) => Some("AXTabButton"),
                     _ => None,
                 };
                 if let Some(subrole) = subrole {

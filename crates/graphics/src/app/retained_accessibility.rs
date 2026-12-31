@@ -29,6 +29,8 @@ mod editor_tests;
 pub(in crate::app) mod elements;
 mod publication;
 #[cfg(test)]
+mod tabs_tests;
+#[cfg(test)]
 pub(super) mod tests;
 #[cfg_attr(
     not(any(test, all(target_os = "windows", feature = "windows-accessibility"))),

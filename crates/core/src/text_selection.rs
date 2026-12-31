@@ -1225,6 +1225,7 @@ fn is_control(tree: &AppTree, node: &Node) -> bool {
                 | AccessRole::MenuItemCheckbox(_)
                 | AccessRole::MenuItemRadio(_)
                 | AccessRole::ListBoxOption(_)
+                | AccessRole::Tab(_)
         )
     );
     interactive
