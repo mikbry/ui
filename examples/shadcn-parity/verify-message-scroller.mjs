@@ -1242,8 +1242,16 @@ async function verify(cdp, host, dir) {
       await cdp.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[{x:x+width/2,y:y+height/2,id:1}]});
       await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
     };
-    await tap(trigger);
-    const opened = await until('visibility', s => s.outline.length === outlineLabels.length, 'opens outline with touch');
+    // As for the press above: only the tap may open the outline, not the hover
+    // delay of a finger that a slow redraw leaves down.
+    await holdClock();
+    let opened;
+    try {
+      await tap(trigger);
+      opened = await until('visibility', s => s.outline.length === outlineLabels.length, 'opens outline with touch');
+    } finally {
+      await releaseClock();
+    }
     await delay(410);
     await tap(opened.outline[0]);
     await until('visibility', s => s.current === 'vis-brief', 'touch selects the first turn');
