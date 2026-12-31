@@ -3727,7 +3727,7 @@
         "width": "written inline by the specimen: the size and fit of its image are the caller's"
       },
       "overrides": {},
-      "web": ".card[data-slot=card].card-has-cover > :first-child"
+      "web": ":is(.card[data-slot=card].card-has-cover > :first-child, .card[data-slot=card].card-has-cover > [data-radix-aspect-ratio-wrapper]:first-child > img)"
     },
     "card/description": {
       "base": {

@@ -465,7 +465,6 @@
 
   :where(.card.card-composed) {
     min-width: 0;
-    & .card-heading { align-items: flex-start; }
   }
 
   :where([data-slot="button-end-text"]) {
@@ -4470,7 +4469,7 @@
 }
 
 /* generated: card, start */
-/* From shadcn-nova/card.json, sha256 c7a4770852ce48d5109080f9043a4d8932c275f2ca3320dd029d0b1909b70f0b. Do not edit. */
+/* From shadcn-nova/card.json, sha256 5b6237c4a94194b1589b325b7030b8ab06bedba8cba50e5e663e1e33b18a935b. Do not edit. */
 @layer mikui-defaults {
   :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card] [data-slot=card-action]) {
     box-sizing: border-box;
@@ -4482,7 +4481,7 @@
     padding-right: var(--mikui-card-spacing, 16px);
   }
 
-  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) .card[data-slot=card].card-has-cover > :first-child) {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport) :is(.card[data-slot=card].card-has-cover > :first-child, .card[data-slot=card].card-has-cover > [data-radix-aspect-ratio-wrapper]:first-child > img)) {
     border-bottom-left-radius: 0px;
     border-bottom-right-radius: 0px;
     border-top-left-radius: calc(var(--radius, 10px) * 1.4);

@@ -57,7 +57,7 @@
     },
     "card/cover": {
       "selector": "{specimen} [data-slot=card] > img:first-child",
-      "web": ".card[data-slot=card].card-has-cover > :first-child",
+      "web": ":is(.card[data-slot=card].card-has-cover > :first-child, .card[data-slot=card].card-has-cover > [data-radix-aspect-ratio-wrapper]:first-child > img)",
       "target": {
         "tag": "img"
       },

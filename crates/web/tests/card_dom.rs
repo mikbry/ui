@@ -4,7 +4,8 @@
 use mikui_core::components::card::{CardHeader, CardSize};
 use mikui_core::components::popover::Popover;
 use mikui_core::components::{
-    Button, Card, CardContent, CardFooter, Component, Dialog, Drawer, HoverCard, Mikui, Text, View,
+    AspectRatio, Button, Card, CardContent, CardFooter, Component, Dialog, Drawer, HoverCard,
+    Image, Mikui, Text, View,
 };
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
@@ -167,6 +168,70 @@ fn a_cover_of_any_kind_meets_the_top_and_takes_its_corners() {
         let corner = format!("border-top-{side}-radius");
         assert_eq!(computed(&cover, &corner), computed(&card, &corner));
     }
+}
+
+const CORNERS: [&str; 4] = [
+    "border-top-left-radius",
+    "border-top-right-radius",
+    "border-bottom-left-radius",
+    "border-bottom-right-radius",
+];
+
+fn corners(element: &Element) -> [String; 4] {
+    CORNERS.map(|property| computed(element, property))
+}
+
+/// One grey pixel.
+const PIXEL: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x68, 0x68, 0x68, 0xf8,
+    0x0f, 0x00, 0x05, 0x84, 0x02, 0x80, 0x8c, 0xcd, 0x66, 0x26, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+fn image(class: &str) -> Image {
+    Image::from_encoded(PIXEL).expect("a PNG").class(class)
+}
+
+fn framed(class: &str) -> AspectRatio {
+    AspectRatio::new().ratio(16, 9).image(image(class))
+}
+
+#[wasm_bindgen_test]
+fn a_cover_image_has_the_same_corners_bare_and_in_an_aspect_ratio() {
+    let read = |card: Card| {
+        let page = one(card, "");
+        let top = computed(&page.one(COMPOSED), "border-top-left-radius");
+        (corners(&page.one("img")), top)
+    };
+    let (bare, radius) = read(composed().cover(image("")));
+    assert_ne!(radius, "0px");
+    assert_eq!(bare, [radius.as_str(), radius.as_str(), "0px", "0px"]);
+    let (inside, _) = read(composed().cover(framed("")));
+    assert_eq!(inside, bare);
+}
+
+#[wasm_bindgen_test]
+fn a_callers_rounding_wins_on_a_framed_cover() {
+    let page = one(
+        composed().cover(framed("square")),
+        ".square { border-radius: 0 }",
+    );
+    assert_eq!(corners(&page.one("img")), ["0px"; 4]);
+}
+
+#[wasm_bindgen_test]
+fn an_aspect_ratio_in_the_content_keeps_its_corners() {
+    let alone = one(framed(""), "");
+    let expected = corners(&alone.one("img"));
+    drop(alone);
+    assert_ne!(expected[2], "0px");
+    let page = one(
+        Card::new().content(CardContent::new().child(framed(""))),
+        "",
+    );
+    assert_eq!(corners(&page.one("img")), expected);
 }
 
 #[wasm_bindgen_test]

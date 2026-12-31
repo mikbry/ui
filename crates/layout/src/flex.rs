@@ -75,6 +75,7 @@
 //!   clipping or distorting its own measured content. A `Separator` is the
 //!   exception: without a size of its own it takes its parent's width when
 //!   horizontal and its line's height when vertical, for every alignment.
+//!   A Row with `items-start` stretches nothing; a Column does not read it.
 //! - **`margin-top`/`margin-bottom` (`mt-2`, `mb-*`) only apply within a
 //!   Column-direction container.** They're vertical margins; no T1 token
 //!   sets a horizontal margin, and no Row-direction container in the
@@ -4549,7 +4550,7 @@ fn layout_row_children(
 
         // Cross-axis stretch: only a `View`/`Root` child is re-measured at
         // the line's cross size (see the module docs' stretch tolerance).
-        if align_mode == Align::Stretch {
+        if align_mode == Align::Stretch && !class_has_token(node, "items-start") {
             for (idx, p) in line_plans.iter().enumerate() {
                 if p.is_view && (line_height - line_computed[idx].size.height).abs() > f32::EPSILON
                 {

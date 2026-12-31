@@ -395,6 +395,8 @@ impl LowerToTree for Card {
             props["card_spacing_options"] = serde_json::json!(self.spacing_options);
             tree.set_custom_props(group, &props);
             tree.set_facts(group, &PICKER);
+            // `w-fit`, as the DOM's group is: at the start, not across the column.
+            tree.set_presentation(group, mikui_runtime::view_geometry::ContentWidth);
         }
         if let Some(direction) = self.direction {
             tree.set_direction(id, Some(direction));
@@ -408,8 +410,11 @@ impl LowerToTree for Card {
                     registry.lower(child.as_mut(), tree, id)?;
                 }
                 Part::Header(header) => {
-                    let header_id =
-                        tree.push_view(id, format!("card-heading flex gap-1 px-{spacing}"))?;
+                    // `items-start` comes last: the picker rewrites the padding by place.
+                    let header_id = tree.push_view(
+                        id,
+                        format!("card-heading flex gap-1 px-{spacing} items-start"),
+                    )?;
                     let width = if header.action.is_some() {
                         "w-0 flex-1"
                     } else {
@@ -627,6 +632,7 @@ fn lower_footer(
 mod tests {
     use super::*;
     use crate::components::{Button, Mikui, Text};
+    use crate::layout::Direction;
     use mikui_runtime::NodeKind;
 
     #[test]
@@ -945,6 +951,108 @@ mod tests {
             let child = tree.get(footer).unwrap().children[0];
             let at = |id| layout.get(id).unwrap().origin.x;
             assert_eq!(at(child) - at(footer), expected, "{class}");
+        }
+    }
+
+    /// Lines of 20 px and custom leaves of 40 x 36 px.
+    struct Sized;
+    impl LeafMeasure for Sized {
+        fn measure_text(
+            &self,
+            _: &str,
+            _: TextVariant,
+            _: &ResolvedStyle,
+            _: Option<f32>,
+        ) -> Measured {
+            Measured::new(100., 20.)
+        }
+        fn measure_button(
+            &self,
+            _: &str,
+            _: ButtonVariant,
+            _: &ResolvedStyle,
+            _: Option<f32>,
+        ) -> Measured {
+            Measured::new(0., 0.)
+        }
+        fn measure_text_field(
+            &self,
+            _: &str,
+            _: &str,
+            _: &ResolvedStyle,
+            _: Option<f32>,
+        ) -> Measured {
+            Measured::new(0., 0.)
+        }
+        fn measure_custom(
+            &self,
+            _: &str,
+            _: &serde_json::Value,
+            _: &ResolvedStyle,
+            _: Option<f32>,
+        ) -> Measured {
+            Measured::new(40., 36.)
+        }
+        // The toggle group holds its items; the items are leaves.
+        fn custom_container_insets(
+            &self,
+            node: &mikui_runtime::Node,
+        ) -> Option<mikui_layout::Insets> {
+            matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "toggle_group")
+                .then(Default::default)
+        }
+    }
+
+    #[test]
+    fn a_card_headers_action_is_as_high_as_its_content() {
+        for direction in [Direction::Ltr, Direction::Rtl] {
+            let app = Mikui::new().child(Card::new().direction(direction).heading(
+                CardHeader::new("Title", "Description").action(View::new().class("w-10 h-5")),
+            ));
+            let tree = app.tree();
+            let layout = compute_layout(tree, Size::new(400., 400.), &Sized);
+            let rect = |name| layout.get(part(tree, name)).unwrap();
+            let (header, action) = (rect("card-header"), rect("card-action"));
+            assert_eq!(header.size.height, 20. + 4. + 20.);
+            assert_eq!(action.size.height, 20., "{direction:?}");
+            assert_eq!(action.origin.y, header.origin.y);
+        }
+    }
+
+    #[test]
+    fn a_cards_spacing_picker_stands_at_the_start() {
+        for direction in [Direction::Ltr, Direction::Rtl] {
+            let app = Mikui::new().child(
+                View::new()
+                    .direction(direction)
+                    .child(Card::new().spacing_picker([4, 8])),
+            );
+            let tree = app.tree();
+            let layout = compute_layout(tree, Size::new(384., 400.), &Sized);
+            let group = tree
+                .nodes()
+                .find(|node| {
+                    matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "toggle_group")
+                })
+                .unwrap();
+            let rect = layout.get(group.id).unwrap();
+            let start = match direction {
+                Direction::Ltr => 0.,
+                Direction::Rtl => 384. - 80.,
+            };
+            assert_eq!(
+                [rect.origin.x, rect.size.width],
+                [start, 80.],
+                "{direction:?}"
+            );
+            // The two items fill the group, in whichever order.
+            let mut items: Vec<_> = group
+                .children
+                .iter()
+                .map(|&id| layout.get(id).unwrap().origin.x)
+                .collect();
+            items.sort_by(f32::total_cmp);
+            assert_eq!(items, [start, start + 40.], "{direction:?}");
         }
     }
 }
