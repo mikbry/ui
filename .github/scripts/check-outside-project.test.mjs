@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { compareFeatures, featuresOf, firstRustBlock, isVersion, manifests, minimumEnvironment } from '../../scripts/check-outside-project.mjs';
+import { channelOf, compareFeatures, featuresOf, firstRustBlock, isVersion, manifests, minimumEnvironment } from '../../scripts/check-outside-project.mjs';
 import { PUBLISHED } from './published-crates.mjs';
 
 test('the first Rust block is taken as it is, with LF line ends', () => {
@@ -38,6 +38,13 @@ test('the build with the minimum version gets no help from cargo', () => {
   const { workspace, plain } = manifests('1.2.0', []);
   assert.match(workspace, /^resolver = "2"$/m);
   assert.doesNotMatch(workspace + plain, /rust-version/);
+});
+
+test('the outside project takes the Rust version of the repository', () => {
+  const text = readFileSync(new URL('../../rust-toolchain.toml', import.meta.url), 'utf8');
+  assert.match(channelOf(text), /^\d+\.\d+\.\d+$/);
+  assert.equal(channelOf('[toolchain]\r\nchannel = "1.2.3"\r\n'), '1.2.3');
+  assert.throws(() => channelOf('[toolchain]\n'), /names no channel/);
 });
 
 test('the version of rustc is compared as a whole', () => {

@@ -214,7 +214,9 @@ const OF_PACKAGES = [
   'Cargo.toml', 'crates/core/Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'build.rs', 'crates/graphics/build.rs',
   '.github/scripts/published-crates.mjs',
   '.github/workflows/ci.yml',
+  'README.md',
   'crates/graphics/tests/common/visible.rs',
+  'crates/mikui/examples/live_table.rs',
   'crates/mikui/renderer.rs',
   'crates/mikui/tests/fixtures/outside-project/main.rs',
   'scripts/check-outside-project.mjs',
@@ -225,7 +227,7 @@ test('what can change a package', () => {
   for (const path of OF_PACKAGES) assert.equal(decidePackages(['docs/a.md', path]).packages, true, path);
   for (const entry of PACKAGE_PATHS) assert.ok(OF_PACKAGES.some(path => covers(entry, path)), `no path listed for ${entry}`);
   for (const path of [
-    'crates/core/src/lib.rs', 'docs/a.md', 'README.md', 'docs/a.toml', 'crates/core/src/renderer.rs', 'x/Cargo.toml.orig',
+    'crates/core/src/lib.rs', 'docs/a.md', 'crates/core/README.md', 'docs/a.toml', 'crates/core/src/renderer.rs', 'x/Cargo.toml.orig',
     'a-build.rs', 'scripts/check-two-crates.sh', '.github/scripts/changes.mjs', '.github/workflows/other.yml',
   ]) {
     assert.equal(decidePackages([path]).packages, false, path);

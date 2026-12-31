@@ -25,7 +25,7 @@ export const MAX_PACKED = 10 * 1024 * 1024;
 // The example is never published, so it has none to give.
 export const NO_VERSION = [['mikui-py', 'showcase-common']];
 
-// Files of a package besides `src/`, README.md, LICENSE-MIT, LICENSE-APACHE and
+// Files of a package besides the code in `src/`, README.md, LICENSE-MIT, LICENSE-APACHE and
 // what cargo writes: [path or pattern, reason], for each crate that has some.
 export const EXTRA_FILES = {
   'mikui': [
@@ -43,9 +43,13 @@ export const EXTRA_FILES = {
     [/^assets\/fonts\/[^/]+\/(OFL\.txt|PROVENANCE\.md)$/, 'licence and origin of the fonts'],
     ['LICENSE-lucide.txt', 'licence of the Lucide icons'],
     ['LICENSE-shadcn-ui.txt', 'licence of shadcn/ui'],
+    [/^src\/app\/overlay_accessibility_(atspi|uia)_expected\.txt$/, 'compiled into the tests beside them'],
   ],
   'mikui-style': [['LICENSE-shadcn-ui.txt', 'licence of shadcn/ui']],
-  'mikui-text': [['LICENSE-UNICODE', 'licence of the Unicode data']],
+  'mikui-text': [
+    ['LICENSE-UNICODE', 'licence of the Unicode data'],
+    ['src/shaping/README.md', 'describes the shaping code'],
+  ],
   'mikui-web': [
     ['styles.css', 'style sheet of the components'],
     ['high-contrast.css', 'style sheet for high contrast'],
@@ -60,6 +64,8 @@ export const NOTICES = { 'LICENSE-shadcn-ui.txt': 'examples/shadcn-parity/viewer
 const CARGO_FILES = ['Cargo.toml', 'Cargo.toml.orig', 'Cargo.lock', '.cargo_vcs_info.json'];
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|bmp|ico|pdf)$/i;
 const REPORT = /(^|\/)reports?\//i;
+// In `src/`, a text can be a report too: each one is in the table with its reason.
+const TEXT = /\.(md|txt)$/i;
 const FOLDERS = /^(tests|examples|tools|docs)\//;
 const KEYWORD = /^[A-Za-z][A-Za-z0-9_+-]{0,19}$/;
 
@@ -70,11 +76,14 @@ const KEYWORD = /^[A-Za-z][A-Za-z0-9_+-]{0,19}$/;
 export function checkMembers(members, version, published = PUBLISHED) {
   const faults = [];
   const names = new Set(members.map(member => member.name));
-  const publishable = new Set(members.filter(member => member.publish === null).map(member => member.name));
+  // `null` is every registry, and an empty list is `publish = false`.
+  const namesOf = test => new Set(members.filter(({ publish }) => publish === null || test(publish)).map(member => member.name));
+  const publishable = namesOf(registries => registries.includes('crates-io'));
+  const anywhere = namesOf(registries => registries.length > 0);
   for (const name of published) {
     if (!publishable.has(name)) faults.push(`${name}: in the list to publish, and not a member that can be published`);
   }
-  for (const name of publishable) {
+  for (const name of anywhere) {
     if (!published.includes(name)) faults.push(`${name}: can be published and is not in the list (set \`publish = false\`, or list it)`);
   }
   for (const member of members) {
@@ -146,6 +155,7 @@ export function checkContents(name, paths, packed, extra = EXTRA_FILES) {
     if (PICTURE.test(path)) fault(`packs the picture ${path}`);
     else if (REPORT.test(path)) fault(`packs the report ${path}`);
     else if (named(path)) continue;
+    else if (path.startsWith('src/') && TEXT.test(path)) fault(`packs the text ${path}, which is not expected (see EXTRA_FILES)`);
     else if (FOLDERS.test(path)) fault(`packs ${path}, from ${path.split('/')[0]}/`);
     else if (!path.startsWith('src/') && !CARGO_FILES.includes(path) && path !== 'README.md' && !LICENCE_FILES.includes(path)) {
       fault(`packs ${path}, which is not expected (see EXTRA_FILES)`);

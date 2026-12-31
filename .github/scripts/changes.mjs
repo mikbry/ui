@@ -66,7 +66,9 @@ const PACKAGE_NAMES = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'build
 export const PACKAGE_PATHS = [
   '.github/scripts/published-crates.mjs',
   '.github/workflows/ci.yml',
+  'README.md',
   'crates/graphics/tests/common/visible.rs',
+  'crates/mikui/examples/live_table.rs',
   'crates/mikui/renderer.rs',
   'crates/mikui/tests/fixtures/outside-project/',
   'scripts/check-outside-project.mjs',

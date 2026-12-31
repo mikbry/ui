@@ -10,7 +10,11 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["wgpu", "gui", "ui", "renderer", "gpu"]
 categories = ["gui", "graphics", "rendering"]
-include = ["/src/**", "/build.rs", "/assets/**", "/README.md", "/LICENSE-*"]
+include = [
+    "/src/**", "/build.rs", "/assets/**", "/README.md", "/LICENSE-*",
+    # The reports of the cache measurements stay in the repository.
+    "!/src/walker/*_probe*.md", "!/src/walker/*_probe*.txt", "!/src/walker/*_probe*.py",
+]
 
 [features]
 # Surfaceless offscreen harness (`render::offscreen`) + the headless scene

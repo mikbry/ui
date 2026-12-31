@@ -26,6 +26,11 @@ test('the publishable members are those of the list', () => {
   one(faultsOf({ more: [member('other')] }), /^other: can be published and is not in the list/);
   one(faultsOf({ base: { publish: [] } }), /^base: in the list to publish, and not a member/);
   assert.deepEqual(faultsOf({ more: [member('other', [], { publish: [] })] }), []);
+  // A list of registries is not `publish = false`.
+  for (const publish of [['crates-io'], ['elsewhere']]) {
+    one(faultsOf({ more: [member('other', [], { publish })] }), /^other: can be published and is not in the list/);
+  }
+  assert.deepEqual(faultsOf({ base: { publish: ['crates-io'] } }), []);
 });
 
 test('a published crate has the version of the workspace', () => {
@@ -153,6 +158,13 @@ test('no picture and no report, whatever the table says', () => {
   }
   one(packed(['logo.png']), /packs the picture logo\.png/);
   one(packed(['src/reports/run.txt']), /packs the report/);
+});
+
+test('a text in `src/` only with a reason', () => {
+  for (const path of ['src/area/probe-results.txt', 'src/area/probe-validation.md']) {
+    one(packed([path]), /packs the text src\/area\/probe/);
+    assert.deepEqual(checkContents('one', [...BASE, path], 100, { one: [[path, 'x']] }), []);
+  }
 });
 
 test('nothing from the folders of tests, examples, tools and documents', () => {

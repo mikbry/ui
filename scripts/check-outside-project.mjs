@@ -77,6 +77,13 @@ function outsideEnvironment(folder) {
   return { ...env, CARGO_TARGET_DIR: join(folder, 'target') };
 }
 
+/** The version that a `rust-toolchain.toml` names. */
+export function channelOf(text) {
+  const found = /^channel = "(.+)"$/m.exec(lines(text));
+  if (!found) throw new Error('rust-toolchain.toml names no channel');
+  return found[1];
+}
+
 /**
  * The environment of a build with the Rust version `minimum`. Cargo must not
  * choose older dependencies by itself: not every project asks for that.
@@ -130,10 +137,14 @@ function checkSources(folder, env) {
   }
 }
 
-/** Builds the project in `folder` and starts its programs. */
-export function checkProject(folder) {
+/**
+ * Builds the project in `folder` with the Rust version `channel` and starts its
+ * programs. The file that names the version does not count outside the repository.
+ */
+export function checkProject(folder, channel) {
   const project = join(folder, 'project');
-  const env = outsideEnvironment(folder);
+  const env = { ...outsideEnvironment(folder), RUSTUP_TOOLCHAIN: channel };
+  checkVersion(project, env, channel);
   const cargo = args => run('cargo', args, { cwd: project, env });
   // With the version: a crate of crates.io in the build can have the same name.
   const own = name => `${name}@0.0.0`;
@@ -163,13 +174,17 @@ export function checkProject(folder) {
   if (failed.length) throw new Error(`did not start as expected: ${failed.join(', ')}`);
 }
 
+// A Rust that rustup does not manage ignores RUSTUP_TOOLCHAIN.
+function checkVersion(cwd, env, wanted) {
+  const printed = output('rustc', ['--version'], { cwd, env }).trim();
+  console.log(printed);
+  if (!isVersion(printed, wanted)) throw new Error(`Rust ${wanted} is needed, and this is ${printed}`);
+}
+
 // Compiles `plain` with the minimum Rust version and no lockfile.
 function checkMinimum(folder, minimum) {
   const options = { cwd: join(folder, 'project'), env: minimumEnvironment(outsideEnvironment(folder), minimum) };
-  const printed = output('rustc', ['--version'], options).trim();
-  console.log(printed);
-  // A Rust that rustup does not manage ignores RUSTUP_TOOLCHAIN.
-  if (!isVersion(printed, minimum)) throw new Error(`the minimum is Rust ${minimum}, and this is ${printed}`);
+  checkVersion(options.cwd, options.env, minimum);
   step(`check plain with Rust ${minimum}`, () => run('cargo', ['check', '-p', 'plain@0.0.0'], options));
 }
 
@@ -245,8 +260,7 @@ function main(args) {
     } else {
       step('pack and extract', () => pack(folder, version, args.includes('--allow-dirty')));
       step('write the project', () => writeProject(folder, version, name => `../crates/${name}-${version}`));
-      console.log(output('rustc', ['--version'], { cwd: join(folder, 'project') }).trim());
-      checkProject(folder);
+      checkProject(folder, channelOf(readFileSync(join(root, 'rust-toolchain.toml'), 'utf8')));
     }
   } catch (error) {
     console.log(`FAIL ${error.message}`);
