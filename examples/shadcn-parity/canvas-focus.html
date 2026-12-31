@@ -56,7 +56,7 @@
     if (parent) {
       // As in a browser without scroll anchoring, which would undo a scroll
       // made while the column was shared out otherwise.
-      document.head.append(element('style', {}, '* { overflow-anchor: none; }'));
+      if (params.has('unanchored')) document.head.append(element('style', {}, '* { overflow-anchor: none; }'));
       const spread = parent === 'between' ? 'justify-content: space-between' : 'justify-content: center; gap: 80px';
       // `between`: the canvas is the last of the column.
       const rest = parent === 'between' ? content.splice(2) : [];

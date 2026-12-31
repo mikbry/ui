@@ -275,10 +275,27 @@ async function layout(page, label, shape) {
   for (const [what, query] of [
     ['last in a flex column with space between', 'parent=between'],
     ['in a centred flex column with a gap', 'parent=centred'],
+    ['last in a flex column with space between, unanchored', 'parent=between&unanchored=1'],
+    ['in a centred flex column with a gap, unanchored', 'parent=centred&unanchored=1'],
     ['at half size', 'scale=0.5'],
     ['at one and a half times its size', 'scale=1.5'],
   ]) {
     await traversal(page, `${label} canvas ${what},`, `${shape}&${query}`);
+    if (!query.startsWith('parent=')) continue;
+    await check(`${label} canvas ${what}, a control in view moves nothing`, async () => {
+      await page.load(`${shape}&${query}`);
+      await page.start('before');
+      await page.to(FIRST);
+      // The window shows the first two controls together.
+      await page.place(0, 10);
+      const recorded = await record(page);
+      await page.to(CONTROLS[1]);
+      await page.to(FIRST, 'Tab', true);
+      await rest(page);
+      const seen = values(await recorded());
+      assert.ok(seen.every(axis => axis.length === 1), `moved: ${JSON.stringify(seen)}`);
+      await page.inView();
+    });
   }
 }
 
@@ -397,6 +414,41 @@ async function firsts(page, label, shape) {
         await page.inView();
       }
     });
+  }
+}
+
+/** What a press on a canvas whose first control is a link leaves behind holds
+ * no later focus back. */
+async function after(page, label, shape) {
+  const given = [
+    ['a Tab', async () => page.to('Button: link')],
+    ['canvas.focus()', async () => page.inner(`(win, doc) => doc.getElementById('mikui-canvas').focus()`)],
+    ['focus() on the link', async () => page.inner(`(win, doc) => doc.querySelector('[data-mikui-canvas-link]').focus()`)],
+  ];
+  const press = async (type, x, y) => page.cdp.send('Input.dispatchMouseEvent', { type, ...await page.at(x, y), button: 'right', buttons: type === 'mousePressed' ? 2 : 0, clickCount: 1 });
+  for (const cancelled of [false, true]) {
+    for (const [how, give] of given) {
+      // A cancelled press gives the canvas no focus of its own.
+      if (cancelled && how === 'a Tab') continue;
+      const what = cancelled ? 'a right press that the page cancelled' : 'a right press let go off the canvas';
+      await check(`${label} ${how} still shows the first link after ${what}`, async () => {
+        await page.load(`${shape}&content=first-link`);
+        await page.start('before');
+        await page.place(600, 0);
+        if (cancelled) await page.inner(`(win, doc) => doc.getElementById('mikui-canvas').addEventListener('mousedown', event => event.preventDefault())`);
+        await press('mousePressed', 700, 700);
+        await page.frames();
+        // Let go left of the canvas.
+        await press('mouseReleased', -5, 700);
+        await page.frames();
+        await page.start('before');
+        await page.place(600, 0);
+        await give();
+        await page.settles(() => page.focused(), 'Button: link', how);
+        await rest(page);
+        await page.inView();
+      });
+    }
   }
 }
 
@@ -1079,7 +1131,10 @@ try {
       return;
     }
     if (part === 'presses') {
-      for (const [label, shape] of shapes) await firsts(page, label, shape);
+      for (const [label, shape] of shapes) {
+        await firsts(page, label, shape);
+        await after(page, label, shape);
+      }
       return;
     }
     if (part === 'ends') {

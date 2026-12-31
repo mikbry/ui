@@ -195,19 +195,72 @@ fn halt_glides(canvas: &HtmlCanvasElement) -> bool {
     while let Some(element) = next {
         element.scroll_by_with_scroll_to_options(&here);
         glides |= is_smooth(&element);
-        next = element.parent_element().or_else(|| {
-            // The host of a shadow tree, or the frame around the document.
-            match element.get_root_node().dyn_into::<ShadowRoot>() {
-                Ok(root) => Some(root.host()),
-                Err(_) => element
-                    .owner_document()?
-                    .default_view()?
-                    .frame_element()
-                    .ok()?,
-            }
+        next = parent_of(&element).or_else(|| {
+            // The frame around the document.
+            element
+                .owner_document()?
+                .default_view()?
+                .frame_element()
+                .ok()?
         });
     }
     glides
+}
+
+/// The box around `element` in its document.
+fn parent_of(element: &Element) -> Option<Element> {
+    element.parent_element().or_else(|| {
+        // The host of a shadow tree.
+        let root = element.get_root_node().dyn_into::<ShadowRoot>().ok()?;
+        Some(root.host())
+    })
+}
+
+const ANCHOR: &str = "overflow-anchor";
+
+/// Keeps the browser's scroll anchoring off the boxes around the canvas until
+/// dropped. It would follow the canvas as a box beside it moves it, and scroll
+/// once more as it goes back to its place.
+struct Unanchored(Vec<(HtmlElement, Option<(String, String)>)>);
+
+impl Unanchored {
+    fn around(canvas: &HtmlCanvasElement) -> Self {
+        let boxes = std::iter::successors(parent_of(canvas), parent_of);
+        Self(
+            boxes
+                .filter_map(|element| element.dyn_into::<HtmlElement>().ok())
+                .map(|element| {
+                    let style = element.style();
+                    // What it had in its own style attribute, if it had one.
+                    let had = element.has_attribute("style").then(|| {
+                        (
+                            style.get_property_value(ANCHOR).unwrap_or_default(),
+                            style.get_property_priority(ANCHOR),
+                        )
+                    });
+                    let _ = style.set_property_with_priority(ANCHOR, "none", "important");
+                    (element, had)
+                })
+                .collect(),
+        )
+    }
+}
+
+impl Drop for Unanchored {
+    fn drop(&mut self) {
+        // Laid out as it is left while anchoring is still off.
+        if let Some((element, _)) = self.0.first() {
+            let _ = element.offset_height();
+        }
+        for (element, had) in &self.0 {
+            let _ = match had {
+                Some((value, priority)) => element
+                    .style()
+                    .set_property_with_priority(ANCHOR, value, priority),
+                None => element.remove_attribute("style"),
+            };
+        }
+    }
 }
 
 fn is_smooth(element: &Element) -> bool {
@@ -312,6 +365,7 @@ fn scroll_probe(
         .map(|style| style.get_property_value("scroll-margin"))
         .transpose()?
         .unwrap_or_default();
+    let unanchored = Unanchored::around(canvas);
     // The canvas before the box goes in, which a parent that shares out its
     // room moves it for, and the box in place: the probe stands where the
     // control is once the box is gone.
@@ -340,6 +394,7 @@ fn scroll_probe(
     }
     probe.scroll_into_view_with_scroll_into_view_options(&options);
     holder.remove();
+    drop(unanchored);
     Ok(())
 }
 
