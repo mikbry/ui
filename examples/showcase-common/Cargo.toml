@@ -6,10 +6,11 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-# `default-features = false`: mikui's own default is `slug`-on (#311). Pinning
-# this here, mirrored one layer up by native-showcase's own dependency on
-# this crate, is what keeps an explicit `--no-default-features --features
-# wgpu` opt-out meaningful at every layer instead of just this one.
+# `default-features = false`: mikui's own default is `wgpu` and `slug`. This
+# crate chooses neither: native-showcase's own dependency on it, and this
+# crate's features, decide the renderer and Slug, so that an explicit
+# `--no-default-features --features wgpu` opt-out keeps its meaning at every
+# layer.
 mikui = { path = "../../crates/mikui", default-features = false }
 mikui-core = { path = "../../crates/core" }
 # An application turns its SVG icons into `mikui-vector` data; `mikui-core` parses none (#1250).

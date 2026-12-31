@@ -78,9 +78,11 @@
 //! | `web` and `console` | compile-time error |
 //! | none | [`Application::new`] returns a [`MikuiError`] |
 //!
-//! A web application writes
+//! `cargo add mikui` gives the defaults. A web application writes
 //! `default-features = false, features = ["web"]`; wasm32 has no other
-//! renderer. For now an application runs exactly one window.
+//! renderer. A terminal program writes
+//! `default-features = false, features = ["console"]`, so that the Graphics
+//! crate is not built. For now an application runs exactly one window.
 //!
 //! Names that belong to one renderer are in `mikui::graphics` and
 //! `mikui::console`, each behind that renderer's feature. Neither is there on

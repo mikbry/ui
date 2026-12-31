@@ -8,6 +8,15 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Breaking changes
+- **`mikui` opens a window by default (#1445).** `default` is now `wgpu` and `slug`, so `cargo add mikui` is enough for a native window. Cargo adds up the features of every crate in a program, so `web` and `console` each win over `wgpu` where two renderers used to be a compile error. A Web or a Console application must write:
+  ```toml
+  mikui = { version = "0.11", default-features = false, features = ["web"] }
+  mikui = { version = "0.11", default-features = false, features = ["console"] }
+  ```
+  `web` with `console` is still refused. On wasm32 the only renderer is `web`: `wgpu` or `console` without it is refused. Effects to know:
+  - When another crate of the program turns on `console` or `web`, the methods of the deprecated `Mikui` that only Graphics has are not there.
+  - `mikui::graphics` and `mikui::console` are not there on wasm32.
+  - On native, `console` or `web` without `default-features = false` still builds the Graphics crate.
 - **In the prelude and `mikui::`, the plain name is the component (#1445).** The logic types keep their names in `mikui_core::headless`.
 
   | Old name | New name |

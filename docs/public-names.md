@@ -5,7 +5,8 @@ at `mikui::`. The other crates of the workspace (`mikui-core`, `mikui-runtime`
 and the rest) are internal parts of mikui. Their names can change in any release.
 
 This page lists every name that `mikui` exports. `graphics::` names need the
-`wgpu` feature and `console::` names the `console` feature. CI compares the
+`wgpu` feature, which is a default feature, and `console::` names the `console`
+feature. CI compares the
 lists with the crate (`node .github/scripts/public-names.mjs`).
 
 ## Kept in 0.11.x
