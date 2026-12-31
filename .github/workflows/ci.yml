@@ -856,6 +856,10 @@ jobs:
             fi
           done
           exit "$status"
+      # The exports, `docs/public-names.md` and the types that public functions
+      # take or return agree.
+      - name: Public names of `mikui`
+        run: node .github/scripts/public-names.mjs
 
   mikui-examples:
     # The backend-pinned showcase examples (console / web / wgpu) are

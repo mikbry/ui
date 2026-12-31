@@ -213,6 +213,7 @@ run mikui-backend-matrix: status=1
 run mikui-backend-matrix: fi
 run mikui-backend-matrix: done
 run mikui-backend-matrix: exit "$status"
+run mikui-backend-matrix: node .github/scripts/public-names.mjs
 run mikui-examples: cargo build -p console-showcase --locked
 run mikui-examples: cargo build -p native-showcase --locked
 run mikui-examples: cargo build -p native-showcase --no-default-features --features wgpu --locked

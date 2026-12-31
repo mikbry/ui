@@ -196,6 +196,10 @@ imports, and `cargo -p mikui-…` commands keep their existing names.
 | `mikui-native` | Native OS menu bar + tray icon, macOS first: hand-written Objective-C FFI (`objc_msgSend`, manual class/selector lookup, manual retain/release) — zero external dependencies, not `muda`/`tray-icon`/`objc2`. Documented no-ops off macOS. | Experimental (#555) |
 | `mikui-py`     | Python bindings via PyO3 0.29.0. Handle-based nested API. Builds + tests on Python 3.9–3.14.                                    | Stable (Sprint 4)                                            |
 
+Applications depend on `mikui`; the other crates are internal parts of it.
+[The public names](docs/public-names.md) lists what `mikui` exports, and which
+names 0.11.x keeps.
+
 ### What lives in `mikui-core`
 
 - `components` — the renderable tree: `Component`, `View`, `Text`, `Button`.
