@@ -250,7 +250,9 @@ time is later work and needs the features to stop excluding each other.
   `crates/graphics/src/appkit_host.rs` and `crates/native` (see
   [ADR 0017](0017-macos-native-windowing-and-input.md)), the Web and Console
   renderers, the embedding path, and the C and Python bindings. None is ported
-  before the maintainer confirms this ADR.
+  before the maintainer confirms this ADR. Status on 31 December 2026:
+  `Application` runs on the trait in the winit window and in the AppKit window;
+  the deprecated `Mikui` keeps its own loops.
 - Examples move to the README's shape, and the README's program becomes an
   example compiled in CI for each renderer in both import spellings.
 - Focus and input move into the window, so one code path serves all renderers.
