@@ -18,7 +18,7 @@ use crate::types::{rect_contains, rect_contains_rounded, CornerRadii, Point, Rec
 const EDGE_PX: f32 = 0.5;
 
 /// A finger that moves no further than this is still a tap.
-const PAN_SLOP_PX: f32 = 8.0;
+pub(crate) const PAN_SLOP_PX: f32 = 8.0;
 
 /// A finger that went down on an area's content. It pans the content once it
 /// is further than a tap.

@@ -40,6 +40,11 @@ run clippy: cargo clippy -p mikui-graphics --target wasm32-unknown-unknown --no-
 run clippy: cargo clippy -p mikui-web --target wasm32-unknown-unknown --features webgpu --lib --locked -- -D warnings
 run clippy: cargo clippy -p mikui-text --target wasm32-unknown-unknown --features opentype-shaping --all-targets --locked -- -D warnings
 run clippy: cargo clippy -p mikui-color --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
+run clippy: set -euo pipefail
+run clippy: rustup target add aarch64-apple-ios aarch64-linux-android
+run clippy: for target in aarch64-apple-ios aarch64-linux-android; do
+run clippy: cargo clippy --locked -p mikui --target "$target" --lib -- -D warnings
+run clippy: done
 run test: sudo apt-get update
 run test: sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libatspi2.0-dev dbus-daemon
 run test: node .github/scripts/run-test-legs.mjs --group ${{ matrix.group }}
