@@ -1744,6 +1744,18 @@ mod cases {
         assert!(done.get());
     }
 
+    /// Whether `log`, of redraws `R` and ticks `T`, starts with two attempts: the
+    /// retry that was waiting, and one for the change. On a slow machine a tick
+    /// is due between them, and adds its own frame and retry to the second.
+    fn two_attempts(log: &str) -> bool {
+        let mut frames = log.split('T').map(str::len).skip_while(|count| *count == 0);
+        match frames.next() {
+            Some(2) => true,
+            Some(1) => frames.next() == Some(3),
+            _ => false,
+        }
+    }
+
     /// A paste is answered while a refused frame waits for its retry, which is
     /// refused too: the pasted text gets an attempt of its own.
     fn late_paste_retried() {
@@ -1787,8 +1799,7 @@ mod cases {
             } else if seen.timer(UNCOVER) {
                 let log = log.clone().expect("answered");
                 // The retry that was waiting, and one for the paste.
-                let first = log.split('T').find(|frames| !frames.is_empty());
-                assert_eq!(first, Some("RR"), "{log:.40}");
+                assert!(two_attempts(&log), "{log:.40}");
                 assert_eq!(field_values(seen), ["pasted"]);
                 COVERED.set(false);
                 let id = seen.context.shared.window_ids()[0];
@@ -2245,8 +2256,7 @@ mod cases {
             } else if seen.timer(UNCOVER) {
                 let log = log.clone().expect("changed");
                 // The retry that was waiting, and one for the change.
-                let first = log.split('T').find(|frames| !frames.is_empty());
-                assert_eq!(first, Some("RR"), "{log:.40}");
+                assert!(two_attempts(&log), "{log:.40}");
                 COVERED.set(false);
                 seen.context.platform.request_redraw(id);
                 seen.after(SETTLE, CHECK);
