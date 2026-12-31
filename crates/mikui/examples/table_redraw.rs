@@ -32,6 +32,10 @@
 //! to warm up (300), and `PACE_MS` a sleep before each change (0), for a
 //! thread that is idle between redraws as under `live_table`'s feed.
 
+// wasm32 has no Graphics renderer.
+#![cfg_attr(target_arch = "wasm32", no_main)]
+#![cfg(not(target_arch = "wasm32"))]
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};

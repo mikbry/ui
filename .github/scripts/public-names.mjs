@@ -19,7 +19,7 @@ export const DOCUMENT = 'docs/public-names.md';
 // The rustdoc JSON of the toolchain in `rust-toolchain.toml`.
 export const FORMAT_VERSION = 61;
 // The features `mikui` is read with, besides none of the default ones.
-export const VARIANTS = ['', 'wgpu,slug', 'console'];
+export const VARIANTS = ['', 'wgpu,slug', 'console', 'web'];
 
 const KEPT = 'Kept in 0.11.x';
 const CHANGEABLE = 'Exported, may change in 0.11.x';
@@ -260,6 +260,8 @@ export function check(load, text) {
 
   // What each variant of `mikui` shows, at the root and in the prelude.
   const names = new Map();
+  // Each variant has its own `Mikui`, with other methods: one key, several items.
+  const shown = new Map();
   const notes = new Map(exported.map(entry => [entry.name, entry.note]));
   const differences = new Set();
   for (const features of VARIANTS) {
@@ -273,6 +275,7 @@ export function check(load, text) {
       const name = target.item && kindOf(target.item) === 'macro' ? `${target.name}!` : target.name;
       if (!names.has(name)) names.set(name, new Map());
       names.get(name).set(target.key, target);
+      if (target.item) shown.set(target.item, target);
     }
     // Modules and macros may differ.
     const flat = list => new Map(list.filter(target => !target.name.includes('::')
@@ -336,8 +339,7 @@ export function check(load, text) {
 
   // The types of functions and methods.
   const needed = new Map();
-  for (const target of targets.values()) {
-    if (!target.item) continue;
+  for (const target of shown.values()) {
     for (const [method, crate, ids] of signatures(resolve, target)) {
       for (const id of ids) {
         const used = resolve(crate, id);

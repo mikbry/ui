@@ -829,7 +829,7 @@ jobs:
       - name: Sets of features that must be refused with their message
         run: bash scripts/check-renderer-features.sh
       - name: A web application keeps the defaults and adds `web`
-        run: cargo check -p mikui --features web --target wasm32-unknown-unknown --locked
+        run: cargo check -p mikui --features web --target wasm32-unknown-unknown --all-targets --locked
       # The default `wgpu` must not build the Graphics crate for a web page.
       - name: Assert that it builds no `mikui-graphics`
         run: |

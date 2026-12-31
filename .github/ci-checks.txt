@@ -194,7 +194,7 @@ run mikui-backend-matrix: cargo check -p mikui --locked
 run mikui-backend-matrix: cargo check -p mikui --features web --locked
 run mikui-backend-matrix: cargo check -p mikui --features console --locked
 run mikui-backend-matrix: bash scripts/check-renderer-features.sh
-run mikui-backend-matrix: cargo check -p mikui --features web --target wasm32-unknown-unknown --locked
+run mikui-backend-matrix: cargo check -p mikui --features web --target wasm32-unknown-unknown --all-targets --locked
 run mikui-backend-matrix: set -euo pipefail
 run mikui-backend-matrix: tree="$(cargo tree -p mikui --features web --target wasm32-unknown-unknown --locked)"
 run mikui-backend-matrix: grep -q 'mikui-web' <<<"$tree"

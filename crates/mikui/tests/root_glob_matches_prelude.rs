@@ -40,7 +40,7 @@ fn root_glob_exposes_the_app_free_function() {
     let _app = app.child(Text::new("hello"));
 }
 
-#[cfg(all(feature = "wgpu", feature = "slug"))]
+#[cfg(all(feature = "wgpu", feature = "slug", not(target_arch = "wasm32")))]
 #[test]
 fn graphics_module_exposes_the_slug_font_types() {
     fn assert_send_or_anything<T>() {}

@@ -67,7 +67,7 @@ function crate(name) {
  * adds one thing that the check can object to.
  */
 function world({
-  hiddenComponent, takes, rootOnly, shadow, featureOnly, alias, associated, visibility = 'public', hiddenMethod,
+  hiddenComponent, takes, rootOnly, shadow, featureOnly, featureMethod, alias, associated, visibility = 'public', hiddenMethod,
   formatVersion,
 } = {}) {
   const core = crate('mikui_core');
@@ -103,6 +103,11 @@ function world({
     if (rootOnly) items.push(mikui.add('function', 'run', { sig: { inputs: [] }, generics: {} }));
     if (featureOnly && features.startsWith('wgpu')) {
       items.push(mikui.module('graphics', [mikui.struct('Font', { path: ['mikui', 'graphics', 'Font'] })]));
+    }
+    if (featureMethod) {
+      // One struct, whose methods depend on the features.
+      const methods = features.startsWith('wgpu') ? [['only_here', [mikui.from(core, other)]]] : [];
+      items.push(mikui.struct('App', { methods }));
     }
     mikui.json.index[mikui.json.root].inner.module.items = items;
     return mikui.json;
@@ -171,6 +176,13 @@ test('a test helper or the one-column table that is listed as kept fails', () =>
 test('a name that a feature adds must be in the document', () => {
   assert.deepEqual(failures({ featureOnly: true }), ['`graphics::Font` is exported and not in docs/public-names.md']);
   assert.deepEqual(failures({ featureOnly: true }, { changeable: ['graphics::Font'] }), []);
+});
+
+test('a method that only one set of features has is read too', () => {
+  const lists = { kept: ['Button', 'Component', 'Size', 'App'] };
+  const text = document(lists).replace('- `App`', '- `App` (root only)');
+  assert.deepEqual(check(world({ featureMethod: true }), text).failures,
+    ['`mikui_core::Other` is not exported and not listed as not exported; used by App::only_here']);
 });
 
 test('the root and the prelude differ only where the document says so', () => {
