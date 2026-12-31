@@ -83,6 +83,7 @@ impl RetainedHost {
                     let mut shared = self.shared.borrow_mut();
                     shared.urgent = true;
                     shared.native = Some(Native::BeforeDispatch(event));
+                    shared.replay = true;
                 } else {
                     host.capture(&event);
                 }

@@ -17,8 +17,12 @@ struct Loop {
     ends_at: Option<Delivery>,
     /// An event of a dispatch waits in the loop.
     holds: bool,
-    /// The host takes it at this delivery; without one it never does.
+    /// The host takes it at this delivery and asks no more; without one it
+    /// keeps asking.
     takes_at: Option<Delivery>,
+    /// A handler that cannot reach the event: it stays, and nobody asks for it
+    /// again.
+    never_asks: bool,
 }
 
 impl Loop {
@@ -48,8 +52,8 @@ impl Turning for Loop {
         urgent
     }
 
-    fn holds_event(&mut self) -> bool {
-        self.holds
+    fn replay_asked(&mut self) -> bool {
+        self.holds && !self.never_asks
     }
 
     fn release_event(&mut self) {
@@ -58,8 +62,8 @@ impl Turning for Loop {
 
     fn deliver(&mut self, delivery: Delivery) -> bool {
         self.holds &= self.takes_at.as_ref() != Some(&delivery);
-        // A host that leaves the event has something that cannot wait.
-        self.shared.urgent |= delivery == Delivery::Event && self.holds;
+        // A host that asks for the event again has something that cannot wait.
+        self.shared.urgent |= delivery == Delivery::Event && self.holds && !self.never_asks;
         if delivery == Delivery::Waiting && self.draws_when_waiting && self.shared.ask_redraw() {
             self.signals += 1;
         }
@@ -195,6 +199,28 @@ fn an_event_is_delivered_no_third_time() {
         dispatch(None, false).delivered,
         [Delivery::Event, Delivery::Wake, Delivery::Again]
     );
+}
+
+#[test]
+fn an_event_nobody_asks_for_again_is_delivered_once() {
+    for (urgent, delivered) in [
+        (false, vec![Delivery::Event]),
+        (
+            true,
+            vec![Delivery::Event, Delivery::Wake, Delivery::Redraw],
+        ),
+    ] {
+        let mut direct = Loop {
+            visible: true,
+            holds: true,
+            never_asks: true,
+            ..Loop::default()
+        };
+        direct.shared.urgent = urgent;
+        before_dispatch(&mut direct);
+        assert_eq!(direct.delivered, delivered);
+        assert!(!direct.holds, "the event is let go of");
+    }
 }
 
 #[test]
