@@ -22,6 +22,11 @@ fn main() {
 mod visible;
 
 #[cfg(target_os = "macos")]
+#[path = "common/ax.rs"]
+#[allow(dead_code)]
+mod ax;
+
+#[cfg(target_os = "macos")]
 mod cases {
     use std::cell::{Cell, RefCell};
     use std::ffi::{c_char, c_void, CStr};
@@ -46,6 +51,7 @@ mod cases {
     use mikui_native::{install_menu_bar, Menu, MenuBar, MenuItem};
     use mikui_runtime::{NodeId, NodeKind, TextFieldKind};
 
+    use super::ax;
     use super::visible::{placed, report_visible, Bool, COVERED, UNPLACED};
 
     /// Names the case a child process runs.
@@ -160,6 +166,26 @@ mod cases {
         (
             "a_covered_window_takes_the_systems_setting_when_it_shows",
             covered_change,
+        ),
+        (
+            "a_press_at_a_change_of_the_system_arrives_before_the_frame",
+            press_before_the_frame,
+        ),
+        (
+            "a_press_at_a_change_of_the_system_arrives_after_the_frame",
+            press_after_the_frame,
+        ),
+        (
+            "a_change_seen_at_the_end_of_a_turn_has_its_own_retry",
+            retried_after_waiting,
+        ),
+        (
+            "a_change_seen_by_a_retried_frame_has_its_own_retry",
+            retried_after_redraw,
+        ),
+        (
+            "a_change_seen_with_the_input_of_a_retry_has_its_own_retry",
+            retried_after_input,
         ),
     ];
 
@@ -1860,5 +1886,126 @@ mod cases {
             }
         });
         assert!(done.get());
+    }
+
+    /// The system turns dark, and an assistive technology presses the button in
+    /// the same event: ahead of the frame of the change, or behind the last one.
+    fn press_at_a_change(after_the_frame: bool) {
+        const PRESS: TimerToken = TimerToken::new(102);
+        set_system(false);
+        let application = Application::new();
+        let count = application.state(0_u32);
+        let application = application.window(Window::new().view(move |_| {
+            Button::new(format!("count {}", count.get()))
+                .on_press(move || count.update(|count| *count += 1))
+        }));
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        let mut armed = false;
+        run(application, move |seen| {
+            let mut press = false;
+            if seen.timer(ACT) {
+                assert_eq!(looks(seen), LIGHT);
+                if after_the_frame {
+                    armed = true;
+                    let id = seen.context.shared.window_ids()[0];
+                    seen.context.platform.request_redraw(id);
+                } else {
+                    seen.after(Duration::from_millis(50), PRESS);
+                }
+            } else if seen.timer(PRESS) {
+                press = true;
+            } else if armed && matches!(seen.context.event, PlatformEvent::Redraw(_)) {
+                armed = false;
+                press = true;
+            } else if seen.timer(CHECK) {
+                assert!(seen.shows("count 1"), "the press");
+                assert_eq!(looks(seen), DARK);
+                checked.set(true);
+                seen.window.close();
+            }
+            if press {
+                let root = seen.window.content_view().as_raw().as_ptr();
+                let button = ax::find(root, "count 0").expect("the button");
+                set_system(true);
+                assert!(button.press(), "the element took the press");
+                seen.after(SETTLE, CHECK);
+            }
+        });
+        assert!(done.get());
+    }
+
+    fn press_before_the_frame() {
+        press_at_a_change(false);
+    }
+
+    fn press_after_the_frame() {
+        press_at_a_change(true);
+    }
+
+    /// The system turns dark while a refused frame waits for its retry, which
+    /// is refused too: the new colours get an attempt of their own. `seen_by`
+    /// picks the event, after the refused frame, at which the system changes.
+    fn retried_change(seen_by: fn(&PlatformEvent) -> bool) {
+        const UNCOVER: TimerToken = TimerToken::new(102);
+        set_system(false);
+        let application = Application::new().window(Window::new().child(Text::new("still")));
+        let done = Rc::new(Cell::new(false));
+        let checked = Rc::clone(&done);
+        // R for a redraw since the change, T for a tick, at which the app's own
+        // retries of an unseen frame are due.
+        let mut log = None::<String>;
+        let (mut armed, mut refused) = (false, false);
+        run(application, move |seen| {
+            let redraw = matches!(seen.context.event, PlatformEvent::Redraw(_));
+            if let Some(log) = &mut log {
+                if redraw {
+                    log.push('R');
+                } else if seen.timer(TICK) {
+                    log.push('T');
+                }
+            }
+            refused |= armed && redraw;
+            if refused && log.is_none() && seen_by(seen.context.event) {
+                armed = false;
+                set_system(true);
+                log = Some(String::new());
+                seen.after(SETTLE, UNCOVER);
+            }
+            let id = seen.context.shared.window_ids()[0];
+            if seen.timer(ACT) {
+                COVERED.set(true);
+                armed = true;
+                seen.context.platform.request_redraw(id);
+            } else if seen.timer(UNCOVER) {
+                let log = log.clone().expect("changed");
+                // The retry that was waiting, and one for the change.
+                let first = log.split('T').find(|frames| !frames.is_empty());
+                assert_eq!(first, Some("RR"), "{log:.40}");
+                COVERED.set(false);
+                seen.context.platform.request_redraw(id);
+                seen.after(SETTLE, CHECK);
+            } else if seen.timer(CHECK) {
+                assert_eq!(looks(seen), DARK);
+                checked.set(true);
+                seen.window.close();
+            }
+        });
+        assert!(done.get());
+    }
+
+    /// The end of the turn of the refused frame sees the change.
+    fn retried_after_waiting() {
+        retried_change(|event| matches!(event, PlatformEvent::Redraw(_)));
+    }
+
+    /// The retried frame itself sees the change.
+    fn retried_after_redraw() {
+        retried_change(|event| matches!(event, PlatformEvent::Native(_)));
+    }
+
+    /// The input half of the retry's turn sees the change.
+    fn retried_after_input() {
+        retried_change(|event| *event == PlatformEvent::Waiting);
     }
 }

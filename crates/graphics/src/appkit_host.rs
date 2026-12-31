@@ -144,6 +144,10 @@ impl<'a> AppKitHost<'a> {
         self.renderer = None;
     }
 
+    pub(crate) fn window(&self) -> &'a AppKitWindow {
+        self.window
+    }
+
     pub(crate) fn app(&self) -> &Rc<RefCell<WgpuApp>> {
         self.owner.app()
     }
@@ -356,17 +360,21 @@ impl<'a> AppKitHost<'a> {
     }
 
     /// The queued input, without a frame; [`Self::draw_frame`] must follow.
-    /// Returns whether there was any input, command or action.
+    /// Returns whether there was any input, command or action, or the system's
+    /// setting changed the theme. What waits is resolved before that change.
     pub(crate) fn apply_input(&mut self) -> Result<bool, MikuiError> {
         let dark = self.window.prefers_dark();
         self.dark = Some(dark);
         let queued = self.has_queued();
         let dispatch = self.owner.resolve_action();
         let mut changed = Ok(());
+        let mut themed = false;
         let acted = self.owner.apply(dispatch, |app| {
+            let before = *app.theme();
             changed = apply_queued(app, dark, &mut self.input, &mut self.keyboard);
+            themed = *app.theme() != before;
         });
-        changed.map(|()| queued || acted)
+        changed.map(|()| queued || acted || themed)
     }
 
     /// The queued action of a client alone, which the next frame would discard;
