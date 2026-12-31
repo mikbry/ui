@@ -337,6 +337,23 @@ fn ratio(shown: f64, own: f64) -> f64 {
     }
 }
 
+/// How the probe starts: no rule of the page for a `div` sizes it, or has its
+/// size glide.
+const OWN: &str = "all:initial;position:absolute;pointer-events:none";
+
+/// The side of the box that measures a scale.
+const MEASURE: f64 = 100.;
+
+/// The scale that shows `MEASURE` pixels as `shown`. Every difference counts:
+/// one percent is tens of pixels down a tall canvas.
+fn measured_scale(shown: f64) -> f64 {
+    if shown.is_finite() && shown > 0. {
+        shown / MEASURE
+    } else {
+        1.
+    }
+}
+
 /// `size` is what the canvas was laid out in, the pixels of `rect`.
 fn scroll_probe(
     canvas: &HtmlCanvasElement,
@@ -350,7 +367,7 @@ fn scroll_probe(
     let Some(window) = document.default_view() else {
         return Ok(());
     };
-    let holder = document.create_element("div")?;
+    let holder = document.create_element("div")?.dyn_into::<HtmlElement>()?;
     holder.set_attribute("aria-hidden", "true")?;
     holder.set_attribute(
         "style",
@@ -372,14 +389,24 @@ fn scroll_probe(
     let at = canvas.get_bounding_client_rect();
     parent.insert_before(&holder, canvas.next_sibling().as_ref())?;
     let origin = holder.get_bounding_client_rect();
-    // The probe is placed in the pixels inside a scaled ancestor. What is
-    // measured here is the screen's.
-    let scale_x = ratio(at.width(), f64::from(canvas.offset_width()));
-    let scale_y = ratio(at.height(), f64::from(canvas.offset_height()));
+    // The probe is placed in the pixels beside the canvas, which a scaled
+    // ancestor shows larger or smaller and the canvas's own transform does
+    // not. A box of a known size there shows by how much, cut off by the
+    // holder so that nothing scrolls further for it.
+    holder.style().set_property("overflow", "clip")?;
+    probe
+        .style()
+        .set_css_text(&format!("{OWN};width:{MEASURE}px;height:{MEASURE}px"));
+    let measured = probe.get_bounding_client_rect();
+    holder.style().remove_property("overflow")?;
+    let (scale_x, scale_y) = (
+        measured_scale(measured.width()),
+        measured_scale(measured.height()),
+    );
     let x = ratio(at.width(), f64::from(size.0)) / scale_x;
     let y = ratio(at.height(), f64::from(size.1)) / scale_y;
     probe.style().set_css_text(&format!(
-        "position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;scroll-margin:{margin}",
+        "{OWN};left:{}px;top:{}px;width:{}px;height:{}px;scroll-margin:{margin}",
         (at.left() - origin.left()) / scale_x + f64::from(rect.origin.x) * x,
         (at.top() - origin.top()) / scale_y + f64::from(rect.origin.y) * y,
         f64::from(rect.size.width) * x,

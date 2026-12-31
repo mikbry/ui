@@ -43,8 +43,11 @@
     // its own elements beside it.
     const canvas = element('canvas', { id: 'mikui-canvas' });
     if (params.has('margin')) canvas.style.scrollMargin = '40px';
-    // At half size the canvas paints only what fits the box as it shows.
-    if (params.get('scale') === '0.5') canvas.style.minHeight = '7000px';
+    // A transform on the canvas itself, narrow enough for its fields to fit.
+    const own = Number(params.get('own'));
+    if (own) Object.assign(canvas.style, { transform: `scale(${own})`, transformOrigin: '0 0', width: `${Math.min(100, 90 / own)}%` });
+    // Shown smaller, the canvas paints only what fits the size it shows at.
+    if (params.get('scale') === '0.5' || (own && own < 1)) canvas.style.minHeight = '7000px';
     // Its textarea is taller than the window.
     if (params.get('content') === 'editor') canvas.style.height = '1900px';
     if (params.has('fill')) canvas.style.height = 'calc(100vh - 100px)';

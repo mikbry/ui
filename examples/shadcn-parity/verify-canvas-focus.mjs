@@ -270,7 +270,7 @@ async function traversal(page, label, query, controls = CONTROLS) {
   }
 }
 
-/** A parent that shares out its room, and an ancestor that scales. */
+/** A parent that shares out its room, and a scaled ancestor or canvas. */
 async function layout(page, label, shape) {
   for (const [what, query] of [
     ['last in a flex column with space between', 'parent=between'],
@@ -280,6 +280,9 @@ async function layout(page, label, shape) {
     ['last in a grid with space between, unanchored', 'parent=grid&unanchored=1'],
     ['at half size', 'scale=0.5'],
     ['at one and a half times its size', 'scale=1.5'],
+    ['itself scaled by one and a half', 'own=1.5'],
+    ['itself scaled by four fifths', 'own=0.8'],
+    ['itself scaled by one and a half in a box at half size', 'scale=0.5&own=1.5'],
   ]) {
     await traversal(page, `${label} canvas ${what},`, `${shape}&${query}`);
     if (!query.startsWith('parent=')) continue;

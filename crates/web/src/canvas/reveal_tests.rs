@@ -166,3 +166,12 @@ fn the_ring_is_shown_as_far_as_the_scroll_areas_show_it() {
     let above = rect(0., 0., 200., 50.);
     assert_eq!(shown(control, 3., [above]), rect(7., 97., 86., 36.));
 }
+
+#[wasm_bindgen_test]
+fn a_scale_is_taken_as_measured() {
+    assert_eq!(measured_scale(150.), 1.5);
+    assert_eq!(measured_scale(101.), 1.01);
+    for none in [0., -100., f64::NAN, f64::INFINITY] {
+        assert_eq!(measured_scale(none), 1., "{none}");
+    }
+}
