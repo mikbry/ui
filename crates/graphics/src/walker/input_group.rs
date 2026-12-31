@@ -244,15 +244,26 @@ pub(crate) fn area_style(
     style
 }
 
+fn holds_invalid_button(tree: &AppTree, node: &Node) -> bool {
+    node.children.iter().any(|&id| {
+        tree.get(id).is_some_and(|child| match &child.kind {
+            NodeKind::Button(button) => super::button_invalid(tree, id, button),
+            _ => holds_invalid_button(tree, child),
+        })
+    })
+}
+
 pub(super) fn chrome(ctx: &mut WgpuRenderCtx<'_>, group: &Node, rect: Rect) -> Option<Color> {
     let editor = ctx.tree.get(editor_id(ctx.tree, group)?)?;
     let invalid = matches!(&editor.kind, NodeKind::TextField(f) if f.invalid);
+    // The group is invalid with any of its controls, and keeps its ring then.
+    let marked = invalid || holds_invalid_button(ctx.tree, group);
     let focused = ctx.tree.focused_text_field() == Some(editor.id);
     let (style, _) = resolve_text_field_style(
         ctx.theme,
         TextFieldStyleInput {
             resolved: &group.resolved,
-            invalid,
+            invalid: marked,
             disabled: false,
             focused,
             viewport_width: ctx.viewport_width,
@@ -286,13 +297,13 @@ pub(super) fn chrome(ctx: &mut WgpuRenderCtx<'_>, group: &Node, rect: Rect) -> O
             width: style.stroke_width,
         }),
     });
-    if focused {
-        let delta = if mikui_runtime::reduced_motion() {
+    if focused || marked {
+        let delta = if !focused || mikui_runtime::reduced_motion() {
             1.0
         } else {
             ctx.focus_ring_fade_delta
         };
-        editor_ring(ctx, rect, CornerRadii::all(radius), invalid, delta);
+        editor_ring(ctx, rect, CornerRadii::all(radius), marked, delta);
     }
     Some(composite_over(
         style.fill,
