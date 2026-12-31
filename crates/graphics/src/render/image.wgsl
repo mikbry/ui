@@ -8,7 +8,7 @@
 // `ImageFit::Contain`'s bars need no second primitive.
 //
 // The rounded-corner clip is one continuous per-fragment signed-distance
-// evaluation against the box's own `local_pos`/`rect_size`/`corner_radius`
+// evaluation against the box's own `local_pos`/`rect_size`/`corner_radii`
 // — unlike a tessellated rounded rect (triangle fans per corner) there is
 // no seam between "corner geometry" and "edge geometry" to begin with,
 // because there is no separate corner geometry at all.
@@ -18,7 +18,7 @@ struct VertexInput {
     @location(1) uv: vec2<f32>,
     @location(2) local_pos: vec2<f32>,
     @location(3) rect_size: vec2<f32>,
-    @location(4) corner_radius: f32,
+    @location(4) corner_radii: vec4<f32>,
     // Per-node opacity (#267), 1.0 for an untransformed node. Rotation/
     // scale need no shader input at all — `render::image::image_vertices`
     // already rotates `position` on the CPU side, in pixel space, before
@@ -31,7 +31,7 @@ struct VertexOutput {
     @location(0) uv: vec2<f32>,
     @location(1) local_pos: vec2<f32>,
     @location(2) rect_size: vec2<f32>,
-    @location(3) corner_radius: f32,
+    @location(3) corner_radii: vec4<f32>,
     @location(4) alpha: f32,
 };
 
@@ -45,7 +45,7 @@ fn vs_image(input: VertexInput) -> VertexOutput {
     output.uv = input.uv;
     output.local_pos = input.local_pos;
     output.rect_size = input.rect_size;
-    output.corner_radius = input.corner_radius;
+    output.corner_radii = input.corner_radii;
     output.alpha = input.alpha;
     return output;
 }
@@ -86,7 +86,7 @@ fn fs_image(input: VertexOutput) -> @location(0) vec4<f32> {
 
     let centered = input.local_pos - input.rect_size * 0.5;
     let half_size = input.rect_size * 0.5;
-    let sdf = rounded_box_sdf(centered, half_size, input.corner_radius);
+    let sdf = rounded_box_sdf(centered, half_size, corner_radius_for(centered, input.corner_radii));
     // #267 review follow-up: `sdf` is measured in `local_pos` units — the
     // box's own unrotated, unscaled local space (see `ImageVertex::alpha`'s
     // doc in `image.rs` for why rotation/scale apply to `position` instead).
@@ -135,7 +135,7 @@ fn fs_image_encode_srgb(input: VertexOutput) -> @location(0) vec4<f32> {
 
     let centered = input.local_pos - input.rect_size * 0.5;
     let half_size = input.rect_size * 0.5;
-    let sdf = rounded_box_sdf(centered, half_size, input.corner_radius);
+    let sdf = rounded_box_sdf(centered, half_size, corner_radius_for(centered, input.corner_radii));
     let fw = fwidth(input.local_pos);
     let px = max(0.5 * (fw.x + fw.y), 1e-4);
     let coverage = clamp(0.5 - sdf / px, 0.0, 1.0);
@@ -174,16 +174,14 @@ struct ClipMask {
 
 @group(1) @binding(0) var<storage, read> clip_mask: ClipMask;
 
-// `rounded_box_sdf` above takes one scalar radius (an `Image`'s own
-// corner rounding is always uniform — see that function's own doc), but
-// an external `ClipMask` entry carries one radius per corner like every
-// other #511 clip-aware shader's mask. Resolve the active corner's own
-// radius first, the same quadrant test `ui_triangles.wgsl`'s
-// `corner_radius_for` uses, then feed it to `rounded_box_sdf` as that
-// one evaluation's uniform radius — equivalent to a dedicated per-corner
-// SDF, since a per-fragment evaluation already picks exactly one
-// quadrant's radius before the formula runs.
-fn clip_mask_radius_for(p: vec2<f32>, radii: vec4<f32>) -> f32 {
+// `rounded_box_sdf` above takes one scalar radius, but an `Image` and a
+// `ClipMask` entry carry one per corner (top-left, top-right, bottom-right,
+// bottom-left). Resolve the active corner's own radius first, the same
+// quadrant test `ui_triangles.wgsl`'s `corner_radius_for` uses, then feed it
+// to `rounded_box_sdf` as that one evaluation's uniform radius — equivalent
+// to a dedicated per-corner SDF, since a per-fragment evaluation already
+// picks exactly one quadrant's radius before the formula runs.
+fn corner_radius_for(p: vec2<f32>, radii: vec4<f32>) -> f32 {
     let top = select(radii.x, radii.y, p.x > 0.0);
     let bottom = select(radii.w, radii.z, p.x > 0.0);
     return select(top, bottom, p.y > 0.0);
@@ -199,7 +197,7 @@ fn clip_mask_coverage(frag_pos: vec2<f32>) -> f32 {
     for (var i = 0u; i < clip_mask.len; i = i + 1u) {
         let e = clip_mask.entries[i];
         let p = p0 - e.center;
-        let d = rounded_box_sdf(p, e.half_size, clip_mask_radius_for(p, e.radii));
+        let d = rounded_box_sdf(p, e.half_size, corner_radius_for(p, e.radii));
         max_d = max(max_d, d);
     }
     let px = 0.5 * (1.0 / dpr.x + 1.0 / dpr.y);
@@ -215,7 +213,7 @@ fn fs_image_clip_masked(input: VertexOutput) -> @location(0) vec4<f32> {
 
     let centered = input.local_pos - input.rect_size * 0.5;
     let half_size = input.rect_size * 0.5;
-    let sdf = rounded_box_sdf(centered, half_size, input.corner_radius);
+    let sdf = rounded_box_sdf(centered, half_size, corner_radius_for(centered, input.corner_radii));
     let fw = fwidth(input.local_pos);
     let px = max(0.5 * (fw.x + fw.y), 1e-4);
     let coverage = clamp(0.5 - sdf / px, 0.0, 1.0);
@@ -243,7 +241,7 @@ fn fs_image_clip_masked_encode_srgb(input: VertexOutput) -> @location(0) vec4<f3
 
     let centered = input.local_pos - input.rect_size * 0.5;
     let half_size = input.rect_size * 0.5;
-    let sdf = rounded_box_sdf(centered, half_size, input.corner_radius);
+    let sdf = rounded_box_sdf(centered, half_size, corner_radius_for(centered, input.corner_radii));
     let fw = fwidth(input.local_pos);
     let px = max(0.5 * (fw.x + fw.y), 1e-4);
     let coverage = clamp(0.5 - sdf / px, 0.0, 1.0);

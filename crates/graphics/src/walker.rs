@@ -166,6 +166,8 @@ mod bidi_label_tests;
 #[cfg(test)]
 mod cache_probe;
 #[cfg(test)]
+mod card_cover_tests;
+#[cfg(test)]
 mod card_paint_tests;
 #[cfg(test)]
 mod composition_tests;
@@ -7203,7 +7205,7 @@ fn render_surface(
         layout,
         rect.origin.x,
         layouts,
-        cache,
+        cache.filter(|_| !card_surface::has_cover(node)),
         stats,
     );
 
@@ -10199,6 +10201,7 @@ fn render_image(
         source,
         ctx.theme.image(),
     );
+    card_surface::round_cover(ctx.scene, ctx.tree, node);
 
     if dim {
         ctx.scene.pop_layer();
