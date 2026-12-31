@@ -225,6 +225,25 @@ impl<'a> AppKitHost<'a> {
         self.dark != Some(self.window.prefers_dark())
     }
 
+    /// Give the app the system's setting if it has changed. Returns whether
+    /// that changed its theme; a pinned theme stays.
+    pub(crate) fn follow_dark(&mut self) -> bool {
+        if !self.dark_changed() {
+            return false;
+        }
+        let dark = self.window.prefers_dark();
+        self.dark = Some(dark);
+        let mut app = self.owner.app().borrow_mut();
+        let before = *app.theme();
+        app.set_host_system_dark(dark);
+        *app.theme() != before
+    }
+
+    /// The colour a frame is cleared to, once there is a renderer.
+    pub(crate) fn clear_color(&self) -> Option<crate::types::Color> {
+        self.renderer.as_ref().and_then(AppKitRenderer::clear_color)
+    }
+
     /// Whether the last frame did not settle and is due once more.
     pub(crate) fn wants_retry(&self) -> bool {
         self.retry
@@ -390,6 +409,7 @@ impl<'a> AppKitHost<'a> {
                 renderer.set_slug_font_medium(app.slug_font_id_medium());
             }
             let _text = app.text_draw_scope();
+            renderer.set_clear_color(app.clear_color_for_theme(renderer.is_transparent()));
             outcome = renderer.render(app.scene(), app.text_system().as_ref());
             app.note_renderer(&renderer, true);
             matches!(outcome, Ok(RenderOutcome::Drawn))

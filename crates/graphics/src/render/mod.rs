@@ -1431,6 +1431,12 @@ impl<'window, W> SurfaceRenderer<'window, W> {
         self.apply_kept();
     }
 
+    /// The colour given to [`Self::set_clear_color`].
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    pub(crate) fn clear_color(&self) -> Option<crate::types::Color> {
+        self.kept.clear_color
+    }
+
     /// Whether this renderer's surface is *really* transparent — the
     /// `effective_transparent` result `Renderer::new` actually settled
     /// on, never the raw request a caller may have asked for (#558

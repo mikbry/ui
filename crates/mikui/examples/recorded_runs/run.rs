@@ -417,7 +417,8 @@ fn record(args: &Args) -> Result<(), Failure> {
     let start_cpu = cpu_seconds()?;
     let started = Instant::now();
 
-    let app = Application::new()?;
+    // Not the system's: records are compared with earlier ones, made in light.
+    let app = Application::new()?.appearance(ThemeMode::Light);
     // Nothing reads it: setting it wakes the window and runs no view.
     let wake = app.state(0_u32).remote();
     let (arm, armed) = mpsc::channel::<()>();
