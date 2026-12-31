@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tailwindcss -i ./reference.css -o ./dist/reference.css --minify && esbuild reference.tsx --bundle --alias:cn=./cn.ts --format=esm --minify --jsx=automatic --outfile=./dist/reference.js"
+    "build": "tailwindcss -i ./build.css -o ./dist/reference.css --minify && esbuild reference.tsx --bundle --alias:cn=./cn.ts --format=esm --minify --jsx=automatic --outfile=./dist/reference.js"
   },
   "dependencies": {
     "@ai-sdk/react": "4.0.0-canary.162",

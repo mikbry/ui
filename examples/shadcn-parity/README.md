@@ -894,6 +894,14 @@ the canvas page cannot disable one. A change of theme is painted at once.
 With `alignItemWithTrigger` off the reference shows no scroll arrows: the panel
 itself scrolls.
 
+### Tabs
+
+Tabs are measured, and no renderer draws the values yet: `tabs` has the root,
+list and panel, `tabs-trigger` the trigger and the underline of the line
+variant, and `tabs-icon` the size of an icon. On the specimens page each list
+has one trigger with a tab stop of its own, so that the Tab key reaches it
+whether it is selected or not.
+
 ### Slider
 
 The core `Slider` is built from the reference's parts, and the layout engine

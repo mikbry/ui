@@ -1,0 +1,76 @@
+{
+  "page": "tabs-specimens",
+  "rendered": false,
+  "specimen": "[data-specimen-variant={variant}][data-specimen-orientation={orientation}][data-specimen-selected=true][data-specimen-disabled=false][data-specimen-icon=none]",
+  "axes": {
+    "variant": [
+      "default",
+      "line"
+    ],
+    "orientation": [
+      "horizontal",
+      "vertical"
+    ]
+  },
+  "states": [
+    "rest"
+  ],
+  "parts": {
+    "tabs/root": {
+      "selector": "{specimen} [data-slot=tabs]",
+      "web": ".tabs",
+      "target": {
+        "tag": "div"
+      }
+    },
+    "tabs/list": {
+      "selector": "{specimen} [data-slot=tabs-list]",
+      "web": ".tabs-list[role=tablist]",
+      "target": {
+        "tag": "div",
+        "role": "tablist"
+      }
+    },
+    "tabs/panel": {
+      "selector": "{specimen} [data-slot=tabs-content]",
+      "web": "[role=tabpanel][data-mikui-tabpanel]",
+      "target": {
+        "tag": "div",
+        "role": "tabpanel",
+        "data-mikui-tabpanel": ""
+      },
+      "keep": {
+        "font-size": "the recipe's, which the page's text happens to give a bare element too",
+        "outline-style": "the recipe turns the outline off, as a bare element at rest has it"
+      }
+    }
+  },
+  "on": {
+    "variant": {
+      "line": "[data-variant=line]"
+    },
+    "orientation": {
+      "vertical": "[data-orientation=vertical]"
+    }
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing",
+  "webOnly": {
+    "display": "box type in the document, which the other renderers have no use for",
+    "flex-direction": "layout inside the part, which each renderer builds itself",
+    "align-items": "layout inside the part, which each renderer builds itself",
+    "justify-content": "layout inside the part, which each renderer builds itself; start in the vertical orientation, else centre",
+    "flex-grow": "sharing of a flex row; the other renderers lay the row out themselves",
+    "flex-basis": "sharing of a flex row; the other renderers lay the row out themselves"
+  },
+  "excluded": {
+    "-webkit-text-fill-color": "follows the text colour, and no part draws what it colours",
+    "-webkit-text-stroke-color": "follows the text colour, and no part draws what it colours",
+    "caret-color": "follows the text colour, and no part draws what it colours",
+    "column-rule-color": "follows the text colour, and no part draws what it colours",
+    "row-rule-color": "follows the text colour, and no part draws what it colours",
+    "text-decoration-color": "follows the text colour, and no part draws what it colours",
+    "text-emphasis-color": "follows the text colour, and no part draws what it colours",
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
+    "font-family": "the page's font, which the component inherits"
+  }
+}

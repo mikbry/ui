@@ -1,0 +1,50 @@
+{
+  "page": "tabs-specimens",
+  "rendered": false,
+  "specimen": "[data-specimen-variant=default][data-specimen-orientation=horizontal][data-specimen-selected=true][data-specimen-disabled=false][data-specimen-icon={icon}]",
+  "axes": {
+    "icon": [
+      "plain",
+      "inline-start",
+      "inline-end"
+    ]
+  },
+  "states": [
+    "rest"
+  ],
+  "parts": {
+    "tabs-icon/root": {
+      "selector": "{specimen} [data-slot=tabs-trigger] > svg",
+      "web": ".tabs-trigger[role=tab] > svg",
+      "target": {
+        "tag": "svg"
+      },
+      "keep": {
+        "width": "set on every icon by the trigger's rule, which a bare element in the trigger takes too",
+        "height": "set on every icon by the trigger's rule, which a bare element in the trigger takes too",
+        "flex-shrink": "set on every icon by the trigger's rule, which a bare element in the trigger takes too",
+        "pointer-events": "set on every icon by the trigger's rule, which a bare element in the trigger takes too"
+      }
+    }
+  },
+  "webOnly": {
+    "flex-shrink": "keeps the box from shrinking in a flex row; the other renderers give it a fixed size",
+    "pointer-events": "hit testing of the DOM; the other renderers hit test what they draw"
+  },
+  "excluded": {
+    "-webkit-text-fill-color": "follows the text colour, and no part draws what it colours",
+    "-webkit-text-stroke-color": "follows the text colour, and no part draws what it colours",
+    "caret-color": "follows the text colour, and no part draws what it colours",
+    "column-rule-color": "follows the text colour, and no part draws what it colours",
+    "row-rule-color": "follows the text colour, and no part draws what it colours",
+    "text-decoration-color": "follows the text colour, and no part draws what it colours",
+    "text-emphasis-color": "follows the text colour, and no part draws what it colours",
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
+    "fill": "the drawing's own attribute, not the component's style",
+    "stroke": "the drawing's own attribute, not the component's style",
+    "stroke-width": "the drawing's own attribute, not the component's style",
+    "stroke-linecap": "the drawing's own attribute, not the component's style",
+    "stroke-linejoin": "the drawing's own attribute, not the component's style"
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing"
+}
