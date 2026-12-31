@@ -146,6 +146,16 @@ pub trait LeafMeasure {
         self.measure_button(&button.label, button.variant, style, max_width_px)
     }
 
+    /// The size of an Input Group's action that its group draws its own way,
+    /// or `None` for the row's usual size.
+    fn input_group_action(
+        &self,
+        _tree: &mikui_runtime::AppTree,
+        _node: &mikui_runtime::Node,
+    ) -> Option<Measured> {
+        None
+    }
+
     /// How much narrower a node is for the border its Button Group takes from
     /// it. `0.0` for a renderer that draws no such border.
     fn joined_border(

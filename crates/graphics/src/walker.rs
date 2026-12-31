@@ -180,6 +180,8 @@ mod field_text_tests;
 mod hover_presentation_tests;
 #[cfg(test)]
 mod hover_underline_tests;
+#[cfg(test)]
+mod input_group_tests;
 pub(crate) mod preformatted;
 #[cfg(test)]
 mod scroll_x_tests;
@@ -1557,6 +1559,16 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         button_group::joined_border(tree, id, viewport_width)
     }
 
+    fn input_group_action(&self, tree: &AppTree, node: &mikui_runtime::Node) -> Option<Measured> {
+        let own = input_group::action_metrics(tree, node)?;
+        let NodeKind::Button(button) = &node.kind else {
+            return None;
+        };
+        let details = button.details.as_deref()?;
+        let parts = SizedButton::new(details, &button.label, &node.resolved, self, Some(own))?;
+        Some(Measured::new(parts.width, parts.metrics.height as f32))
+    }
+
     fn measure_button_node(
         &self,
         button: &mikui_runtime::ButtonProps,
@@ -1566,7 +1578,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         let Some(parts) = button
             .details
             .as_deref()
-            .and_then(|details| SizedButton::new(details, &button.label, style, self))
+            .and_then(|details| SizedButton::new(details, &button.label, style, self, None))
         else {
             return self.measure_button(&button.label, button.variant, style, max_width_px);
         };
@@ -2496,6 +2508,10 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
 
     fn joined_border(&self, tree: &AppTree, id: NodeId, viewport_width: f32) -> f32 {
         self.leaf.joined_border(tree, id, viewport_width)
+    }
+
+    fn input_group_action(&self, tree: &AppTree, node: &mikui_runtime::Node) -> Option<Measured> {
+        self.leaf.input_group_action(tree, node)
     }
 
     fn text_field_min_width(
@@ -9037,10 +9053,12 @@ impl SizedButton {
         label: &str,
         style: &ResolvedStyle,
         measure: &WgpuLeafMeasure<'_>,
+        own: Option<mikui_style::button::ButtonMetrics>,
     ) -> Option<Self> {
         let size = details.size.map(mikui_runtime::ButtonSize::as_str);
-        let metrics =
-            mikui_style::button::sized(size, details.has_adornments(), details.href.is_some())?;
+        let metrics = own.or_else(|| {
+            mikui_style::button::sized(size, details.has_adornments(), details.href.is_some())
+        })?;
         let label_width = if label.is_empty() {
             0.0
         } else {
@@ -9232,8 +9250,9 @@ fn render_button(
     let variant = map_button_variant(button.variant);
     let details = button.details.as_deref();
     let link = details.is_some_and(|details| details.href.is_some());
+    let own = input_group::action_metrics(ctx.tree, node);
     let mut sized = details
-        .and_then(|details| SizedButton::new(details, &button.label, &node.resolved, measure));
+        .and_then(|details| SizedButton::new(details, &button.label, &node.resolved, measure, own));
     if let Some((parts, icon)) = sized.as_mut().zip(
         ctx.tree
             .presentation::<mikui_style::element::ButtonIconSize>(node.id),
@@ -9273,6 +9292,10 @@ fn render_button(
             metrics.radius = metrics.group_radius;
         }
         style.corner_radius = metrics.radius_px(theme.tokens.spacing.radius_relaxed);
+        if own.is_some() {
+            style.corner_radius =
+                theme.tokens.spacing.radius_relaxed - input_group::ACTION_RADIUS_TRIM_PX;
+        }
         style.label_style.font_size_px = parts.metrics.font_size;
         style.label_style.line_height_px = parts.metrics.line_height_px();
     }

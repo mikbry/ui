@@ -62,15 +62,18 @@ pub(super) fn layout(
             NodeKind::Button(button) => {
                 let size = match square_side(tree, child, viewport).or_else(|| icon_side(button)) {
                     Some(side) => Size::new(side, side),
-                    None => {
-                        let label = measure.measure_text(
-                            &button.label,
-                            TextVariant::Label,
-                            &child.resolved,
-                            None,
-                        );
-                        Size::new(label.size.width + 16.0, 24.0)
-                    }
+                    None => measure.input_group_action(tree, child).map_or_else(
+                        || {
+                            let label = measure.measure_text(
+                                &button.label,
+                                TextVariant::Label,
+                                &child.resolved,
+                                None,
+                            );
+                            Size::new(label.size.width + 16.0, 24.0)
+                        },
+                        |own| own.size,
+                    ),
                 };
                 ComputedNode::leaf(size)
             }
