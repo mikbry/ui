@@ -1118,9 +1118,18 @@ impl Renderer {
                 instance.create_surface(window.clone()).ok()
             }))
         };
-        let scale = {
+        // Only Wayland needs the scale. On macOS and iOS winit waits for the
+        // main thread to answer, which may itself wait for this renderer.
+        let wayland = cfg!(all(
+            unix,
+            not(target_vendor = "apple"),
+            not(target_os = "android")
+        ));
+        let scale = if wayland {
             let window = window.clone();
             device_loss::Scale(Box::new(move || window.scale_factor()))
+        } else {
+            device_loss::Scale::any()
         };
         Self::from_surface(
             application,

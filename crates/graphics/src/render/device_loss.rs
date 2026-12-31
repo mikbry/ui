@@ -392,6 +392,9 @@ impl ApplicationRenderer {
             return window.size;
         }
         let largest = device.limits().max_texture_dimension_2d;
+        if window.size.0.max(window.size.1) <= largest {
+            return window.size;
+        }
         fitted_size(window.size, window.scale.now(), largest)
     }
 }
@@ -405,7 +408,7 @@ pub(super) fn fitted_size(size: (u32, u32), scale: f64, largest: u32) -> (u32, u
     if width.max(height) <= largest {
         return size;
     }
-    let whole = scale >= 1.0 && scale.fract() == 0.0;
+    let whole = scale >= 1.0 && scale.fract() == 0.0 && scale <= largest.into();
     let step = if whole { scale as u32 } else { 1 };
     let (width, height) = crate::types::clamped_physical_size(
         (width / step).into(),
@@ -416,12 +419,13 @@ pub(super) fn fitted_size(size: (u32, u32), scale: f64, largest: u32) -> (u32, u
     (width * step, height * step)
 }
 
-/// Reads a window's scale factor, which changes with its display.
+/// Reads a window's scale factor, which changes with its display. Called on
+/// the thread that resizes or draws, so it may not wait for another one.
 pub(super) struct Scale(pub(super) Box<dyn Fn() -> f64 + Send + Sync>);
 
 impl Scale {
     /// For a window system that takes a surface of any size.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(any(winit_shell, target_os = "macos")), allow(dead_code))]
     pub(super) fn any() -> Self {
         Self(Box::new(|| 1.0))
     }
@@ -433,7 +437,7 @@ impl Scale {
 
 impl fmt::Debug for Scale {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Scale({})", self.now())
+        f.write_str("Scale")
     }
 }
 

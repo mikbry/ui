@@ -594,8 +594,9 @@ the caller gives.
 
 A window with a side longer than the largest texture is drawn at a lower
 resolution, both axes by the same factor up to rounding, and the window system
-shows the picture. The sides are rounded to whole pixels, or to multiples of the
-window's scale where that is an integer, as Wayland requires of a buffer. macOS
+shows the picture. The sides are rounded to whole pixels, or on Linux to
+multiples of the window's scale where that is an integer, as Wayland requires of
+a buffer. macOS
 and Windows stretch the picture over the window; on Linux this is not verified.
 `SurfaceRenderer::size` stays the window's own size.
 

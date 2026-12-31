@@ -71,3 +71,9 @@ fn a_larger_window_with_scale_one_or_a_fraction_loses_no_pixel_to_steps() {
         assert_eq!(fitted_size((6000, 1000), scale, 4096), (4096, 683));
     }
 }
+
+#[test]
+fn a_scale_larger_than_the_largest_texture_gives_no_step() {
+    assert_eq!(fitted_size((6000, 1000), 4096.0, 4096), (4096, 4096));
+    assert_eq!(fitted_size((6000, 1000), 5000.0, 4096), (4096, 683));
+}
