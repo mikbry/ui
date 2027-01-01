@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use mikui_core::components::{Badge, BadgeVariant, ButtonIconPosition, Mikui, View};
+use mikui_core::components::{
+    Badge, BadgeVariant, ButtonIconPosition, Field, Mikui, TextField, View,
+};
 use mikui_runtime::animation::set_reduced_motion;
 use mikui_runtime::{NodeId, NodeKind};
 use mikui_style::element::{Foreground, Inheritable, Paint};
@@ -481,4 +483,43 @@ fn close(a: Color, b: Color) -> bool {
     [a.r - b.r, a.g - b.g, a.b - b.b, a.a - b.a]
         .into_iter()
         .all(|d| d.abs() < 1e-3)
+}
+
+#[test]
+fn a_label_badge_follows_its_field_as_the_label_does() {
+    let _lock = preference();
+    let destructive =
+        |page: &Page| recipe_color(Named::Token(Token::Destructive), &page.theme.tokens);
+    let field = |variant, disabled, invalid| {
+        let badge = Badge::new("Beta").variant(variant).nova();
+        let field = Field::new("Name", TextField::new("").id("name"))
+            .label_badge(badge)
+            .disabled(disabled)
+            .invalid(invalid);
+        Page::new(View::new().child(field))
+    };
+    for disabled in [false, true] {
+        let page = field(BadgeVariant::Secondary, disabled, false);
+        let shown = page.core.tree().declared_transform(page.badges()[0]);
+        let opacity = if disabled {
+            mikui_style::field::field().disabled_opacity
+        } else {
+            1.0
+        };
+        assert_eq!(
+            shown.map(|transform| transform.opacity),
+            Some(opacity),
+            "disabled {disabled}"
+        );
+    }
+    // Only a badge without a colour of its own takes the invalid field's.
+    for (variant, takes) in [
+        (BadgeVariant::Ghost, true),
+        (BadgeVariant::Secondary, false),
+    ] {
+        let mut page = field(variant, false, true);
+        let output = page.frame(0);
+        let colour = text(&output, "Beta").style.color;
+        assert_eq!(colour == destructive(&page), takes, "{variant:?}");
+    }
 }

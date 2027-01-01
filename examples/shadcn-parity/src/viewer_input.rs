@@ -1,13 +1,14 @@
 //! Shared compositions for the pinned Base UI Input examples.
 
 use mikui_core::components::{
-    field::FieldWidth, text_field::TextFieldKind, Badge, BadgeVariant, Button, ButtonGroup,
-    ButtonSize, Field, FieldGroup, Form, Icon, IconLabel, InputGroup, InputGroupAlign, Select,
-    SelectOption, TextField, View,
+    field::FieldWidth, text_field::TextFieldKind, BadgeVariant, Button, ButtonGroup, ButtonSize,
+    Field, FieldGroup, Form, Icon, IconLabel, InputGroup, InputGroupAlign, Select, SelectOption,
+    TextField, View,
 };
 use mikui_core::headless::ButtonVariant;
 
 use super::{
+    viewer_badge,
     viewer_button::button,
     viewer_icons::{document, INFO},
     viewer_rows::Rows,
@@ -155,7 +156,7 @@ fn badge() -> Field {
             TextFieldKind::Url,
         ),
     )
-    .label_badge(Badge::new("Beta").variant(BadgeVariant::Secondary))
+    .label_badge(viewer_badge::badge("Beta", BadgeVariant::Secondary))
     .width(FieldWidth::Xs)
 }
 

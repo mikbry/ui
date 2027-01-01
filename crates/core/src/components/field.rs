@@ -567,6 +567,7 @@ impl LowerToTree for Field {
             }
         });
         let mut adornment = self.label_adornment.take();
+        let mut badge_node = None;
         let mut lower_label = |tree: &mut AppTree,
                                parent|
          -> Result<Option<NodeId>, ClassParseError> {
@@ -575,7 +576,7 @@ impl LowerToTree for Field {
             }
             if !named {
                 if let Some(LabelAdornment::Badge(badge)) = &mut adornment {
-                    badge.lower_to_tree(tree, parent, registry)?;
+                    badge_node = Some(badge.lower_to_tree(tree, parent, registry)?);
                 }
                 return Ok(None);
             }
@@ -606,7 +607,7 @@ impl LowerToTree for Field {
                     );
                 }
                 LabelAdornment::Badge(badge) => {
-                    badge.lower_to_tree(tree, row, registry)?;
+                    badge_node = Some(badge.lower_to_tree(tree, row, registry)?);
                 }
                 LabelAdornment::Required => {}
             }
@@ -782,6 +783,10 @@ impl LowerToTree for Field {
             if disabled {
                 tree.declare_opacity(caption, style.disabled_opacity);
             }
+        }
+        // The reference's badge is in the label, and fades with it.
+        if let (true, Some(badge)) = (disabled, badge_node) {
+            tree.declare_opacity(badge, style.disabled_opacity);
         }
         if !self.errors.is_empty() {
             let error = view(tree, content, style.error, FieldSlot::Error)?;

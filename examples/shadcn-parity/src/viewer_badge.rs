@@ -11,7 +11,7 @@ use super::{
 use BadgeVariant::{Default, Destructive, Ghost, Outline, Secondary};
 use ButtonIconPosition::{End, Start};
 
-fn badge(label: &str, variant: BadgeVariant) -> Badge {
+pub(super) fn badge(label: &str, variant: BadgeVariant) -> Badge {
     Badge::new(label).variant(variant).nova()
 }
 
