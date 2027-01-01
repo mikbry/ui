@@ -161,7 +161,7 @@ async function reference(theme, variant, steps, shared, scale) {
       else await shared.finish(cdp);
       found.steps.push(read);
     }
-  }, scale);
+  }, { scale });
   return found;
 }
 

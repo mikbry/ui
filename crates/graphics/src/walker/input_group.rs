@@ -4,12 +4,52 @@ use super::*;
 use mikui_core::components::input_group::{editor_id, slot_parent};
 use mikui_core::components::view_input::EditorProjection;
 use mikui_runtime::{Node, TextFieldKind};
+use mikui_style::button::ButtonMetrics;
+use mikui_style::element::Inheritable;
 use mikui_style::input_group::{metrics as metrics_for, NOVA_CLASS};
 use mikui_text::bidi::{BaseDirection, BidiInfo};
 
 use crate::theme::TEXT_SM;
 
 pub(crate) const TIME_FIELD_PAD_TRIM_PX: f32 = 2.0;
+/// The row of a group gives every other action this height, as the DOM does.
+pub(super) const ACTION_HEIGHT_PX: f32 = 24.0;
+/// `px-1.5` of an `xs` action in a `nova` group.
+const ACTION_PAD_PX: u32 = 6;
+/// `size-3.5` of the icon beside its label.
+const ACTION_ICON_PX: u32 = 14;
+/// Its corners are the theme's radius less this.
+pub(super) const ACTION_RADIUS_TRIM_PX: f32 = 3.0;
+
+fn is_nova(group: &Node) -> bool {
+    group
+        .class
+        .raw()
+        .split_whitespace()
+        .any(|t| t == NOVA_CLASS)
+}
+
+/// The measures of an `xs` action in a `nova` group, which has the group's
+/// text and its own padding. `None` for any other node; a link keeps the
+/// Button's.
+pub(super) fn action_metrics(tree: &AppTree, node: &Node) -> Option<ButtonMetrics> {
+    let NodeKind::Button(button) = &node.kind else {
+        return None;
+    };
+    let details = button.details.as_deref()?;
+    let xs = details.size == Some(mikui_runtime::ButtonSize::Xs) && details.href.is_none();
+    if !xs || !is_nova(slot_parent(tree, node)?.0) {
+        return None;
+    }
+    let mut metrics = mikui_style::button::button("xs", false);
+    metrics.font_size = TEXT_SM.font_size_px;
+    metrics.line_height = Inheritable::Own(TEXT_SM.line_height_px);
+    metrics.icon = ACTION_ICON_PX;
+    metrics.padding = ACTION_PAD_PX;
+    // The side with the icon keeps the default size's padding.
+    metrics.icon_padding = mikui_style::button::button("default", false).icon_padding;
+    Some(metrics)
+}
 
 /// The input among the chips of a multiple Combobox.
 fn among_chips(tree: &AppTree, node: &Node) -> bool {
@@ -244,15 +284,26 @@ pub(crate) fn area_style(
     style
 }
 
+fn holds_invalid_button(tree: &AppTree, node: &Node) -> bool {
+    node.children.iter().any(|&id| {
+        tree.get(id).is_some_and(|child| match &child.kind {
+            NodeKind::Button(button) => super::button_invalid(tree, id, button),
+            _ => holds_invalid_button(tree, child),
+        })
+    })
+}
+
 pub(super) fn chrome(ctx: &mut WgpuRenderCtx<'_>, group: &Node, rect: Rect) -> Option<Color> {
     let editor = ctx.tree.get(editor_id(ctx.tree, group)?)?;
     let invalid = matches!(&editor.kind, NodeKind::TextField(f) if f.invalid);
+    // The group is invalid with any of its controls, and keeps its ring then.
+    let marked = invalid || holds_invalid_button(ctx.tree, group);
     let focused = ctx.tree.focused_text_field() == Some(editor.id);
     let (style, _) = resolve_text_field_style(
         ctx.theme,
         TextFieldStyleInput {
             resolved: &group.resolved,
-            invalid,
+            invalid: marked,
             disabled: false,
             focused,
             viewport_width: ctx.viewport_width,
@@ -262,12 +313,7 @@ pub(super) fn chrome(ctx: &mut WgpuRenderCtx<'_>, group: &Node, rect: Rect) -> O
         },
     );
     let spacing = &ctx.theme.tokens.spacing;
-    let nova = group
-        .class
-        .raw()
-        .split_whitespace()
-        .any(|t| t == NOVA_CLASS);
-    let default_radius = if nova {
+    let default_radius = if is_nova(group) {
         spacing.radius_relaxed
     } else {
         spacing.radius_card
@@ -286,13 +332,14 @@ pub(super) fn chrome(ctx: &mut WgpuRenderCtx<'_>, group: &Node, rect: Rect) -> O
             width: style.stroke_width,
         }),
     });
-    if focused {
-        let delta = if mikui_runtime::reduced_motion() {
+    if focused || marked {
+        // An invalid group has its ring already: only a new one fades in.
+        let delta = if marked || mikui_runtime::reduced_motion() {
             1.0
         } else {
             ctx.focus_ring_fade_delta
         };
-        editor_ring(ctx, rect, CornerRadii::all(radius), invalid, delta);
+        editor_ring(ctx, rect, CornerRadii::all(radius), marked, delta);
     }
     Some(composite_over(
         style.fill,

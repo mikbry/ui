@@ -2652,6 +2652,13 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
                 .collect();
             target.set_presentation(new_id, ElementAttributes(attributes));
         }
+    } else if let Some(NodeKind::Button(_)) = source.get(id).map(|node| &node.kind) {
+        let invalid = source
+            .presentation::<ElementAttributes>(id)
+            .and_then(|all| all.0.iter().find(|(name, _)| *name == "aria-invalid"));
+        if let Some(invalid) = invalid {
+            target.set_presentation(new_id, ElementAttributes(vec![invalid.clone()]));
+        }
     }
 }
 

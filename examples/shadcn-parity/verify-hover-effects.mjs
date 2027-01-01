@@ -76,7 +76,7 @@ const listed = new Map([
   ...[
     'code-block/markdown/Replay/dom', 'code-block/streaming/Replay/dom',
   ].map(key => [key, ["the reference puts this button outside the block, with its own ink; Mik/ui's is a header action on the muted header",
-    ['over bg', 'rest bg', 'rest color']]]),
+    ['over bg', 'rest bg']]]),
   ...[
     'code-block/rtl/Copy/canvas/light',
   ].map(key => [key, ["the block's header here is not the reference's surface at rest",

@@ -26,7 +26,7 @@
 //! `render_text_field`'s real one (the "two copies that can drift" bug class
 //! #577 exists to catch): every color below is resolved by calling the exact
 //! same `pub(crate)` functions those `render_*` functions now call too
-//! (`crate::walker::resolve_button_colors`, `resolve_card_colors`,
+//! (`crate::walker::button_colors`, `resolve_card_colors`,
 //! `resolve_text_color`, `resolve_text_field_style`,
 //! `view_ambient_foreground`/`view_ambient_background`).
 //!
@@ -115,7 +115,7 @@
 //! that whole layer over whatever the real target *already holds* — a
 //! fresh snapshot of actually-rendered pixels, taken at composite time, not
 //! `WgpuRenderCtx::current_background`. This builder, with no GPU pass to
-//! run, has no such snapshot to read — `resolve_button_colors` still
+//! run, has no such snapshot to read — `button_colors` still
 //! returns a dimmed-color prediction computed from `current_background`
 //! unconditionally (the formula the embedded/web path actually paints), which both this
 //! builder and the real native compositor's group-opacity step can
@@ -156,16 +156,18 @@ use mikui_layout::{compute_layout, LayoutResult, Size as LayoutSize};
 use mikui_runtime::snapshot::{
     KindSnapshot, LayoutBox, NodeSnapshot, ResolvedTheme, Rgba, TreeSnapshot,
 };
-use mikui_runtime::{AppTree, NodeId};
+use mikui_runtime::{AppTree, NodeId, NodeKind};
 
-use crate::components::BlendSpace;
+use crate::components::{disabled_dim, BlendSpace};
 use crate::theme::{ButtonSize, WgpuTheme};
 use crate::types::Color;
 use crate::walker::{
-    card_ambient_background, map_button_variant, resolve_button_colors, resolve_card_colors,
-    resolve_text_color, resolve_text_field_placeholder_color, resolve_text_field_style,
-    seed_ambient_background, seed_ambient_foreground, text_font_size_px, view_ambient_background,
-    view_ambient_foreground, ButtonColorInput, TextFieldStyleInput, WgpuLeafMeasure,
+    border_over_ring, button_colors, button_invalid, button_open, card_ambient_background,
+    field_foreground, map_button_variant, resolve_card_colors, resolve_text_color,
+    resolve_text_field_placeholder_color, resolve_text_field_style, seed_ambient_background,
+    seed_ambient_foreground, sized_invalid_border, sized_invalid_ring, solid_fill,
+    text_font_size_px, view_ambient_background, view_ambient_foreground, ButtonColorInput,
+    TextFieldStyleInput, WgpuLeafMeasure,
 };
 
 /// Opt-in live interaction state for [`conformance_snapshot`] (#589) — see
@@ -223,6 +225,7 @@ struct Ambient {
 /// (`clippy::too_many_arguments`) instead of threading six loose
 /// parameters through every level of recursion.
 struct VisitCtx<'a> {
+    tree: &'a AppTree,
     theme: &'a WgpuTheme,
     viewport_width: f32,
     layout: &'a LayoutResult,
@@ -256,6 +259,7 @@ pub fn conformance_snapshot(
 
     let mut snapshot = TreeSnapshot::of(tree);
     let ctx = VisitCtx {
+        tree,
         theme,
         viewport_width: measure.viewport_width,
         layout: &layout,
@@ -298,8 +302,16 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
     // is the one case this can't see).
     match &node.kind {
         KindSnapshot::View => {
-            ambient.foreground =
-                view_ambient_foreground(&node.resolved, ctx.theme, ambient.foreground);
+            ambient.foreground = if let Some(color) = ctx
+                .tree
+                .presentation::<mikui_style::element::Foreground>(node.id)
+            {
+                let color = crate::walker::preformatted::color(color.0, ctx.theme);
+                crate::theme::srgb_over(color, ambient.background)
+            } else {
+                let inherited = field_foreground(ctx.tree, node.id, ctx.theme, ambient.foreground);
+                view_ambient_foreground(&node.resolved, ctx.theme, inherited)
+            };
             ambient.background = view_ambient_background(
                 &node.resolved,
                 ctx.theme,
@@ -332,14 +344,29 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
             variant, disabled, ..
         } => {
             let theme_variant = map_button_variant(*variant);
-            // #533: `resolve_button_colors` also returns the button's
+            // #533: `button_colors` also returns the button's
             // undimmed "base" colors, for the real renderer's own native
             // offscreen-layer disabled path — this CPU-only, GPU-free
             // conformance snapshot has no layer compositor to run and
             // intentionally keeps reporting the dimmed formula
-            // unconditionally (see this module's own doc comment), so
-            // those three are discarded here.
-            let (style, fill, border, text, ..) = resolve_button_colors(
+            // unconditionally (see this module's own doc comment). Of the
+            // three, only the border's is read, for a sized button.
+            let sized = match ctx.tree.get(node.id).map(|node| &node.kind) {
+                Some(NodeKind::Button(button)) => button.details.as_deref().and_then(|d| {
+                    let size = d.size.map(mikui_runtime::ButtonSize::as_str);
+                    let link = d.href.is_some();
+                    mikui_style::button::sized(size, d.has_adornments(), link)
+                        .map(|_| (link, saved_foreground))
+                }),
+                _ => None,
+            };
+            let grouped = ctx.tree.get(node.id).is_some_and(|node| {
+                mikui_core::components::input_group::slot_parent(ctx.tree, node).is_some()
+            });
+            let open = button_open(ctx.tree, None, node.id);
+            let invalid = matches!(ctx.tree.get(node.id).map(|node| &node.kind),
+                Some(NodeKind::Button(button)) if button_invalid(ctx.tree, node.id, button));
+            let (style, fill, mut border, text, base_fill, base_stroke, _) = button_colors(
                 ctx.theme,
                 theme_variant,
                 ButtonSize::Default,
@@ -352,7 +379,52 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
                     backdrop: saved_background,
                     blend_space: ctx.interaction.blend_space,
                 },
+                grouped,
+                sized,
+                open,
+                invalid,
             );
+            // A sized button's fill stops inside a translucent border, so a
+            // disabled one is faded over the page alone.
+            if *disabled && sized.is_some() && base_stroke.a < 1.0 {
+                let space = ctx.interaction.blend_space;
+                border = disabled_dim(base_stroke, saved_background, saved_background, space);
+            }
+            // The border of an invalid button lies over its ring where the fill
+            // is opaque. A segment of a Button Group keeps its own.
+            let joined = ctx.tree.get(node.id).is_some_and(|node| {
+                node.parent
+                    .and_then(|id| ctx.tree.get(id))
+                    .is_some_and(|parent| {
+                        matches!(&parent.kind, NodeKind::View(view) if view.button_group.is_some())
+                            && parent.children.len() > 1
+                    })
+            });
+            let name = variant.as_str();
+            let link = sized.is_some_and(|(link, _)| link);
+            if invalid
+                && !grouped
+                && !joined
+                && solid_fill(
+                    ctx.theme,
+                    name,
+                    link,
+                    open,
+                    base_fill,
+                    saved_background,
+                    ctx.interaction.blend_space,
+                )
+            {
+                border = border_over_ring(
+                    sized_invalid_border(ctx.theme, name, link),
+                    sized_invalid_ring(ctx.theme, name, link),
+                    saved_background,
+                );
+                if *disabled {
+                    let space = ctx.interaction.blend_space;
+                    border = disabled_dim(border, saved_background, saved_background, space);
+                }
+            }
             node.theme = Some(ResolvedTheme {
                 fill: Some(to_rgba(fill)),
                 border: Some(to_rgba(border)),
@@ -602,6 +674,32 @@ mod tests {
             "a disabled Button's fill must be dimmed against the tracked ambient backdrop, \
              the same as render_button's own disabled_dim branch"
         );
+    }
+
+    #[test]
+    fn conformance_snapshot_has_the_border_a_dark_outline_button_is_painted_with() {
+        let (theme, text) = (WgpuTheme::dark(), BitmapTextSystem::new());
+        let size = LayoutSize::new(800.0, 600.0);
+        for disabled in [false, true] {
+            let button = Button::new("Go").size(mikui_core::components::ButtonSize::Sm);
+            let button = button.variant(mikui_runtime::ButtonVariant::Outline);
+            let app = Mikui::new().child(button.disabled(disabled));
+            let painted = crate::walker::test_walk_themed(&app, theme).scene;
+            let border = painted.primitives.iter().find_map(|p| match p {
+                crate::types::Primitive::Quad(quad) => quad.stroke.map(|s| to_rgba(s.color)),
+                _ => None,
+            });
+            let measure = headless_measure(&theme, &text);
+            let mut snapshot = conformance_snapshot(app.tree(), size, &measure, Default::default());
+            let mut reported = None;
+            snapshot.for_each_node_mut(&mut |node| {
+                if let KindSnapshot::Button { .. } = node.kind {
+                    reported = node.theme.and_then(|theme| theme.border);
+                }
+            });
+            assert!(border.is_some());
+            assert_eq!(reported, border, "disabled={disabled}");
+        }
     }
 
     #[test]

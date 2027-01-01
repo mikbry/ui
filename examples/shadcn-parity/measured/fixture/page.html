@@ -48,6 +48,15 @@
       .tag:focus-visible { outline: 1px solid var(--ink); box-shadow: 0 0 0 2px var(--ink); }
       .tag[aria-disabled] { pointer-events: none; }
       .tag[aria-disabled]:focus-visible { box-shadow: 0 0 0 3px var(--ink); }
+      .stack { display: flex; flex-direction: column; }
+      .tile { color: inherit; height: 20px; border: 1px solid var(--ink); border-radius: min(calc(var(--corner) * 0.5), 6px); }
+      .tile[data-tone=loud] { color: var(--wash); background: color-mix(in oklch, var(--wash), var(--ink) 20%);
+        background-clip: padding-box; font-weight: 600; text-decoration-line: underline; text-underline-offset: 3px; }
+      .tile[data-place=upper] { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+      .tile[data-place=lower] { border-top-left-radius: 0; border-top-right-radius: 0; border-top-width: 0;
+        position: relative; z-index: 2; }
+      .tile > .mark { display: block; width: 6px; height: 6px; border-radius: min(calc(var(--corner) * 0.5), 6px); }
+      .tile[data-tone=loud] > .mark { width: 10px; }
       @keyframes breathe { 40% { opacity: 0.3; animation-timing-function: linear; } }
     </style>
     <script>
@@ -142,5 +151,7 @@
       <button class="tag" id="tag-true-false" data-loose>Tag</button>
       <button class="tag" id="tag-true-true" data-loose aria-disabled="true">Tag</button>
     </div>
+    <div class="stack"><div class="tile" data-tone="plain" data-place="upper"><b class="mark"></b></div><div class="tile" data-tone="plain" data-place="lower"><b class="mark"></b></div></div>
+    <div class="stack"><div class="tile" data-tone="loud" data-place="upper"><b class="mark"></b></div><div class="tile" data-tone="loud" data-place="lower"><b class="mark"></b></div></div>
   </body>
 </html>

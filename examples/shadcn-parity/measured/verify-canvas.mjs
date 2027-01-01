@@ -10,7 +10,7 @@
 // class, all of which is one more hit rect of it: "surface" then says that the
 // view is what is checked, with the shapes that cover its box. "pointers" says
 // which of the two the pointer rests on, "points" where pixels are compared
-// (fractions of the box, then pixels from there) and "under" which other part's
+// (fractions of the box, then pixels from there; "at" of a point with "when") and "under" which other part's
 // fill lies behind the node where the axes say so.
 //
 // Compared: what the painter was given, with the measured values; a few pixels,
@@ -21,7 +21,7 @@ import { CANVAS_API, CANVAS_BACKDROP, CANVAS_STILL, trackMessagePaint } from '..
 import { evaluate, withPage } from '../measure-input-text.mjs';
 import { adapterKind } from '../viewer-results.mjs';
 import { PLACE, contentOf, targets } from './content.mjs';
-import { cellValues, drive, expand, fill, layers } from './measure.mjs';
+import { blockDrag, cellValues, drive, expand, fill, layers, lost } from './measure.mjs';
 import { parse } from './style.mjs';
 
 export { parse };
@@ -35,6 +35,8 @@ const PAINTED_OPACITY = 0.005;
 // How far, in 8 bits, a colour may be from what CSS shows.
 const PAINTED = 1;
 const PIXEL = 1;
+// How long the reference's page may take to stop changing.
+const STILL_MS = Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000);
 export const settle = 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))';
 
 // The canvas is either blended in linear light or drawn directly. Only the
@@ -55,9 +57,16 @@ export const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(Math.round(v
 // A software adapter blends in 8 bits of linear light. One step there is six
 // of the 255 near black, so half a step is what rounding can add.
 export const steps = (a, b) => Math.max(...a.map((v, i) => 255 * Math.abs(decode(v) - decode(b[i]))));
+// A software browser rounds twice where a group fades the reference: its opaque
+// border is up to 2 of the 255 from what its CSS says. Ours is then held to that
+// colour, which this computes, or gives nothing where no such border is drawn.
+export const fadedBorder = (style, colors, backdrop) => {
+  const opacity = Number(style.opacity), color = colors.get(wanted(style['border-top-color']));
+  return opacity < 1 && color?.[3] === 1 ? over([...color.slice(0, 3), opacity], backdrop) : undefined;
+};
 export const bytes = color => color.map(v => Math.round(v * 255)).join(' ');
 
-export const wanted = value => value?.token !== undefined || value?.factor !== undefined ? value.value : value;
+export const wanted = value => ['token', 'factor', 'mix'].some(name => value?.[name] !== undefined) ? value.value : value;
 export const shadows = value => value === 'none' ? [] : (Array.isArray(value) ? value : layers(value))
   .filter(l => [l.x, l.y, l.blur, l.spread].some(length => parseFloat(length) !== 0));
 
@@ -108,6 +117,18 @@ async function size(cdp, height = 2000) {
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
 }
 
+// Runs in the page: finishes the CSS transitions until it has none, and says how
+// many have run. A hover that arrives late starts one after the others.
+async function still(ms) {
+  for (const end = Date.now() + ms; ;) {
+    const running = document.getAnimations().filter(a => a instanceof CSSTransition);
+    if (!running.length) return window.transitionsRun;
+    if (Date.now() > end) throw new Error('the reference: its transitions never stopped');
+    for (const a of running) a.finish();
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  }
+}
+
 // Adds the reference's pixels and content of one state, by pointer and specimen.
 async function readReference(url, spec, instances, page, pointers, passes, state, read) {
   const root = Object.values(spec.parts)[0];
@@ -116,34 +137,42 @@ async function readReference(url, spec, instances, page, pointers, passes, state
     await evaluate(cdp, `document.fonts.ready.then(() => ${settle})`, { awaitPromise: true });
     [read.backdrop] = await evaluate(cdp, `(${parse})([getComputedStyle(document.body).backgroundColor])`);
     read.height = await evaluate(cdp, 'document.documentElement.scrollHeight');
+    await evaluate(cdp, `window.transitionsRun = 0;
+      document.addEventListener('transitionrun', () => window.transitionsRun++, true)`);
     for (let pass = 0; pass < passes(state); pass++) {
       const list = instances.filter(i => !i.unreachable(state) && !i.opens).map(instance => ({
         ...instance,
-        pointer: fill(pointers[pass].reference ?? spec.drive.pointer, { specimen: instance.specimen }),
-        focus: fill(spec.drive.focus, { specimen: instance.specimen }),
+        pointer: fill(pointers[pass].reference ?? spec.drive?.pointer ?? spec.verify.control, { specimen: instance.specimen }),
+        focus: fill(spec.drive?.focus ?? spec.verify.control, { specimen: instance.specimen }),
       }));
       const missed = await drive(cdp, evaluate, state, list, async (instance, holds) => {
         const key = `${state} ${pass} ${instance.id}`;
         const measured = spec.verify.surface ? fill(root.selector, { specimen: instance.specimen }) : instance.focus;
-        const box = await evaluate(cdp, `(() => {
-          for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
-          const box = document.querySelector(${JSON.stringify(measured)}).getBoundingClientRect();
-          return { x: box.x + scrollX, y: box.y + scrollY, width: box.width, height: box.height };
-        })()`);
         // A busy browser may not have drawn the state yet, or have lost it.
         await evaluate(cdp, settle, { awaitPromise: true });
-        const held = () => evaluate(cdp, `(${JSON.stringify(holds)}).forEach(([selector, state, expected]) => {
-          if (document.querySelector(selector).matches(state) !== expected) {
-            throw new Error('the reference: ' + selector + ' is' + (expected ? ' not ' : ' ') + state);
-          }
+        const held = () => evaluate(cdp, `(${JSON.stringify(holds)}).forEach(([selector, state, expected, point]) => {
+          const element = document.querySelector(selector);
+          if (element.matches(state) !== expected) throw (${lost})(element, 'the reference: ' + selector, state, expected, point);
         })`);
-        await held();
-        const pixels = await screenshot(cdp, box, instance.spots);
-        await held();
-        read.pixels.set(key, pixels);
-        if (spec.verify.content) {
-          read.content.set(key, await contentOf(cdp, evaluate, fill(root.selector, { specimen: instance.specimen }),
-            targets(spec, instance.specimen, 'reference'), page.dir !== 'ltr'));
+        // Read again if a transition started meanwhile, however short.
+        for (const end = Date.now() + STILL_MS; ;) {
+          await held();
+          const run = await evaluate(cdp, `(${still})(${end - Date.now()})`, { awaitPromise: true });
+          const box = await evaluate(cdp, `(() => {
+            const box = document.querySelector(${JSON.stringify(measured)}).getBoundingClientRect();
+            return { x: box.x + scrollX, y: box.y + scrollY, width: box.width, height: box.height };
+          })()`);
+          const pixels = await screenshot(cdp, box, instance.spots);
+          const content = spec.verify.content && await contentOf(cdp, evaluate,
+            fill(root.selector, { specimen: instance.specimen }),
+            targets(spec, instance.specimen, 'reference'), page.dir !== 'ltr');
+          await held();
+          if (await evaluate(cdp, `${settle}.then(() => window.transitionsRun === ${run})`, { awaitPromise: true })) {
+            read.pixels.set(key, pixels);
+            if (content) read.content.set(key, content);
+            break;
+          }
+          if (Date.now() > end) throw new Error(`${url}: ${key}: the reference's transitions never stopped`);
         }
       });
       if (missed.length) throw new Error(`${url}: ${state} never reached ${missed[0].id}`);
@@ -162,8 +191,13 @@ async function tab(cdp) {
 // Drives the canvas through `states` and calls `read` with each instance and
 // its node's report while the state holds.
 async function driveCanvas(cdp, states, instances, report, missing, pointers) {
+  let doing = 'at first';
   const nodes = async () => {
-    await evaluate(cdp, CANVAS_STILL, { awaitPromise: true });
+    try {
+      await evaluate(cdp, CANVAS_STILL, { awaitPromise: true });
+    } catch (error) {
+      throw new Error(`${await evaluate(cdp, 'location.href')} ${doing}: ${error.message}`);
+    }
     return new Map((await report()).map(node => [node.props.id, node]));
   };
   const origin = await evaluate(cdp, `(() => {
@@ -188,8 +222,11 @@ async function driveCanvas(cdp, states, instances, report, missing, pointers) {
     await mouse(cdp, 'mousePressed', corner, { button: 'left', buttons: 1, clickCount: 1 });
     await mouse(cdp, 'mouseReleased', corner, { button: 'left', clickCount: 1 });
   };
+  // The canvas page lays links over the canvas.
+  await blockDrag(cdp, evaluate);
   return async read => {
     for (const { state, hover, focus, pressed, pass } of states) {
+      doing = `${state} ${pass}`;
       const reachable = found.filter(instance => !instance.unreachable(state));
       if (!focus) {
         await blur();
@@ -224,6 +261,7 @@ async function driveCanvas(cdp, states, instances, report, missing, pointers) {
         for (const instance of left.values()) missing(instance, `never focused in ${state}`);
         // A disabled control takes no focus.
         for (let step = 0; step <= found.length; step++) {
+          doing = `${state} ${pass}, Tab ${step} after the last control`;
           await tab(cdp);
           const focused = [...(await nodes()).values()].find(node => node.focused);
           if (focused?.props.disabled) missing({ id: focused.props.id, key: () => focused.props.id }, 'focused while disabled');
@@ -421,22 +459,29 @@ function compareContent(differ, spec, want, node, texts, mirrored, axis, under) 
     }
     const ink = ours.color.slice(0, 3).map(v => Math.round(v * 255));
     // A faded text may carry its opacity in its colour's alpha, or be blended
-    // beforehand with what lies under it: its colour then says both.
+    // beforehand with what lies under it: its colour then says both. With the
+    // opacity in the alpha it lies on the faded fill, so its colour is moved
+    // by what the fill lost.
     const [wanted, seen] = [theirs.opacity * theirs.color[3] / 255, ours.opacity * ours.color[3]];
     const blended = wanted < 1 && seen === 1 && under;
     const expected = blended
       ? over([...over(theirs.color.map((v, i) => i < 3 ? v / 255 : theirs.color[3] / 255), under.fill), theirs.opacity], under.page)
         .map(v => Math.round(v * 255))
-      : theirs.color;
+      : ours.color[3] < 1 && under
+        ? theirs.color.slice(0, 3).map((v, i) => Math.round(v - (1 - theirs.opacity)
+          * 255 * (under.fill[i] - under.page[i])))
+        : theirs.color;
     if (ink.some((v, i) => Math.abs(expected[i] - v) > PAINTED)) differ(part, 'colour', expected, ink);
     if (!blended && !(Math.abs(wanted - seen) <= PAINTED_OPACITY)) differ(part, 'opacity', wanted, seen);
   }
   return compared;
 }
 
-async function readCanvas(url, mode, spec, instances, page, state, reference, tally, differ, colors, pointers, passes) {
+// "hooks", of a "canvasCheck" module, replace how nodes are reported and
+// compared, what content an instance has, and how high the window is.
+async function readCanvas(url, mode, spec, instances, page, state, reference, tally, differ, colors, pointers, passes, hooks) {
   await withPage(url, async cdp => {
-    await size(cdp, Math.max(2000, Math.ceil(reference.height) + 200));
+    await size(cdp, hooks.height ?? Math.max(2000, Math.ceil(reference.height) + 200));
     await cdp.send('Page.enable');
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
       source: `if (navigator.gpu) { ${CANVAS_BACKDROP}; (${trackMessagePaint})(); }`,
@@ -456,6 +501,7 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
     const run = body => evaluate(cdp, `(async () => { const api = ${CANVAS_API}; ${body} })()`, { awaitPromise: true });
     // Each control, with the view around it that has the class.
     const report = async () => {
+      if (hooks.report) return hooks.report(run);
       const controls = await run('return JSON.parse(api.debug_painted_shapes());');
       const views = spec.verify.views
         ? await run(`return JSON.parse(api.debug_painted_views(${JSON.stringify(spec.verify.views)}));`) : [];
@@ -499,16 +545,21 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
         if (found !== 1) at(root, 'hit rects of all the view', 1, found);
         if (!spec.verify.surface) painted = { ...node, hits: node.hits.filter(hit => !whole(hit)) };
       }
-      compareReport(at, spec, cells, painted, { backdrop, mode, colors });
+      (hooks.compare ?? compareReport)(at, spec, cells, painted,
+        { backdrop, mode, colors, axis: instance.axis, mirrored: page.dir !== 'ltr' });
       tally.cells[mode.name].add(`${key} ${pass}`);
       if (instance.opens) return;
       if (spec.verify.content) {
-        const texts = await run('return JSON.parse(api.debug_texts());');
-        tally.content += compareContent(at, spec, reference.content.get(`${state} ${pass} ${instance.id}`), node,
-          texts, page.dir !== 'ltr', instance.axis,
+        let texts = await run('return JSON.parse(api.debug_texts());');
+        const want = reference.content.get(`${state} ${pass} ${instance.id}`);
+        const content = hooks.content?.(spec.verify.content, instance.axis) ?? spec.verify.content;
+        if (hooks.texts) texts = hooks.texts(texts, node, want);
+        tally.elements += Object.keys(content).length;
+        tally.content += compareContent(at, { ...spec, verify: { ...spec.verify, content } }, want,
+          hooks.frame?.(node, cells) ?? node, texts, page.dir !== 'ltr', instance.axis,
           { page: backdrop, fill: over(colors.get(wanted(cells[root].style['background-color'])), backdrop) });
       }
-      const first = spec.verify.surface ? node.box : node.shapes[0]?.rect;
+      const first = hooks.frame?.(node, cells).box ?? (spec.verify.surface ? node.box : node.shapes[0]?.rect);
       if (!first) return at(root, 'shape', 'one', 'none');
       const [x, y, width, height] = first;
       const box = { x: origin.x + x, y: origin.y + y, width, height };
@@ -523,6 +574,8 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
         const difference = apart(color, found[name]);
         tally.pixels++;
         tally.largest[name] = Math.max(tally.largest[name] ?? 0, difference);
+        const css = rounds && name === 'the border' && fadedBorder(cells[root].style, colors, backdrop);
+        if (css && apart(css, color) <= 2 && apart(css, found[name]) <= PIXEL) continue;
         if (difference > PIXEL && !(rounds && mode.linear && steps(color, found[name]) <= 0.5)) at(Object.keys(spec.parts)[0], `pixel ${name}`, bytes(color), bytes(found[name]));
       }
     });
@@ -531,7 +584,7 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
 
 // The tasks that check one theme and direction, and what to add up after them.
 // "beneath" holds the cells of the part that lies under a node, by their key.
-export function canvasPage({ origin, system, spec, data, page, beneath, report }) {
+export function canvasPage({ origin, system, spec, data, page, beneath, report, hooks = {} }) {
   const pointers = spec.verify.pointers ?? [{}];
   const passes = state => /hover|pressed/.test(state) ? pointers.length : 1;
   const skipped = values => Object.entries(spec.verify.skip ?? {}).some(([axis, value]) => values[axis] === value);
@@ -542,7 +595,7 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report }
   const ids = Object.keys(spec.parts);
   const tally = {
     cells: Object.fromEntries(MODES.map(mode => [mode.name, new Set()])),
-    reads: 0, plain: 0, pixels: 0, content: 0, largest: {},
+    reads: 0, plain: 0, pixels: 0, content: 0, elements: 0, largest: {},
   };
   const differ = (part, cell, property, expected, found) => report({ component: data.component, part, cell }, 'webgpu', property, expected, found);
   const reachable = axis => page.cells.some(cell => cell.axis === axis && !cell.unreachable);
@@ -569,8 +622,11 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report }
       unreachable: state => cellOf(state).unreachable || unhovered({ ...axis, state }),
       key,
       cell: (id, state) => parts[id].get(stored(state)),
+      // A point may be for some instances only: "when" names their axes.
       spots: spec.verify.points
-        ? Object.fromEntries(Object.entries(spec.verify.points).map(([name, at]) => [name, placed(rest[0].box, at)]))
+        ? Object.fromEntries(Object.entries(spec.verify.points)
+          .filter(([, point]) => Object.entries(point.when ?? {}).every(([name, value]) => axis[name] === value))
+          .map(([name, point]) => [name, placed(rest[0].box, Array.isArray(point) ? point : point.at)]))
         // The second part is the child of the first.
         : points(rest[0].box, rest[1].box),
     };
@@ -597,9 +653,9 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report }
     }, { coldStart: true });
   };
   const tasks = MODES.flatMap(mode => page.states.map(state => () => readCanvas(
-    `${origin}/webgpu.html${query}${mode.query}`, mode, spec,
+    `${origin}/webgpu.html${query}${hooks.query ?? ''}${mode.query}`, mode, spec,
     instances.filter(instance => mode.only?.(instance.axis) ?? true), page, state, reference, tally, differ,
-    colors, pointers, passes)));
+    colors, pointers, passes, hooks)));
   // Measured data that nothing was compared with is not checked by anything.
   const after = () => {
     for (const mode of MODES) {
@@ -619,8 +675,7 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report }
     }
     const expected = tally.plain * Object.keys(instances[0].spots).length;
     if (tally.pixels !== expected) differ(ids[0], `${page.theme} ${page.dir}`, 'pixels', expected, tally.pixels);
-    const elements = tally.plain * Object.keys(spec.verify.content ?? {}).length;
-    if (tally.content !== elements) differ(ids[0], `${page.theme} ${page.dir}`, 'elements', elements, tally.content);
+    if (tally.content !== tally.elements) differ(ids[0], `${page.theme} ${page.dir}`, 'elements', tally.elements, tally.content);
     return tally;
   };
   return { before: [parseColors, ...readers], tasks, after };

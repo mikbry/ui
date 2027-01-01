@@ -191,7 +191,7 @@ pub(super) fn report(app: &CanvasApp, primitives: &[Primitive], linear: bool) ->
                 "list": part(layout.node)?,
                 "triggers": triggers,
                 "panel": panel,
-                "shapes": painted_shapes(primitives, bounds),
+                "shapes": painted_shapes(primitives, bounds, false),
                 "shadows": shadows(primitives, bounds.expand(PAINT_REACH)),
             }))
         })

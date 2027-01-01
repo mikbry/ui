@@ -2,8 +2,8 @@
 // `run-checks.mjs`. CI spreads them over `PARTS` jobs by their measured time.
 // `checks.test.mjs` holds this list against the scripts on disk and `ci.yml`.
 
-/** The number of CI jobs: `shadcn-parity-browser` in `ci.yml` has this matrix. */
-export const PARTS = 8;
+/** The number of CI jobs, each under 30 minutes of expected time: `shadcn-parity-browser` in `ci.yml` has this matrix. */
+export const PARTS = 10;
 
 /** The planned time of an entry that was never measured. */
 export const DEFAULT_SECONDS = 120;
@@ -45,14 +45,43 @@ export function comparisonGroup(argv) {
   return argv[0];
 }
 
+// An entry for each of the `count` slices of a part that takes too long whole.
+const sliced = (part, count) => Object.fromEntries(Array.from({ length: count },
+  (_, i) => [`motion-${part}-${i + 1}`, [`${part}:${i + 1}/${count}`]]));
+
+/** The parts of `verify-motion.mjs` that each of its entries runs. */
+export const MOTION_PARTS = {
+  motion: ['switch', 'switch-focus', 'switch-rtl', 'switch-dark', 'trigger', 'still'],
+  'motion-list': ['list-below', 'list-above', 'list-below-direct', 'list-above-direct', 'slider', 'slider-dark'],
+  'motion-tabs': ['tabs'],
+  'motion-button': ['button', 'button-link', 'button-ring-dark'],
+  'motion-button-dark': ['button-dark', 'button-still'],
+  'motion-button-focus': ['button-focus', 'button-focus-dark'],
+  ...sliced('input-group', 3),
+  ...sliced('input-group-dark', 3),
+  ...sliced('input-group-rtl', 3),
+  ...sliced('button-group', 2),
+  ...sliced('button-group-dark', 2),
+  ...sliced('button-group-rtl', 2),
+  ...sliced('button-group-dark-direct', 2),
+};
+
+/** The themes and directions of `verify-button-mix.mjs`. */
+export const BUTTON_MIX = [['light', 'ltr'], ['light', 'rtl'], ['dark', 'ltr'], ['dark', 'rtl']];
+/** Each of them is this many entries: together they take too long for one. */
+export const BUTTON_MIX_SLICES = 2;
+
 // `script` is relative to this folder; a `.test.mjs` file runs with `node --test`.
 const check = (name, seconds, env = 'webgpu', script = `verify-${name}.mjs`, args = []) => ({ name, script, args, env, seconds });
 // One entry per component: all of them take about 3 minutes.
 const panels = (name, seconds) => check(`panel-placement-${name}`, seconds, 'webgpu-pointer', 'verify-panel-placement.mjs', [name]);
 const scroller = (name, seconds, ...args) => check(`message-scroller-${name}`, seconds, 'webgpu', 'verify-message-scroller.mjs', args);
 
-// `seconds` is the slowest of several CI runs; a run prints the times again
-// in its job summary.
+// The reference shows a thumb's ring and a hover only with a pointing device.
+const motion = (name, seconds) => check(name, seconds, 'webgpu-pointer', 'verify-motion.mjs', MOTION_PARTS[name]);
+
+// `seconds` is the slowest of several CI runs, or where an entry says so the time
+// expected there; a run prints the times in its job summary.
 export const CHECKS = [
   check('viewer-tests', 19, 'viewer', 'viewer.test.mjs'),
   check('viewer-results-tests', 11, 'viewer', 'viewer-results.test.mjs'),
@@ -82,7 +111,16 @@ export const CHECKS = [
   check('avatar', 12),
   check('breadcrumb', 11),
   check('bubble', 9),
-  check('button-canvas', 16),
+  check('button-canvas', 24),
+  // The reference shows a hover only to a pointer. Expected in CI, from the
+  // times of a developer machine.
+  ...BUTTON_MIX.flatMap(([theme, dir]) => Array.from({ length: BUTTON_MIX_SLICES }, (_, i) => check(
+    `button-mix-${theme}-${dir}-${i + 1}`, i ? 200 : 300, 'webgpu-pointer', 'verify-button-mix.mjs',
+    [theme, dir, `${i + 1}/${BUTTON_MIX_SLICES}`]))),
+  // Expected in CI, from the time of a developer machine.
+  check('button-group-places', 110),
+  // It hovers and presses: a mouse, and no GPU.
+  check('button-disabled-pointer', 13, 'viewer'),
   // Measured on a developer machine: real input methods and keys through DevTools.
   check('canvas-text-input', 18),
   // Measured on a developer machine: the waits between attempts are real time.
@@ -101,7 +139,7 @@ export const CHECKS = [
   check('command', 8),
   check('context-menu', 28),
   check('data-table', 14),
-  check('date-picker', 8),
+  check('date-picker', 20),
   check('dialog', 8),
   check('dialog-parity', 189),
   check('viewer-overlays', 54),
@@ -137,8 +175,17 @@ export const CHECKS = [
   scroller('motion-gpu', 109, 'gpu', '--motion'),
   // `ink` on the dark theme is run by hand: README.
   check('invalid', 120, 'webgpu', 'verify-invalid.mjs', ['edges', 'colours', 'ink', 'light']),
-  // The reference shows a thumb's ring on hover only with a pointing device.
-  check('motion', 134, 'webgpu-pointer'),
+  // The CI time of the two as one, shared out by a developer machine's times.
+  motion('motion', 230),
+  motion('motion-list', 360),
+  // Expected in CI, as the others.
+  motion('motion-tabs', 180),
+  // Expected in CI, from a developer machine's times; `-focus` as CI measured it.
+  motion('motion-button', 350),
+  motion('motion-button-dark', 340),
+  motion('motion-button-focus', 384),
+  // The slices of the two groups, expected in the same way.
+  ...Object.keys(MOTION_PARTS).filter(name => /-group.*-\d$/.test(name)).map(name => motion(name, 220)),
   check('native-select', 34),
   check('navigation-menu', 52),
   check('pagination', 29),

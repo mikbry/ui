@@ -607,7 +607,7 @@ pub fn cursor_for_hit(
     };
     let node_kind = tree.get(hit.node).map(|node| &node.kind);
     if matches!(node_kind, Some(NodeKind::Button(button)) if button.details.as_ref().is_some_and(|d| d.href.is_none()
-        && mikui_style::button::sized(d.size.map(mikui_runtime::ButtonSize::as_str), d.has_adornments()).is_some()))
+        && mikui_style::button::sized(d.size.map(mikui_runtime::ButtonSize::as_str), d.has_adornments(), false).is_some()))
     {
         return PointerCursor::Default;
     }
@@ -1082,7 +1082,7 @@ pub fn text_field_caret_hit(
     let field_rect = hit_entries
         .iter()
         .find(|entry| entry.node == node_id)
-        .map(|entry| entry.rect)?;
+        .map(HitTestEntry::value_box)?;
     let style = crate::walker::input_group::editor_style(
         tree,
         node,
@@ -1124,7 +1124,7 @@ pub fn text_field_word_click_hit(
     let field_rect = hit_entries
         .iter()
         .find(|entry| entry.node == node_id)
-        .map(|entry| entry.rect)?;
+        .map(HitTestEntry::value_box)?;
     let style = crate::walker::input_group::editor_style(
         tree,
         node,

@@ -658,12 +658,16 @@ mod device_loss;
 pub(crate) use device_loss::{report, LostHandler};
 #[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]
 mod device_loss_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod gpu_limits_tests;
 #[cfg(all(test, feature = "gpu-tests"))]
 mod scrim_gpu;
 #[cfg(not(target_arch = "wasm32"))]
 mod shared;
 #[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]
 mod shared_state_tests;
+#[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]
+mod small_gpu_tests;
 
 /// Textured-quad pipeline behind `Primitive::Image` (#196): the pipeline/
 /// shader builders, the vertex-mapping math, and [`image::ImageTextures`]
@@ -1114,12 +1118,25 @@ impl Renderer {
                 instance.create_surface(window.clone()).ok()
             }))
         };
+        // Only Wayland needs the scale. On macOS and iOS winit waits for the
+        // main thread to answer, which may itself wait for this renderer.
+        let wayland = cfg!(all(
+            unix,
+            not(target_vendor = "apple"),
+            not(target_os = "android")
+        ));
+        let scale = if wayland {
+            let window = window.clone();
+            device_loss::Scale(Box::new(move || window.scale_factor()))
+        } else {
+            device_loss::Scale::any()
+        };
         Self::from_surface(
             application,
             window,
             instance,
             surface,
-            Kept::new((width, height), transparent),
+            Kept::new((width, height), scale, transparent),
             Some(remake),
         )
         .await
@@ -1171,7 +1188,7 @@ impl<'window> AppKitRenderer<'window> {
             })
         }
         .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
-        let mut kept = Kept::new((width, height), false);
+        let mut kept = Kept::new((width, height), device_loss::Scale::any(), false);
         kept.bounded_drawables = true;
         // AppKit keeps its surface across devices: nothing remakes it.
         pollster::block_on(Self::from_surface(
@@ -1360,14 +1377,17 @@ impl<'window, W> SurfaceRenderer<'window, W> {
         }
     }
 
-    /// Current surface size in physical pixels.
+    /// The window's size in physical pixels, as last given. The surface is
+    /// smaller where a side is longer than the device's largest texture.
     pub fn size(&self) -> (u32, u32) {
         self.kept.size
     }
 
     /// Reconfigure the surface (and the MSAA color attachment when
     /// applicable) for a new window size. No-op on `0×N` or `N×0` — wgpu
-    /// refuses those.
+    /// refuses those. A window larger than the device's largest texture is
+    /// drawn at a lower resolution, both sides by the same factor up to
+    /// rounding.
     pub fn resize(&mut self, width: u32, height: u32) {
         let Some((width, height)) = clamp_resize(width, height) else {
             return;
@@ -1376,6 +1396,7 @@ impl<'window, W> SurfaceRenderer<'window, W> {
         let Some(bound) = self.bound.as_mut().filter(|bound| !bound.present.probe()) else {
             return;
         };
+        let (width, height) = self.application.fit_window(&bound.frame.device, &self.kept);
         bound.config.width = width;
         bound.config.height = height;
         // The surface first: a size it refuses may not fit the targets either.
@@ -1549,13 +1570,13 @@ fn surface_frame(
     present: &Present,
     surface: &wgpu::Surface<'_>,
     kept: &Kept,
+    (width, height): (u32, u32),
 ) -> Result<(wgpu::SurfaceConfiguration, NativeFrame), MikuiError> {
     let Present {
         adapter,
         gpu: shared,
         ..
     } = present;
-    let (width, height) = kept.size;
     let transparent = kept.asked_transparent;
     let capabilities = surface.get_capabilities(adapter);
     let default_format = capabilities
@@ -3921,16 +3942,71 @@ fn enable_drawable_timeout(surface: &wgpu::Surface<'_>) {
         .setAllowsNextDrawableTimeout(true);
 }
 
-/// Shared `DeviceDescriptor` for the windowed [`Renderer`] and the surfaceless
-/// `offscreen::OffscreenRenderer`. Both request the same default-limits,
-/// no-extra-features device; factoring it here keeps the reusable device work
-/// out of the window-bound path without changing its behavior (#106).
+/// The limits to ask a device for: wgpu's defaults, lowered where the adapter
+/// offers less. Never more than the defaults.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn device_descriptor() -> wgpu::DeviceDescriptor<'static> {
+fn limits_to_ask(adapter: &wgpu::Limits) -> wgpu::Limits {
+    wgpu::Limits::default().or_worse_values_from(adapter)
+}
+
+/// [`limits_to_ask`] for `adapter`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn device_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
+    let limits = adapter.limits();
+    #[cfg(test)]
+    let limits = limit_cap::apply(limits);
+    limits_to_ask(&limits)
+}
+
+/// Lets a test read the limits of a smaller GPU from an adapter, on its own
+/// thread.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(super) mod limit_cap {
+    use std::cell::Cell;
+
+    thread_local! {
+        static CAPPED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Ends the cap when dropped.
+    pub(crate) struct Capped(());
+
+    impl Drop for Capped {
+        fn drop(&mut self) {
+            CAPPED.set(false);
+        }
+    }
+
+    /// 4 colour attachments, 15 inter-stage variables and 4096 px textures, as
+    /// a Raspberry Pi 4 has them.
+    #[cfg_attr(not(feature = "gpu-tests"), allow(dead_code))]
+    pub(crate) fn small_gpu() -> Capped {
+        CAPPED.set(true);
+        Capped(())
+    }
+
+    pub(super) fn apply(mut limits: wgpu::Limits) -> wgpu::Limits {
+        if CAPPED.get() {
+            limits.max_color_attachments = limits.max_color_attachments.min(4);
+            limits.max_inter_stage_shader_variables =
+                limits.max_inter_stage_shader_variables.min(15);
+            limits.max_texture_dimension_1d = limits.max_texture_dimension_1d.min(4096);
+            limits.max_texture_dimension_2d = limits.max_texture_dimension_2d.min(4096);
+        }
+        limits
+    }
+}
+
+/// Shared `DeviceDescriptor` of window devices and of
+/// `offscreen::OffscreenRenderer`: no extra features, and the limits given,
+/// which are [`device_limits`] unless a caller of the offscreen renderer chose
+/// its own.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn device_descriptor(required_limits: wgpu::Limits) -> wgpu::DeviceDescriptor<'static> {
     wgpu::DeviceDescriptor {
         label: Some("mikui-graphics Device"),
         required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
+        required_limits,
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,
         trace: wgpu::Trace::Off,

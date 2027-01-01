@@ -128,16 +128,25 @@ impl Window {
 
     pub(super) fn encode(&mut self, fonts: &Fonts) -> (wgpu::CommandBuffer, wgpu::Texture) {
         let (width, height) = self.size;
+        self.encode_scene(fonts, &scene(width, height), self.size)
+    }
+
+    /// Encode `scene` into a new target of `size`, the frame's own size.
+    pub(super) fn encode_scene(
+        &mut self,
+        fonts: &Fonts,
+        scene: &Scene,
+        size: (u32, u32),
+    ) -> (wgpu::CommandBuffer, wgpu::Texture) {
         let target = texture(
             &self.frame.device,
             self.format,
-            self.size,
+            size,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         );
-        let scene = scene(width, height);
         validate_layer_primitives(&scene.primitives).unwrap();
         let commands = self.frame.encode(
-            &scene,
+            scene,
             &fonts.system,
             &target.create_view(&Default::default()),
         );

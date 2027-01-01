@@ -337,7 +337,7 @@ impl LowerToTree for Command {
                 .disabled(item.disabled || (nova && disabled));
             if nova {
                 button = button
-                    .class("command-option w-full justify-start")
+                    .class("command-option w-full justify-start font-normal")
                     .size(super::ButtonSize::Default);
                 if let Some(icon) = item.icon {
                     button = button.icon(super::ButtonIconPosition::Start, icon);

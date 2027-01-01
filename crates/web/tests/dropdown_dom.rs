@@ -6,7 +6,7 @@ use mikui_web::{
     DEFAULT_COMPONENT_CSS,
 };
 use std::{cell::Cell, rc::Rc};
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{prelude::wasm_bindgen, JsCast};
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 use web_sys::{Document, Element, HtmlElement};
 
@@ -107,9 +107,11 @@ fn destructive_variant_is_item_metadata_and_uses_production_styles() {
 }
 
 #[wasm_bindgen_test]
-fn grouped_trigger_joins_the_correct_edges_in_ltr_rtl_and_vertical_groups() {
+async fn grouped_trigger_joins_the_correct_edges_in_ltr_rtl_and_vertical_groups() {
     let document = document();
     let host = document.create_element("div").unwrap();
+    // A sized Button's look is scoped to a tree's root.
+    host.set_attribute("data-mikui-root", "").unwrap();
     let stylesheet = document.create_element("style").unwrap();
     stylesheet.set_text_content(Some(DEFAULT_COMPONENT_CSS));
     host.append_child(&stylesheet).unwrap();
@@ -139,12 +141,14 @@ fn grouped_trigger_joins_the_correct_edges_in_ltr_rtl_and_vertical_groups() {
     assert_eq!(style(&trigger, "border-left-width"), "0px");
 
     group.set_attribute("dir", "rtl").unwrap();
+    ended(&group).await;
     assert_eq!(style(&trigger, "border-top-right-radius"), "0px");
     assert_ne!(style(&trigger, "border-top-left-radius"), "0px");
     assert_eq!(style(&leading, "border-top-left-radius"), "0px");
     assert_eq!(style(&trigger, "border-right-width"), "0px");
 
     group.set_attribute("data-orientation", "vertical").unwrap();
+    ended(&group).await;
     assert_eq!(style(&trigger, "border-top-left-radius"), "0px");
     assert_ne!(style(&trigger, "border-bottom-left-radius"), "0px");
     assert_eq!(style(&leading, "border-bottom-left-radius"), "0px");
@@ -152,6 +156,14 @@ fn grouped_trigger_joins_the_correct_edges_in_ltr_rtl_and_vertical_groups() {
     assert_eq!(style(&trigger, "flex-grow"), "1");
     drop(menu);
     host.remove();
+}
+
+#[wasm_bindgen(inline_js = "export function ended(element) {
+    return Promise.all(element.getAnimations({ subtree: true }).map(animation => animation.finished));
+}")]
+extern "C" {
+    /// Waits for the transitions a change starts.
+    async fn ended(element: &web_sys::Element);
 }
 
 async fn frames(count: usize) {

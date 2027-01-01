@@ -34,7 +34,9 @@ impl Image {
     /// than surfacing a decode error later at lowering or render time. The
     /// node's source keeps the *original encoded bytes*, not the decoded
     /// pixels, so a backend with its own decoder (a browser's native
-    /// `<img>`) never pays for a redundant decode.
+    /// `<img>`) never pays for a redundant decode. Native windows and the
+    /// browser canvas draw nothing for an image larger than the GPU's largest
+    /// texture.
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn from_encoded(bytes: impl Into<Vec<u8>>) -> Result<Self, ImageDecodeError> {
         let bytes = bytes.into();

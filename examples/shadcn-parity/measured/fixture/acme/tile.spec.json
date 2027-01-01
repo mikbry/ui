@@ -1,0 +1,49 @@
+{
+  "rendered": false,
+  "specimen": ".tile[data-tone={tone}][data-place={place}]",
+  "axes": {
+    "tone": [
+      "plain",
+      "loud"
+    ],
+    "place": [
+      "upper",
+      "lower"
+    ]
+  },
+  "states": [
+    "rest"
+  ],
+  "inheritable": {
+    "color": "rgb(1, 2, 3)"
+  },
+  "parts": {
+    "tile/root": {
+      "selector": "{specimen}",
+      "web": ".tile"
+    },
+    "tile/mark": {
+      "selector": "{specimen} > b",
+      "web": ".tile > b",
+      "sources": [
+        "radius"
+      ],
+      "on": {
+        "tone": {
+          "loud": ":is([data-tone=loud] > *)"
+        }
+      }
+    }
+  },
+  "on": {
+    "tone": {
+      "loud": "[data-tone=loud]"
+    },
+    "place": {
+      "upper": "[data-place=upper]",
+      "lower": "[data-place=lower]"
+    }
+  },
+  "excluded": {},
+  "webOnly": {}
+}

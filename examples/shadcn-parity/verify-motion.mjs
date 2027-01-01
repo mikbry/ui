@@ -1,14 +1,17 @@
-// How the Switch, Select, Slider and Tabs move: our canvas against the reference at
-// the same times of the same motion.
+// How the Switch, Select, Slider, Button and Tabs move: our canvas against the
+// reference at the same times of the same motion.
 //
-//   node verify-motion.mjs [part]
+//   node verify-motion.mjs [part[:i/n]...]
+//
+// `part:i/n` takes every n-th case of a part, from the i-th.
 //
 // Needs Chrome and a build (build.sh). The reference's animations are paused and
 // set to each time. The canvas has a clock of its own for tests
 // (debug_set_motion_time). The Switch and the trigger are compared by what the
-// painter was given, as are the ring of the Slider's thumb and the Tabs, the list
-// by pixels.
+// painter was given, as are the Button, the Tabs and the ring of the Slider's
+// thumb, the list by pixels.
 import { setTimeout as delay } from 'node:timers/promises';
+import { cut, roles } from './button-cells.mjs';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from './canvas-paint.mjs';
 import { tabsMotion } from './motion-tabs.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
@@ -49,40 +52,40 @@ async function click(cdp, point) {
     cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })));
   await move(cdp, { x: 1, y: 1 });
 }
-async function press(cdp, key, vk) {
+const SHIFT = 8;
+async function press(cdp, key, vk, modifiers = 0) {
   for (const type of ['keyDown', 'keyUp']) {
-    await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: vk });
+    await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: vk, modifiers });
   }
 }
+// The primary button of the pointer goes down or up.
+const button = (cdp, type, point) => cdp.send('Input.dispatchMouseEvent',
+  { type, ...point, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+// Where no Button is.
+const corner = { x: 1, y: 1 };
 
 // Another `scale` than 1 is Chrome's own: an emulated one does not cut an
 // outline to device pixels.
-async function page(url, height, run, scale = 1) {
+async function page(url, height, run, { source, scale = 1 } = {}) {
+  const size = cdp => cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: scale === 1 ? 1 : 0, mobile: false });
+  const before = async cdp => {
+    await size(cdp);
+    await cdp.send('Page.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source });
+  };
   await withPage(url, async cdp => {
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: scale === 1 ? 1 : 0, mobile: false });
+    if (!source) await size(cdp);
     await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await media(cdp, false);
     await evaluate(cdp, `document.fonts.ready.then(() => ${settle})`, { awaitPromise: true });
     await run(cdp);
-  }, { coldStart: true, scale });
+  }, { coldStart: true, scale, before: source && before });
 }
 
-// The canvas page, reloaded so that the drawn texture can be read.
+// The canvas page, made so that the drawn texture can be read.
 async function canvasPage(query, height, run, scale) {
   const url = `${origin}/webgpu.html?${query}`;
   await page(url, height, async cdp => {
-    await cdp.send('Page.enable');
-    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-      source: `if (navigator.gpu) { ${CANVAS_BACKDROP}; (${trackMessagePaint})(); }`,
-    });
-    const before = await evaluate(cdp, 'performance.timeOrigin');
-    await cdp.send('Page.reload');
-    for (const end = Date.now() + 60000; ; await delay(100)) {
-      try {
-        if (await evaluate(cdp, `performance.timeOrigin !== ${before} && document.documentElement.dataset.smoke === 'pass'`)) break;
-      } catch {} // The page is being replaced.
-      if (Date.now() > end) throw new Error(`${url}: the canvas is not ready`);
-    }
     await delay(500);
     const api = body => evaluate(cdp, `(async () => { const api = ${CANVAS_API}; ${body} })()`, { awaitPromise: true });
     const linear = await api('return api.debug_uses_readable_srgb();');
@@ -90,7 +93,7 @@ async function canvasPage(query, height, run, scale) {
     const time = ms => api(`api.debug_set_motion_time?.(${ms}); await ${settle};`);
     const running = () => api('return api.debug_motion_running?.();');
     await run(cdp, { api, time, running, linear });
-  }, scale);
+  }, { scale, source: `if (navigator.gpu) { ${CANVAS_BACKDROP}; (${trackMessagePaint})(); }` });
 }
 
 // ---- The Switch.
@@ -505,7 +508,319 @@ async function sliderRing(theme, lang) {
   });
 }
 
-const only = process.argv[2];
+// ---- The Button, under the pointer, pressed, and with the keyboard focus.
+
+// Runs in the reference page: what the Button `selector` shows.
+const readButton = `selector => {
+  const style = getComputedStyle(document.querySelector(selector));
+  const ring = [...style.boxShadow.matchAll(/([a-z]+\\([^)]*\\)) 0px 0px 0px ([\\d.]+)px/g)].find(m => Number(m[2]) > 0);
+  const [fill, border, label, ringColor] = (${parse})([style.backgroundColor, style.borderTopColor, style.color,
+    ring?.[1] ?? 'rgba(0, 0, 0, 0)']);
+  return { fill, border, label, ring: ringColor, spread: Number(ring?.[2] ?? 0),
+    borderWidth: Math.max(...['Top', 'Right', 'Bottom', 'Left'].map(side => parseFloat(style['border' + side + 'Width']))), shift: parseFloat(style.translate.split(' ')[1] ?? 0) };
+}`;
+
+// Each side of the border and each corner: a joined segment has one of each less.
+const readEdges = `selector => {
+  const style = getComputedStyle(document.querySelector(selector));
+  const sides = ['Top', 'Right', 'Bottom', 'Left'];
+  return { widths: sides.map(side => parseFloat(style['border' + side + 'Width'])),
+    colors: (${parse})(sides.map(side => style['border' + side + 'Color'])),
+    size: (({ width, height }) => [width, height])(document.querySelector(selector).getBoundingClientRect()),
+    corners: ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map(at => parseFloat(style['border' + at + 'Radius'])) };
+}`;
+
+// The pixels across the middle of each edge of `[x, y, width, height]`, four to
+// each side of it: the ring, the border, and which of two neighbours is on top.
+const REACH = 4;
+const region = ([x, y, width, height]) => [Math.round(x) - REACH, Math.round(y) - REACH,
+  Math.round(width) + 2 * REACH, Math.round(height) + 2 * REACH];
+const PROBE = `image => {
+  const { width, height } = image, x = width >> 1, y = height >> 1;
+  const at = (x, y) => Array.from(image.data.slice((y * width + x) * 4, (y * width + x) * 4 + 3));
+  const run = [...Array(2 * ${REACH}).keys()];
+  return { left: run.map(i => at(i, y)), right: run.map(i => at(width - 2 * ${REACH} + i, y)),
+    top: run.map(i => at(x, i)), bottom: run.map(i => at(x, height - 2 * ${REACH} + i)) };
+}`;
+
+async function screenEdges(cdp, box) {
+  const [x, y, width, height] = region(box);
+  const { data } = await cdp.send('Page.captureScreenshot', { clip: { x, y, width, height, scale: 1 } });
+  return evaluate(cdp, `(async () => {
+    const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob());
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+    context.drawImage(bitmap, 0, 0);
+    return (${PROBE})(context.getImageData(0, 0, bitmap.width, bitmap.height));
+  })()`, { awaitPromise: true });
+}
+
+const canvasEdges = (cdp, box) => evaluate(cdp, `(async () => {
+  await window.messagePaintDone();
+  return (${PROBE})(await window.readMessagePaint(${region(box).join()}));
+})()`, { awaitPromise: true });
+
+// A canvas paints where the layout puts a box, not on whole pixels, so only one
+// pixel is compared there: in the ring, over the neighbour at a joined side.
+function compareJoin(at, theirs, mine) {
+  if (!(theirs.style.spread > 2.3)) return;
+  ['top', 'right', 'bottom', 'left'].forEach((edge, side) => {
+    if (theirs.style.widths[side]) return;
+    const i = edge === 'top' || edge === 'left' ? REACH - 2 : REACH + 1;
+    same(`${at} ring over the ${edge} neighbour`, theirs.edges[edge][i], mine[edge][i], COLOR);
+  });
+}
+
+function compareEdges(at, theirs, mine) {
+  for (const [edge, pixels] of Object.entries(theirs)) {
+    pixels.forEach((pixel, i) => same(`${at} ${edge} edge pixel ${i - REACH}`, pixel, mine[edge][i], COLOR));
+  }
+}
+
+// Our DOM against the reference: both are computed styles.
+function compareStyles(at, theirs, mine, backdrop) {
+  const bytes = color => color.map(v => v * 255);
+  const shown = (color, under = backdrop) => bytes(over(color, under));
+  same(`${at} fill`, shown(theirs.fill), shown(mine.fill), COLOR);
+  same(`${at} label colour`, shown(theirs.label, over(theirs.fill, backdrop)), shown(mine.label, over(mine.fill, backdrop)), COLOR);
+  same(`${at} ring reach`, theirs.spread, mine.spread, LENGTH);
+  if (theirs.spread > 0.5) same(`${at} ring colour`, shown(theirs.ring), shown(mine.ring), COLOR);
+  same(`${at} shift`, theirs.shift, mine.shift, LENGTH);
+  same(`${at} border widths`, theirs.widths, mine.widths, LENGTH);
+  same(`${at} corners`, theirs.corners, mine.corners, LENGTH);
+  same(`${at} size`, theirs.size, mine.size, LENGTH);
+  theirs.colors.forEach((color, side) => {
+    if (theirs.widths[side]) same(`${at} border colour ${side}`, shown(color), shown(mine.colors[side]), COLOR);
+  });
+}
+
+const VARIANT = 'data-specimen-variant', LINK = 'data-link-variant';
+const look = (variant, invalid = false) => ({
+  id: `${variant} false ${invalid} false false`,
+  selector: `[data-specimen-variant=${variant}][data-specimen-disabled=false][data-specimen-invalid=${invalid}]`
+    + '[data-specimen-popup=false][data-specimen-expanded=false] [data-slot=button]',
+});
+const link = {
+  id: 'default false false false',
+  selector: '[data-link-variant=default][data-link-invalid=false][data-link-popup=false][data-link-expanded=false] a',
+};
+const VARIANTS = ['default', 'outline', 'destructive'];
+const POINTER = VARIANTS.map(variant => ({ name: variant, ...look(variant), steps: ['in', 'press', 'release', 'out'] }));
+const KEYBOARD = [
+  // With the focus, its opaque fill turns translucent under the ring.
+  { name: 'default', ...look('default'), steps: ['focus', 'in', 'out', 'blur'] },
+  ...VARIANTS.slice(1).map(variant => ({ name: variant, ...look(variant), steps: ['focus', 'blur'] })),
+  ...['default', 'destructive'].map(variant => ({ name: `invalid ${variant}`, ...look(variant, true), still: true, steps: ['focus', 'blur'] })),
+];
+
+// The page is one column; this holds the lowest specimen used.
+const TALL = 4400;
+// The Input Group and Button Group specimens alone end well above this, and
+// every frame draws the whole canvas.
+const SHORT = 800;
+
+// Takes each case through its steps and gives what it showed at each time, with
+// the colour under it: an Input Group has a fill of its own.
+async function readMotions(cdp, cases, combined, found, body) {
+  for (const end = Date.now() + 60000; ; await delay(100)) {
+    if (await evaluate(cdp, `${JSON.stringify(cases.map(c => c.selector))}.every(s => document.querySelector(s))`).catch(() => false)) break;
+    if (Date.now() > end) throw new Error('the specimens are not there');
+  }
+  await crawl(cdp);
+  for (const c of cases) {
+    const element = `document.querySelector('${c.selector}')`;
+    const { point, box } = await evaluate(cdp, `(() => { ${element}.scrollIntoView({ block: 'center' });
+      const b = ${element}.getBoundingClientRect();
+      return { point: { x: b.x + b.width / 2, y: b.y + b.height / 2 }, box: [b.x + scrollX, b.y + scrollY, b.width, b.height] }; })()`);
+    const act = {
+      in: () => move(cdp, point),
+      out: () => move(cdp, corner),
+      press: () => button(cdp, 'mousePressed', point),
+      release: () => button(cdp, 'mouseReleased', point),
+      focus: () => evaluate(cdp, `${element}.focus({ focusVisible: true, preventScroll: true })`),
+      blur: () => evaluate(cdp, `${element}.blur()`),
+    };
+    const steps = [], edges = [];
+    for (const step of c.steps) {
+      await act[step]();
+      const read = [], pixels = [];
+      for (const ms of times) {
+        await hold(cdp, ms);
+        const style = await evaluate(cdp, `(${readButton})('${c.selector}')`);
+        if (combined) {
+          Object.assign(style, await evaluate(cdp, `(${readEdges})('${c.selector}')`));
+          pixels.push(await screenEdges(cdp, box));
+        }
+        read.push(style);
+      }
+      await finish(cdp);
+      steps.push(read);
+      edges.push(pixels);
+    }
+    const [fill] = await evaluate(cdp, `(${parse})([getComputedStyle(${element}.closest('[data-slot=input-group]')
+      ?? document.body).backgroundColor])`);
+    found(over(fill, body), { steps, edges });
+  }
+}
+
+// With reduced motion, the canvas's first frame of each step is held against the
+// end of the reference's motion, which has no rule for it.
+async function buttons(theme, lang, family, cases, { reduced = false, combined = false, borderRow = false, direct = false } = {}) {
+  const query = `component=button-specimens&theme=${theme}&lang=${lang}`;
+  const found = [];
+  let backdrop;
+  await page(`${origin}/viewer-reference/index.html?${query}`, 800, async cdp => {
+    [backdrop] = await evaluate(cdp, `(${parse})([getComputedStyle(document.body).backgroundColor])`);
+    await readMotions(cdp, cases, combined, (c, read) => found.push({ ...read, backdrop: c }), backdrop);
+  });
+  // Our DOM, against what the reference showed.
+  if (combined) {
+    await page(`${origin}/mikui.html?${query}`, 800, async cdp => {
+      let index = 0;
+      await readMotions(cdp, cases, combined, (under, { steps, edges }) => {
+        const want = found[index];
+        const c = cases[index++];
+        c.steps.forEach((step, i) => times.forEach((ms, n) => {
+          const at = `button ${theme} ${lang} ${c.name} ${step} at ${ms} ms, DOM`;
+          compareStyles(at, want.steps[i][n], steps[i][n], want.backdrop);
+          compareEdges(at, want.edges[i][n], edges[i][n]);
+        }));
+      }, backdrop);
+    });
+  }
+  await canvasPage(`${query}&specimens=${family}${direct ? '&canvasRenderMode=direct' : ''}`, family === VARIANT || family === LINK ? TALL : SHORT, async (cdp, { api, time, running, linear }) => {
+    if (reduced) await media(cdp, true);
+    const [ox, oy] = await evaluate(cdp, `(() => { const b = document.querySelector('canvas').getBoundingClientRect(); return [b.x, b.y]; })()`);
+    const all = () => api('return JSON.parse(api.debug_painted_buttons());');
+    const focused = async () => (await all()).find(node => node.focused)?.props.id;
+    const read = async id => {
+      const node = (await all()).find(node => node.props.id === id);
+      const [x, y, width, height] = node.box;
+      const label = (await api('return JSON.parse(api.debug_texts());')).find(text => text.text === 'Button'
+        && text.x >= x - 1 && text.x < x + width && text.y >= y - 2 && text.y < y + height);
+      return { node, label };
+    };
+    let base = 1000;
+    await time(base);
+    for (const [index, c] of cases.entries()) {
+      // The keyboard goes to the Button before this one, so that one Tab is the start.
+      // An input stands before an Input Group's action, so it is never the first control.
+      if (c.steps[0] === 'focus' && (combined || c.id !== (await all())[0].props.id)) {
+        // A canvas that had the focus already gives no control it: then a Tab does.
+        for (let tabs = 0, enter = true, now; (now = await focused()) !== c.id; tabs++) {
+          if (tabs > 100) throw new Error(`${c.id}: the keyboard does not reach it`);
+          if (enter && !now) await evaluate(cdp, `document.querySelector('canvas').focus()`);
+          else await press(cdp, 'Tab', 9);
+          enter = !enter;
+        }
+        await press(cdp, 'Tab', 9, SHIFT);
+        await time(base += 1000);
+      }
+      const rest = await read(c.id);
+      const [x, y, width, height] = rest.node.box;
+      const point = { x: ox + x + width / 2, y: oy + y + height / 2 };
+      const act = {
+        in: () => move(cdp, point),
+        out: () => move(cdp, corner),
+        press: () => button(cdp, 'mousePressed', point),
+        release: () => button(cdp, 'mouseReleased', point),
+        focus: async () => {
+          if (combined || await focused()) await press(cdp, 'Tab', 9);
+          else await evaluate(cdp, `document.querySelector('canvas').focus()`);
+          same(`button ${theme} ${lang} ${c.name}: has the focus`, 1, await focused() === c.id ? 1 : 0, 0);
+        },
+        blur: () => press(cdp, 'Tab', 9),
+      };
+      for (const [i, step] of c.steps.entries()) {
+        const want = found[index].steps[i];
+        const under = combined ? found[index].backdrop : backdrop;
+        const at = `button ${theme} ${lang} ${c.name} ${step}${reduced ? ' with reduced motion' : ''}`;
+        // Else nothing would pass for a motion.
+        same(`${at}: the reference changes`, c.still ? 0 : 1, JSON.stringify(want[0]) === JSON.stringify(want.at(-1)) ? 0 : 1, 0);
+        await time(base);
+        await act[step]();
+        if (reduced) {
+          compareButton(at, want.at(-1), await read(c.id), rest, under, linear);
+          same(`${at}: nothing moves`, 0, await running() === false ? 0 : 1, 0);
+        } else {
+          for (const [n, ms] of times.entries()) {
+            await time(base + ms);
+            compareButton(`${at} at ${ms} ms`, want[n], await read(c.id), rest, under, linear);
+            // In dark, only as CSS blends: the linear blend over the neighbour's
+            // translucent fill reads 3 of 255 low, at rest too.
+            if (combined && step === 'focus' && (theme === 'light' || direct)) compareJoin(`${at} at ${ms} ms, canvas`,
+              { style: want[n], edges: found[index].edges[i][n] }, await canvasEdges(cdp, [ox + x, oy + y, width, height]));
+            // The border's own pixels beside the ring, on a box on whole pixels.
+            if (borderRow && step === 'focus') {
+              const mine = await canvasEdges(cdp, [ox + x, oy + y, width, height]);
+              for (const edge of ['left', 'top']) {
+                same(`${at} at ${ms} ms, canvas ${edge} border pixel`, found[index].edges[i][n][edge][REACH], mine[edge][REACH], COLOR);
+              }
+            }
+          }
+        }
+        base += 1000;
+        await time(base);
+        same(`${at}: still moving after the end`, 0, await running() === false ? 0 : 1, 0);
+      }
+    }
+  });
+}
+
+// What the two show together: the fill, the border over what lies under it, the
+// label, the ring, and how far a press moved them.
+function compareButton(at, theirs, { node, label }, rest, backdrop, linear) {
+  const { outer, inner, rings: [ring] } = roles({ ...node, shapes: node.shapes.map(cut) }, 0.05);
+  const surface = outer ?? inner;
+  if (!surface || !label || !rest.label) return differences.push(`${at}: no surface or label`);
+  const ink = (color, shape) => color ? [...color.slice(0, 3), color[3] * shape.opacity] : [0, 0, 0, 0];
+  const bytes = color => color.map(v => v * 255);
+  const filled = inner ?? outer;
+  const inside = over(ink(filled.fill, filled), backdrop, linear);
+  const theirInside = over(theirs.fill, backdrop);
+  same(`${at} fill`, bytes(theirInside), bytes(inside), COLOR);
+  // Under a border the reference has no background, and the ring only where the
+  // fill of that moment is opaque.
+  const under = theirs.spread > 0 && theirs.fill[3] === 1;
+  const theirRing = over(theirs.ring, backdrop);
+  const ourRing = over(ink(ring?.border?.color, ring), backdrop, linear);
+  same(`${at} border colour`, bytes(over(theirs.border, under ? theirRing : backdrop)),
+    bytes(over(outer ? ink(outer.border?.color, outer) : [0, 0, 0, 0], !inner ? inside : under ? ourRing : backdrop, linear)), COLOR);
+  same(`${at} label colour`, bytes(over(theirs.label, theirInside)),
+    bytes(over([...label.color.slice(0, 3), label.color[3] * label.opacity], inside, linear)), COLOR);
+  same(`${at} ring reach`, theirs.spread, ring ? (ring.rect[2] - node.box[2]) / 2 : 0, LENGTH);
+  if (theirs.spread > 0.5) {
+    same(`${at} ring width`, theirs.spread + (under ? theirs.borderWidth : 0), ring?.border?.width ?? 0, LENGTH);
+    same(`${at} ring colour`, bytes(theirRing), bytes(ourRing), COLOR);
+  }
+  same(`${at} shift of the box`, theirs.shift, surface.rect[1] + surface.rect[3] / 2 - node.box[1] - node.box[3] / 2, LENGTH);
+  same(`${at} shift of the label`, theirs.shift, label.y - rest.label.y, LENGTH);
+  // The sides without a border are the ones cut off.
+  if (theirs.widths) {
+    const [top, right, bottom, left] = theirs.widths.map(width => width === 0);
+    same(`${at} joined sides`, [left, top, right, bottom].map(Number), (surface.gone ?? [0, 0, 0, 0]).map(Number), 0);
+  }
+}
+
+// The two combinations: a Button in an Input Group and in a Button Group.
+const COMBINED_STEPS = ['focus', 'blur', 'in', 'out'];
+const ACTIONS = ['ghost', 'outline', 'default'].map(variant => ({ name: `action ${variant}`, id: variant,
+  selector: `[data-action-variant=${variant}] button`, steps: COMBINED_STEPS }));
+const SEGMENTS = ['middle horizontal', 'last vertical'].map(id => {
+  const [position, orientation] = id.split(' ');
+  return { name: `group ${id}`, id, steps: COMBINED_STEPS,
+    selector: `[data-specimen-position=${position}][data-specimen-orientation=${orientation}] [data-measured]` };
+});
+const share = (cases, [i, n] = [1, 1]) => cases.filter((c, at) => at % n === i - 1);
+const actions = (theme, lang, slice) =>
+  buttons(theme, lang, 'data-action-variant', share(ACTIONS, slice), { combined: true });
+const segments = (theme, lang, slice, direct) =>
+  buttons(theme, lang, 'data-specimen-position', share(SEGMENTS, slice), { combined: true, direct });
+
+// A Button alone, on whole pixels: a ring halfway must stay off its border.
+const RING = [{ name: 'outline', ...look('outline'), selector: look('outline').selector.replace('[data-slot=button]', 'button'),
+  steps: ['focus', 'blur'] }];
+
+const only = process.argv.slice(2);
 const PARTS = {
   switch: () => switches('light', 'en', SWITCH_CASES),
   // A page of its own: a canvas that was pressed shows no keyboard ring.
@@ -521,12 +836,42 @@ const PARTS = {
   slider: () => sliderRing('light', 'en'),
   'slider-dark': () => sliderRing('dark', 'ar'),
   tabs: () => tabsMotion({ origin, times, page, canvasPage, crawl, hold, finish, move, click, press, media, same, LENGTH, COLOR }),
+  button: () => buttons('light', 'en', VARIANT, POINTER),
+  // Invalid, its border is translucent here: what lies under it shows.
+  'button-dark': () => buttons('dark', 'ar', VARIANT,
+    [...POINTER, { name: 'invalid default', ...look('default', true), steps: ['in', 'out'] }]),
+  // Pages of their own, as for the Switch.
+  'button-focus': () => buttons('light', 'en', VARIANT, KEYBOARD),
+  'button-focus-dark': () => buttons('dark', 'ar', VARIANT, KEYBOARD),
+  'button-link': () => buttons('light', 'en', LINK, [{ name: 'link', ...link, steps: ['in', 'out'] }]),
+  'button-ring-dark': () => buttons('dark', 'en', VARIANT, RING, { combined: true, borderRow: true }),
+  'input-group': slice => actions('light', 'en', slice),
+  'input-group-dark': slice => actions('dark', 'en', slice),
+  'button-group': slice => segments('light', 'en', slice),
+  'button-group-dark': slice => segments('dark', 'en', slice),
+  'button-group-rtl': slice => segments('light', 'ar', slice),
+  'button-group-dark-direct': slice => segments('dark', 'en', slice, true),
+  'input-group-rtl': slice => actions('light', 'ar', slice),
+  // Reduced motion, the keyboard again on a page of its own.
+  'button-still': async () => {
+    await buttons('light', 'en', VARIANT, POINTER.slice(0, 2), { reduced: true });
+    await buttons('light', 'en', VARIANT, KEYBOARD.slice(1, 3), { reduced: true });
+  },
 };
+// Only a part that takes a slice can be given one.
+const asked = only.map(arg => {
+  const [, name, i, n] = /^([\w-]+)(?::([1-9])\/([1-9]))?$/.exec(arg) ?? [];
+  if (!Object.hasOwn(PARTS, name) || (n && (!PARTS[name].length || Number(i) > Number(n)))) {
+    throw new Error(`no part ${arg}: give one of ${Object.keys(PARTS).join(', ')}`);
+  }
+  return { name, label: arg, slice: n && [Number(i), Number(n)] };
+});
 try {
   for (const [name, run] of Object.entries(PARTS)) {
-    if (only && name !== only) continue;
-    await run().catch(error => differences.push(`${name}: ${error.message}`));
-    console.log(`${name}: done, ${differences.length} differences so far`);
+    for (const { label, slice } of only.length ? asked.filter(part => part.name === name) : [{ label: name }]) {
+      await run(slice).catch(error => differences.push(`${label}: ${error.message}`));
+      console.log(`${label}: done, ${differences.length} differences so far`);
+    }
   }
 } finally {
   closeServer();

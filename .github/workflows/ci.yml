@@ -1184,6 +1184,10 @@ jobs:
         env:
           WASM_BINDGEN_USE_BROWSER: "1"
         run: wasm-pack test --headless --chrome crates/web --locked --lib -- switch_tests
+      - name: Run the Button style tests inside the library in the browser
+        env:
+          WASM_BINDGEN_USE_BROWSER: "1"
+        run: wasm-pack test --headless --chrome crates/web --locked --lib -- button_style_tests
       - name: Run the Scroll Area tests inside the library in the browser
         env:
           WASM_BINDGEN_USE_BROWSER: "1"
@@ -1275,16 +1279,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-latest
-    # About 13 minutes of checks. The budget ends before the job's time, so that
+    # Up to 30 minutes of checks expected. The budget ends before the job's time, so that
     # the summary appears even when several checks hang.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/parity-setup
       - name: Run the checks of this part
-        run: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/8 --budget-minutes 38
+        run: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/10 --budget-minutes 38
 
   shadcn-parity-measured:
     # #1367: both renderers against the measured reference data. Fails on any
@@ -1295,25 +1299,48 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-latest
-    # The software adapter draws a whole page for every state: 11 to 26 minutes,
-    # by the machine. Part 5 also has the tests, and the reference is measured
-    # twice a few specs to a part, so that the parts take about the same time.
+    # Every tenth page each. The software adapter draws a whole page for every
+    # state: about 16 to 30 minutes, estimated from a run in five parts. A
+    # multiple of four gives one part the same theme and direction of every
+    # component, so all the long pages.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/parity-setup
+      - name: Compare both renderers with the measured data
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
+          WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
+        run: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/10
+
+  shadcn-parity-reference:
+    # #1367: the measuring tool and what it reads from the reference.
+    name: shadcn-parity-reference (${{ matrix.part }})
+    needs: [changes, shadcn-parity-build]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.shadcn-parity-build.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    # A few specs each, under 15 minutes of a developer machine; part 3 also
+    # has the tests.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/parity-setup
       # No browser: fail fast.
       - name: Check the generated values against the stored data
-        if: matrix.part == 5
+        if: matrix.part == 3
         run: |
           node --test examples/shadcn-parity/measured/generate.test.mjs
           node examples/shadcn-parity/measured/generate.mjs --check
       # Headless Linux can report no pointing device, which disables the hover
       # styles that these steps measure: hence the pointer settings.
       - name: Test the measuring tool
-        if: matrix.part == 5
+        if: matrix.part == 3
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
         run: node --test examples/shadcn-parity/measured/measure.test.mjs examples/shadcn-parity/measured/stylesheet.test.mjs
@@ -1328,23 +1355,17 @@ jobs:
           for spec in */*.spec.json; do
             system="${spec%/*}"
             component="$(basename "$spec" .spec.json)"
-            # A spec that is not named here is measured in part 5.
+            # A spec that is not named here is measured in part 3.
             case "$component" in
-              select-list | slider) part=1 ;;
-              select-trigger | tabs-icon) part=2 ;;
-              choice-card | switch | tabs) part=3 ;;
-              tabs-trigger) part=4 ;;
-              *) part=5 ;;
+              button | switch) part=1 ;;
+              button-link | select-trigger | slider) part=2 ;;
+              tabs | tabs-icon | tabs-trigger) part=4 ;;
+              *) part=3 ;;
             esac
             [ "$part" = "${{ matrix.part }}" ] || continue
             node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json"
             node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json" --check
           done
-      - name: Compare both renderers with the measured data
-        env:
-          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
-          WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
-        run: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/5
 
   shadcn-parity-compare:
     # #1303: every viewer example against the reference, on the DOM and WebGPU
@@ -1860,6 +1881,7 @@ jobs:
       - shadcn-parity-build
       - shadcn-parity-browser
       - shadcn-parity-measured
+      - shadcn-parity-reference
       - shadcn-parity-compare
       - shadcn-parity-compare-table
       - shadcn-parity-lock

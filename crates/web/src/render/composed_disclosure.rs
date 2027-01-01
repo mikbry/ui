@@ -92,12 +92,10 @@ pub(super) fn paint_button(
     element.set_text_content(None);
     super::paint_button_content(document, element, node, &button)?;
     if let Some(indicator) = disclosure::leading_indicator(props) {
-        let size = button
-            .details
-            .as_ref()
-            .and_then(|details| details.size)
-            .unwrap_or_default();
-        let size = mikui_style::button::button(size.as_str()).icon;
+        let details = button.details.as_ref();
+        let size = details.and_then(|details| details.size).unwrap_or_default();
+        let link = details.is_some_and(|details| details.href.is_some());
+        let size = mikui_style::button::button(size.as_str(), link).icon;
         let icon = super::icon::build_svg(document, size, indicator.document())?;
         icon.set_attribute("aria-hidden", "true")?;
         icon.set_attribute("data-icon", "inline-start")?;

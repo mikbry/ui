@@ -151,6 +151,7 @@ On the Web (wasm32) there are no threads to block: `Blocking`, `BlockingError`,
 - `BadgeVariant`
 - `BreadcrumbList`
 - `BubbleVariant`
+- `ButtonGroupChild`
 - `ButtonGroupOrientation`
 - `ButtonIconPosition`
 - `ButtonSize`

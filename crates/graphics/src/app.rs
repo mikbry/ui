@@ -10787,7 +10787,6 @@ mod tests {
         let mut app = WgpuApp::new(Scene::new(Size::new(640.0, 480.0)));
         assert!(app.renderer().is_none());
 
-        let device_descriptor = crate::render::device_descriptor();
         let instance = wgpu::Instance::default();
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()));
@@ -10795,6 +10794,8 @@ mod tests {
             eprintln!("skipping: no GPU adapter available in this test environment");
             return;
         };
+        let limits = crate::render::device_limits(&adapter);
+        let device_descriptor = crate::render::device_descriptor(limits);
         let Ok((device, _queue)) = pollster::block_on(adapter.request_device(&device_descriptor))
         else {
             return;
