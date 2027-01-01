@@ -649,6 +649,7 @@ impl<'window> AppKitTextWindow<'window> {
             renderer.set_slug_font(Some(self.slug_ids.regular));
             renderer.set_slug_font_bold(Some(self.slug_ids.bold));
             renderer.set_slug_font_medium(Some(self.slug_ids.medium));
+            renderer.set_text_smoothing(crate::TextSmoothing::Auto);
         }
         let outcome = render(renderer, &output.scene, self.text.as_ref())?;
         if !self

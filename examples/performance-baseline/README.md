@@ -30,6 +30,10 @@ A recorded run needs a clean tree (earlier result folders are ignored). For a
 trial, use `--allow-dirty` (the record then says `"trial": true`) and
 `--out <dir>` to write outside the repository. `--build-only` builds and stops.
 
+Text has the weight the native window gives it; run with
+`MIKUI_TEXT_SMOOTHING=antialiased` to measure the plain outlines with the same
+binary.
+
 ## Interaction script
 
 Fixed in [`measure.rs`](measure.rs) and copied into every result file.

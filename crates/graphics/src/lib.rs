@@ -151,6 +151,9 @@ pub mod walker;
 #[cfg(feature = "slug")]
 pub mod slug_text;
 
+#[cfg(feature = "slug")]
+mod text_smoothing;
+
 #[cfg(feature = "opentype-shaping")]
 pub mod latin_text;
 
@@ -198,6 +201,8 @@ pub use components::chart::point_at as chart_point_at;
 /// Where a field's line starts, for a host that paints a field's text itself.
 #[doc(hidden)]
 pub use components::line_left;
+#[cfg(feature = "slug")]
+pub use text_smoothing::TextSmoothing;
 
 /// The colour a shared [`mikui_style::element::Paint`] has in `theme`, for a
 /// host that paints a part of a control itself.

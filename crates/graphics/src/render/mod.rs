@@ -102,6 +102,8 @@ use crate::CornerRadii;
 use crate::GuiTriangle;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::Scene;
+#[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+use crate::TextSmoothing;
 use mikui_core::error::MikuiError;
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_text::TextSystem;
@@ -1066,6 +1068,8 @@ struct NativeFrame {
     /// touches this field keeps the exact pre-#261 render output.
     #[cfg(feature = "slug")]
     slug_hinting: HintingMode,
+    #[cfg(feature = "slug")]
+    text_smoothing: TextSmoothing,
     /// Persistent Slug blob cache backing #171 Part B.2's component call site
     /// ([`crate::slug_text::expand_slug_text`]). Held across frames so a warm
     /// cache never re-decodes or re-encodes an already-seen glyph (#171
@@ -1308,6 +1312,14 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     #[cfg(feature = "slug")]
     pub fn set_slug_hinting(&mut self, hinting: HintingMode) {
         self.kept.hinting = hinting;
+        self.apply_kept();
+    }
+
+    /// Select how heavy text on the Slug lane is drawn from the next frame on.
+    /// A renderer starts with [`TextSmoothing::Antialiased`].
+    #[cfg(feature = "slug")]
+    pub fn set_text_smoothing(&mut self, smoothing: TextSmoothing) {
+        self.kept.smoothing = smoothing;
         self.apply_kept();
     }
 
@@ -1940,6 +1952,8 @@ impl NativeFrame {
             slug_font_id_medium: None,
             #[cfg(feature = "slug")]
             slug_hinting: HintingMode::None,
+            #[cfg(feature = "slug")]
+            text_smoothing: TextSmoothing::Antialiased,
             #[cfg(test)]
             switches: Default::default(),
             #[cfg(feature = "slug")]
@@ -2078,6 +2092,10 @@ impl NativeFrame {
         #[cfg(feature = "slug")]
         let mut expand_all = ();
         #[cfg(feature = "slug")]
+        let weigh = self.text_smoothing.weighs();
+        #[cfg(all(test, feature = "slug"))]
+        let weigh = weigh || self.switches.weigh_text;
+        #[cfg(feature = "slug")]
         let expanded_primitives = (self.slug_font_id.is_some()
             || self.slug_font_id_bold.is_some()
             || self.slug_font_id_medium.is_some()
@@ -2097,6 +2115,7 @@ impl NativeFrame {
                     Some(cull) => cull,
                     None => &mut expand_all,
                 },
+                weigh,
             )
         });
         #[cfg(all(test, feature = "slug"))]

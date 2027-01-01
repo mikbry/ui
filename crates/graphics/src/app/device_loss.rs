@@ -102,6 +102,7 @@ impl WgpuApp {
             renderer.set_slug_font(self.slug_font_id());
             renderer.set_slug_font_bold(self.slug_font_id_bold());
             renderer.set_slug_font_medium(self.slug_font_id_medium());
+            renderer.set_text_smoothing(self.text_smoothing());
         }
         let _text = self.text_draw_scope();
         renderer.set_clear_color(self.clear_color_for_theme(renderer.is_transparent()));

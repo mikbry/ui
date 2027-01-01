@@ -102,6 +102,8 @@ use crate::types::ActiveTransform;
 use crate::Scene;
 
 #[cfg(feature = "slug")]
+use crate::TextSmoothing;
+#[cfg(feature = "slug")]
 use mikui_vector::{SlugBlobCache, SlugConfig};
 #[cfg(feature = "slug")]
 use mikui_vector2d_wgpu::{SlugAdapter, SlugDrawList, SlugRun};
@@ -516,6 +518,8 @@ pub struct EmbeddedRenderer {
     /// default, so a host that never opts in keeps byte-identical output.
     #[cfg(feature = "slug")]
     slug_hinting: HintingMode,
+    #[cfg(feature = "slug")]
+    text_smoothing: TextSmoothing,
     /// Persistent Slug blob cache backing [`crate::slug_text::expand_slug_text`]
     /// — held across frames (like [`super::Renderer::slug_text_cache`]) so a
     /// warm cache never re-decodes or re-encodes an already-seen glyph.
@@ -614,6 +618,8 @@ impl EmbeddedRenderer {
             slug_font_id_medium: None,
             #[cfg(feature = "slug")]
             slug_hinting: HintingMode::None,
+            #[cfg(feature = "slug")]
+            text_smoothing: TextSmoothing::Antialiased,
             #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
             triangle_geometry: None,
@@ -740,6 +746,20 @@ impl EmbeddedRenderer {
     #[cfg(feature = "slug")]
     pub fn set_slug_hinting(&mut self, hinting: HintingMode) {
         self.slug_hinting = hinting;
+    }
+
+    /// Select how heavy text on the Slug lane is drawn — mirrors
+    /// [`super::SurfaceRenderer::set_text_smoothing`].
+    #[cfg(feature = "slug")]
+    pub fn set_text_smoothing(&mut self, smoothing: TextSmoothing) {
+        self.text_smoothing = smoothing;
+    }
+
+    /// The glyph outlines stored now, and those built since the start.
+    #[cfg(feature = "slug")]
+    #[doc(hidden)]
+    pub fn slug_outline_counts(&self) -> (usize, u64) {
+        (self.slug_text_cache.len(), self.slug_text_cache.misses())
     }
 
     /// Register a host-owned texture already in VRAM on this renderer's own
@@ -974,7 +994,7 @@ impl EmbeddedRenderer {
             || text_system.has_system_fonts()
             || crate::slug_text::has_positioned_slug_text(&scene.primitives))
         .then(|| {
-            crate::slug_text::expand_slug_text(
+            crate::slug_text::expand_slug_text_in(
                 &scene.primitives,
                 slug_font_id,
                 slug_font_id_bold,
@@ -983,6 +1003,8 @@ impl EmbeddedRenderer {
                 device_pixel_ratio,
                 text_system,
                 &mut self.slug_text_cache,
+                &mut (),
+                self.text_smoothing.weighs(),
             )
         });
         #[cfg(feature = "slug")]

@@ -28,6 +28,8 @@ use crate::bridge::WgpuRendererRegistry;
 use crate::components::BlendSpace;
 use crate::theme::WgpuTheme;
 use crate::types::{Scene, Size};
+#[cfg(feature = "slug")]
+use crate::TextSmoothing;
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_core::components::text_field::fire_action_reports;
 #[cfg(not(target_arch = "wasm32"))]
@@ -431,6 +433,9 @@ pub struct WgpuApp {
     /// and [`WgpuApp::set_slug_font_id_medium`].
     #[cfg(feature = "slug")]
     slug_font_id_medium: Option<FontId>,
+    /// How heavy the window draws text.
+    #[cfg(feature = "slug")]
+    text_smoothing: TextSmoothing,
     #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
     plain_font: Option<plain_font::Selection>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1192,6 +1197,8 @@ impl WgpuApp {
             slug_font_id_bold: Some(crate::default_fonts::shared().1.bold),
             #[cfg(feature = "slug")]
             slug_font_id_medium: Some(crate::default_fonts::shared().1.medium),
+            #[cfg(feature = "slug")]
+            text_smoothing: TextSmoothing::Auto,
             #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
             plain_font: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1577,6 +1584,12 @@ impl WgpuApp {
     #[cfg(feature = "slug")]
     pub fn slug_font_id(&self) -> Option<FontId> {
         self.slug_font_id
+    }
+
+    /// How heavy the application's windows draw text.
+    #[cfg(feature = "slug")]
+    pub fn text_smoothing(&self) -> TextSmoothing {
+        self.text_smoothing
     }
 
     /// Select the `FontId` component text should route through the Slug
@@ -9795,6 +9808,7 @@ impl WgpuApp {
                     // `resumed`-construction-time timing.
                     renderer.set_slug_font_bold(self.slug_font_id_bold);
                     renderer.set_slug_font_medium(self.slug_font_id_medium);
+                    renderer.set_text_smoothing(self.text_smoothing);
                     renderer
                 };
                 // #549 review: sync the freshly constructed renderer's clear
