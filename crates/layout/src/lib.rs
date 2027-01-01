@@ -62,6 +62,7 @@ pub use flex::{
 };
 pub use geometry::{Insets, Point, Rect, Size};
 pub use measure::{LeafMeasure, Measured};
+pub use table_box::TableRowLines;
 
 #[cfg(test)]
 mod authored_widths_tests;

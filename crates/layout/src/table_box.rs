@@ -153,6 +153,7 @@ struct Pass {
     texts: HashMap<Key, TextFill>,
     /// The alignment a cell passes to its inline content.
     aligns: HashMap<Key, Align>,
+    lines: HashMap<Key, Vec<TableRowLines>>,
 }
 
 impl Pass {
@@ -189,6 +190,7 @@ impl Drop for PassGuard {
                 pass.unwrapped.clear();
                 pass.texts.clear();
                 pass.aligns.clear();
+                pass.lines.clear();
             }
         });
     }
@@ -442,9 +444,26 @@ pub(crate) fn least_height(tree: &AppTree, cell: NodeId) -> f32 {
     }
 }
 
-/// Each row's share of the lines above and below it. `rows` are the visible
-/// rows of each section, in order.
-pub(crate) fn line_shares(tree: &AppTree, sections: &[(NodeId, usize)]) -> Vec<(f32, f32)> {
+/// The lines a row is painted with, as wide as layout made room for. A line
+/// between two rows is on one of them only.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TableRowLines {
+    pub row: NodeId,
+    pub above: f32,
+    pub below: f32,
+}
+
+/// The line on one edge between the visible rows.
+#[derive(Clone, Copy)]
+pub(crate) struct Line {
+    pub width: f32,
+    /// It is the upper row's.
+    upper: bool,
+}
+
+/// The lines over the first row, between the rows and under the last, which is
+/// one more than the rows. `rows` are the visible ones of each section.
+pub(crate) fn lines(tree: &AppTree, sections: &[(NodeId, usize)]) -> Vec<Line> {
     let mut rows = Vec::new();
     for &(id, count) in sections {
         let section = match tree.get(id).map(|node| &node.kind) {
@@ -457,20 +476,48 @@ pub(crate) fn line_shares(tree: &AppTree, sections: &[(NodeId, usize)]) -> Vec<(
         };
         rows.extend((0..count).map(|row| (section, row + 1 == count)));
     }
-    let mut shares = vec![(0.0, 0.0); rows.len()];
-    for below in 1..rows.len() {
-        let (upper, upper_last) = rows[below - 1];
-        let (lower, lower_last) = rows[below];
-        let mut line = row_border_width(upper, upper_last)
-            .bottom
-            .max(row_border_width(lower, lower_last).top);
-        if lower == Section::Footer && upper != Section::Footer {
-            line = line.max(FOOTER_BORDER_WIDTH.top);
-        }
-        shares[below - 1].1 = line / 2.0;
-        shares[below].0 = line / 2.0;
-    }
-    shares
+    (0..=rows.len())
+        .map(|edge| {
+            let upper = edge.checked_sub(1).map(|at| rows[at]);
+            let lower = rows.get(edge).copied();
+            let own = upper.map_or(0.0, |(section, last)| {
+                row_border_width(section, last).bottom
+            });
+            let mut other =
+                lower.map_or(0.0, |(section, last)| row_border_width(section, last).top);
+            let footer = |row: Option<(Section, bool)>| matches!(row, Some((Section::Footer, _)));
+            if footer(lower) && !footer(upper) {
+                other = other.max(FOOTER_BORDER_WIDTH.top);
+            }
+            Line {
+                width: own.max(other),
+                upper: own > 0.0,
+            }
+        })
+        .collect()
+}
+
+/// Keeps what each row of `table` is painted with. `lines` is from [`lines`].
+pub(crate) fn note_lines(
+    tree: &AppTree,
+    table: NodeId,
+    rows: impl Iterator<Item = NodeId>,
+    lines: &[Line],
+) {
+    let rows = rows
+        .zip(lines.windows(2))
+        .map(|(row, edges)| TableRowLines {
+            row,
+            above: if edges[0].upper { 0.0 } else { edges[0].width },
+            below: if edges[1].upper { edges[1].width } else { 0.0 },
+        })
+        .collect();
+    PASS.with(|pass| pass.borrow_mut().lines.insert(key(tree, table), rows));
+}
+
+/// What [`note_lines`] kept for `table`.
+pub(crate) fn row_lines(tree: &AppTree, table: NodeId) -> Option<Vec<TableRowLines>> {
+    PASS.with(|pass| pass.borrow().lines.get(&key(tree, table)).cloned())
 }
 
 /// Whether a cell arranges its content by itself over its whole height, and so

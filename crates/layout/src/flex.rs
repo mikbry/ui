@@ -202,6 +202,7 @@ pub struct LayoutResult {
     text_wrap_widths: HashMap<NodeId, f32>,
     text_aligns: HashMap<NodeId, HeaderAlign>,
     table_texts: HashMap<NodeId, table_box::TextFill>,
+    table_lines: HashMap<NodeId, Vec<table_box::TableRowLines>>,
     custom_content_offsets: HashMap<NodeId, Point>,
 }
 
@@ -258,6 +259,12 @@ impl LayoutResult {
             .map_or(std::borrow::Cow::Borrowed(style), |fill| {
                 std::borrow::Cow::Owned(fill.apply(style))
             })
+    }
+
+    /// The lines of the visible rows of the table `id`, in order. Empty for
+    /// any other node and on a character grid.
+    pub fn table_row_lines(&self, id: NodeId) -> &[table_box::TableRowLines] {
+        self.table_lines.get(&id).map_or(&[], Vec::as_slice)
     }
 
     /// The resolved content origin of an opted-in custom container.
@@ -1032,6 +1039,9 @@ fn flatten(
     out.rects.insert(id, Rect::new(origin, computed.size));
     if let Some(fill) = table_box::text_fill(tree, id) {
         out.table_texts.insert(id, fill);
+    }
+    if let Some(lines) = table_box::row_lines(tree, id) {
+        out.table_lines.insert(id, lines);
     }
     if let Some(w) = computed.text_content_width {
         out.text_content_widths.insert(id, w);
@@ -4190,12 +4200,19 @@ fn layout_table(
         .iter()
         .map(|(id, rows)| (*id, rows.len()))
         .collect();
-    let mut lines = if grid {
+    let lines = if grid {
         Vec::new()
     } else {
-        table_box::line_shares(tree, &row_counts)
+        table_box::lines(tree, &row_counts)
+    };
+    if !grid {
+        let rows = plan.section_rows.iter().flat_map(|(_, rows)| rows);
+        table_box::note_lines(tree, node.id, rows.map(|row| row.id), &lines);
     }
-    .into_iter();
+    // As in a browser, the table also holds the outer half of its outer lines.
+    let outer = |line: Option<&table_box::Line>| line.map_or(0.0, |line| line.width / 2.0);
+    cursor_y += outer(lines.first());
+    let mut edges = lines.windows(2);
     for (idx, (sec_id, rows)) in plan.section_rows.into_iter().enumerate() {
         if idx > 0 && section_gap > 0.0 {
             cursor_y += section_gap;
@@ -4220,7 +4237,9 @@ fn layout_table(
             // see the `budget` comment above for why the two must agree.
             let mut cursor_x = plan.row_pad_x;
             let mut row_content_height = 0.0_f32;
-            let (line_above, line_below) = lines.next().unwrap_or_default();
+            let (line_above, line_below) = edges.next().map_or((0.0, 0.0), |edge| {
+                (edge[0].width / 2.0, edge[1].width / 2.0)
+            });
             for (j, &(cell_id, first, span)) in row.cells.iter().enumerate() {
                 // #274 review round 4's P2: the gap used *here* must be
                 // the same shared `col_gap` the budget above negotiated
@@ -4311,6 +4330,8 @@ fn layout_table(
         ));
         cursor_y += section_height;
     }
+
+    cursor_y += outer(lines.last());
 
     for (_, origin, _) in children.iter_mut() {
         origin.x += pad_x;

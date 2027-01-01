@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use mikui_core::application::Window;
 use mikui_core::components::{
-    Mikui, ScrollArea, Table, TableCaption, TableCell, TableRow, TextField, View,
+    Checkbox, Mikui, ScrollArea, Table, TableCaption, TableCell, TableRow, TextField, View,
 };
-use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_runtime::{AppTree, NodeId, NodeKind, StyleClass, TableCellKind, TextVariant};
 use mikui_text::{LayoutSpec, TextSystem};
 
 use super::super::layout_store_tests::{draw, edit, redraw, Fonts};
@@ -354,6 +354,249 @@ fn the_footer_row_has_a_ground_and_medium_texts() {
         }
     }
     none_of(wrong);
+}
+
+/// The top of every line as wide as a row, downwards.
+fn line_tops(app: &WgpuApp) -> Vec<f32> {
+    let hairline = app.theme().tokens.spacing.stroke_width_hairline;
+    let mut tops: Vec<f32> = quads(app)
+        .filter(|&(quad, _)| near(quad.size.height, hairline) && quad.size.width > 100.0)
+        .map(|(quad, _)| quad.origin.y)
+        .collect();
+    tops.sort_by(f32::total_cmp);
+    tops
+}
+
+/// The rows that are shown, those of nested tables included, in tree order.
+fn row_rects(app: &WgpuApp) -> Vec<Rect> {
+    let core = app.core().expect("setup: a core").borrow();
+    let is_row = |node: &&mikui_runtime::Node| matches!(node.kind, NodeKind::TableRow(_));
+    let mut rects: Vec<Rect> = core
+        .tree()
+        .nodes()
+        .filter(is_row)
+        .filter_map(|node| app.layouts.iter().find(|layout| layout.node == node.id))
+        .map(|layout| layout.rect)
+        .collect();
+    rects.sort_by(|a, b| a.origin.y.total_cmp(&b.origin.y));
+    rects
+}
+
+/// The app of `table` with a footer of two rows, which the builder has no
+/// method for.
+fn with_two_footer_rows(fonts: &Fonts, table: Table) -> WgpuApp {
+    let mut app = shown(fonts, table.footer_row(footer()));
+    edit(&app, |tree| {
+        let section = tree
+            .nodes()
+            .filter(|node| matches!(node.kind, NodeKind::TableSection(_)))
+            .last()
+            .expect("setup: a footer")
+            .id;
+        let added = tree.push_table_row_unchecked(section, StyleClass::from_str(String::new()));
+        for text in ["Tax", "0", "0", "0"] {
+            let cell = tree.push_table_cell_unchecked(
+                added,
+                TableCellKind::Data,
+                StyleClass::from_str(String::new()),
+            );
+            tree.push_text_unchecked(
+                cell,
+                text,
+                TextVariant::Body,
+                StyleClass::from_str(String::new()),
+            );
+        }
+    });
+    redraw(&mut app, fonts);
+    app
+}
+
+/// Where the lines are, against where the reference has them: under each row of
+/// `under`, counted among the shown rows.
+fn check_lines(app: &WgpuApp, under: &[usize], what: &str) {
+    let rows = row_rects(app);
+    let want: Vec<f32> = under.iter().map(|&row| bottom(rows[row])).collect();
+    let found = line_tops(app);
+    assert!(
+        found.len() == want.len() && found.iter().zip(&want).all(|(&a, &b)| near(a, b)),
+        "{what}: lines at {found:?}, want {want:?}"
+    );
+}
+
+#[test]
+fn a_footer_has_a_line_over_it_and_none_under_its_last_row() {
+    let fonts = Fonts::new();
+    let app = shown(&fonts, table(2).footer_row(footer()));
+    check_lines(&app, &[0, 1, 2], "one footer row");
+    let app = with_two_footer_rows(&fonts, table(2));
+    check_lines(&app, &[0, 1, 2, 3], "two footer rows");
+}
+
+#[test]
+fn a_hidden_row_or_footer_leaves_no_line_behind_it() {
+    let fonts = Fonts::new();
+    let app = shown(&fonts, table(2).row(row(2).class("hidden")));
+    check_lines(&app, &[0, 1], "a hidden last row");
+    let app = shown(&fonts, table(2).footer_row(footer().class("hidden")));
+    check_lines(&app, &[0, 1], "a hidden footer row");
+}
+
+#[test]
+fn hiding_the_last_row_takes_the_line_of_the_one_before_at_once() {
+    let fonts = Fonts::new();
+    let fixed = |id| row(id).class("h-12");
+    let mut app = shown(
+        &fonts,
+        Table::new().header(header()).row(fixed(0)).row(fixed(1)),
+    );
+    check_lines(&app, &[0, 1], "before");
+    edit(&app, |tree| {
+        let last = tree
+            .nodes()
+            .filter(|node| matches!(node.kind, NodeKind::TableRow(_)))
+            .last()
+            .expect("setup: a row")
+            .id;
+        tree.set_class(last, "hidden").expect("setup: a class");
+    });
+    redraw(&mut app, &fonts);
+    check_lines(&app, &[0], "after");
+}
+
+#[test]
+fn a_table_with_one_section_has_its_outer_line_in_its_own_box() {
+    let fonts = Fonts::new();
+    for (table, edge, height) in [
+        (Table::new().header(header()), "bottom", 40.5),
+        (Table::new().footer_row(footer()), "top", 37.0),
+    ] {
+        let app = shown(&fonts, table);
+        let row = row_rects(&app)[0];
+        let table = {
+            let core = app.core().unwrap().borrow();
+            let id = node_of(core.tree(), |kind| matches!(kind, NodeKind::Table(_)));
+            rect_of(&app, id)
+        };
+        assert!(
+            near(table.size.height, height),
+            "{edge}: {} high",
+            table.size.height
+        );
+        let [line] = line_tops(&app)[..] else {
+            panic!("{edge}: lines at {:?}", line_tops(&app));
+        };
+        // On a whole pixel at 1x, as Chrome has it: half a pixel down from
+        // where it is centred, if that is between two.
+        let want = if edge == "top" {
+            table.origin.y
+        } else {
+            bottom(row)
+        };
+        assert!(
+            near(line, want),
+            "{edge}: the line is at {line}, not {want}"
+        );
+    }
+}
+
+#[test]
+fn a_nested_table_has_its_lines_for_itself() {
+    let fonts = Fonts::new();
+    let inner = Table::new().row(row(0)).row(row(1));
+    let outer = Table::new()
+        .row(TableRow::new().cell(TableCell::new().child(inner)))
+        .row(row(2));
+    let app = shown(&fonts, outer);
+    let lines = line_tops(&app).len();
+    assert_eq!(lines, 2, "one in the inner table, one in the outer");
+}
+
+#[test]
+fn a_footer_s_ground_is_under_its_rows_and_over_by_a_class_or_a_selection() {
+    let fonts = Fonts::new();
+    let mut app = with_two_footer_rows(&fonts, table(2));
+    let mut wrong = Vec::new();
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        app.set_theme_mode(mode);
+        redraw(&mut app, &fonts);
+        let rows = row_rects(&app);
+        let want = half_muted(&app);
+        let found: Vec<bool> = rows
+            .iter()
+            .map(|&row| has_ground(&app, row, want))
+            .collect();
+        if found != [false, false, false, true, true] {
+            wrong.push(format!("{mode:?}: rows with the ground are {found:?}"));
+        }
+        check_lines(&app, &[0, 1, 2, 3], "with a footer");
+    }
+    none_of(wrong);
+}
+
+#[test]
+fn a_selected_last_row_has_its_ground_and_no_line() {
+    let fonts = Fonts::new();
+    let chosen = |id: &'static str, checked| {
+        let checkbox = Checkbox::new().id(id).default_checked(checked);
+        TableRow::new().cell(TableCell::new().child(checkbox.select_table_row()))
+    };
+    let table = Table::new()
+        .row(chosen("one", false))
+        .row(chosen("two", true));
+    let app = shown(&fonts, table);
+    check_lines(&app, &[0], "a selected last row");
+    let rows = row_rects(&app);
+    let muted = app.theme().tokens.muted;
+    assert!(!has_ground(&app, rows[0], muted));
+    assert!(has_ground(&app, rows[1], muted));
+}
+
+/// The node of the last footer section.
+fn footer_section(app: &WgpuApp) -> NodeId {
+    let core = app.core().expect("setup: a core").borrow();
+    let sections = core
+        .tree()
+        .nodes()
+        .filter(|node| matches!(node.kind, NodeKind::TableSection(_)));
+    sections.last().expect("setup: a footer").id
+}
+
+#[test]
+fn a_class_on_the_footer_takes_the_place_of_its_ground() {
+    let fonts = Fonts::new();
+    let mut app = shown(&fonts, table(2).footer_row(footer()));
+    let section = footer_section(&app);
+    edit(&app, |tree| tree.set_class(section, "bg-muted")).expect("setup: a class");
+    redraw(&mut app, &fonts);
+    let row = row_rects(&app)[3];
+    assert!(has_ground(&app, row, app.theme().tokens.muted));
+    assert!(!has_ground(&app, row, half_muted(&app)));
+}
+
+#[test]
+fn a_footer_row_s_own_ground_is_painted_over_the_footer_s() {
+    let fonts = Fonts::new();
+    let own = footer().class("bg-muted");
+    let app = shown(&fonts, table(2).footer_row(own));
+    let row = row_rects(&app)[3];
+    let muted = app.theme().tokens.muted;
+    let at = |fill| quads(&app).position(|(quad, colour)| colour == fill && spans(quad, row));
+    let under = at(half_muted(&app)).expect("the footer's ground");
+    let over = at(muted).expect("the row's ground");
+    assert!(under < over, "{under} is painted after {over}");
+}
+
+#[test]
+fn a_hidden_footer_has_no_ground_and_no_line() {
+    let fonts = Fonts::new();
+    let mut app = shown(&fonts, table(2).footer_row(footer()));
+    let section = footer_section(&app);
+    edit(&app, |tree| tree.set_class(section, "hidden")).expect("setup: a class");
+    redraw(&mut app, &fonts);
+    check_lines(&app, &[0, 1], "a hidden footer");
+    let ground = half_muted(&app);
+    assert!(quads(&app).all(|(_, colour)| colour != ground));
 }
 
 /// Move the pointer into `row`, or out of the window, and draw the frame the

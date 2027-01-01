@@ -118,9 +118,12 @@ use mikui_layout::{LeafMeasure, Measured};
 use mikui_runtime::style::TextSide;
 use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ColorRole, ImageFormat, ImageSource as RuntimeImageSource,
-    NodeId, NodeKind, ResolvedStyle, TextVariant,
+    NodeId, NodeKind, ResolvedStyle, TableSectionKind, TextVariant,
 };
 use mikui_style::element::{Inheritable, Paragraph};
+use mikui_style::measured::shadcn_nova::table_row::{
+    FOOTER_BORDER_COLOR, FOOTER_FILL, ROW_BORDER_COLOR,
+};
 use mikui_text::{
     FontId, FontRegistryRevision, HintingMode, LayoutSpec, TextSystem, VariationSettings,
 };
@@ -5702,14 +5705,27 @@ fn walk_node_dispatch(
             cache,
             stats,
         )?,
-        // #274: `Table`/`TableSection`/`TableCell` are plain flex
-        // containers with no chrome of their own (same as `View`) — the
-        // table's only visual cue beyond its children is the per-row
-        // border rule `render_table_row` paints.
-        NodeKind::Table(_)
-        | NodeKind::TableSection(_)
-        | NodeKind::TableCell(_)
-        | NodeKind::TableCaption(_) => render_view(
+        NodeKind::Table(_) => render_table(
+            tree,
+            node,
+            ctx,
+            layout,
+            rect.unwrap_or_else(fallback_rect),
+            layouts,
+            cache,
+            stats,
+        )?,
+        NodeKind::TableSection(_) => render_table_section(
+            tree,
+            node,
+            ctx,
+            layout,
+            rect.unwrap_or_else(fallback_rect),
+            layouts,
+            cache,
+            stats,
+        )?,
+        NodeKind::TableCell(_) | NodeKind::TableCaption(_) => render_view(
             tree,
             node,
             ctx,
@@ -7112,24 +7128,140 @@ pub(crate) fn resolve_card_colors(
     (CardStyle { fill, ..style }, foreground)
 }
 
-/// Renders [`mikui_runtime::NodeKind::TableRow`] (#274): the shadcn-
-/// equivalent `<tr>` — a flex-row container (`crates/layout/src/flex.rs`'s
-/// `direction()` treats this `NodeKind` as row-direction intrinsically, no
-/// `flex` class needed on the node itself) that always paints a themed
-/// bottom border rule, `mikui-graphics`'s own native cue for row separation. Unlike
-/// `Card`/`ScrollArea`, `Table` "had no prior `mikui-graphics`-local existence
-/// at all" (see [`mikui_runtime::NodeKind::Table`]'s doc comment) — there
-/// is no pre-existing `components::table` chrome function to call into, so
-/// this pushes a single hairline [`Quad`] directly, the same primitive
-/// [`render_view`]'s own `bg-card` escape hatch already pushes for a
-/// background fill.
-///
-/// Real shadcn/CSS drops the border on `tbody tr:last-child`/`tfoot`'s
-/// last row; this backend paints every row's border uniformly regardless
-/// of position — ADR 0015 point 6's "some backend-native visual cue, not
-/// pixel parity" bar doesn't ask for the extra last-row bookkeeping a
-/// section-aware exception would cost, and a uniform grid of rules reads
-/// at least as clearly as a table.
+/// The ground a row has of itself: its class, or else its selection.
+fn table_row_role(tree: &AppTree, row: &mikui_runtime::Node) -> Option<ColorRole> {
+    row.resolved.background.or_else(|| {
+        mikui_core::components::checkbox::table_row_selected(tree, row.id)
+            .then_some(ColorRole::Muted)
+    })
+}
+
+/// The ground a footer has where no class gives it one.
+fn table_footer_fill(section: &mikui_runtime::Node, theme: &WgpuTheme) -> Option<Color> {
+    let footer = matches!(
+        &section.kind,
+        NodeKind::TableSection(props) if props.kind == TableSectionKind::Footer
+    );
+    (footer && section.resolved.background.is_none())
+        .then(|| preformatted::color(FOOTER_FILL, theme))
+}
+
+/// What a line over or under `row` is painted on, inside a table on `ground`.
+fn table_row_ground(
+    tree: &AppTree,
+    ctx: &WgpuRenderCtx<'_>,
+    row: NodeId,
+    mut ground: Color,
+) -> Color {
+    let mut chain = Vec::new();
+    let mut at = tree.get(row);
+    while let Some(node) = at {
+        chain.push(node);
+        if matches!(node.kind, NodeKind::Table(_)) {
+            break;
+        }
+        at = node.parent.and_then(|id| tree.get(id));
+    }
+    for node in chain.into_iter().rev() {
+        let role = match node.kind {
+            NodeKind::TableRow(_) => table_row_role(tree, node),
+            _ => node.resolved.background,
+        };
+        let fill = role
+            .map(|role| color_role_fill(role, ctx.theme))
+            .or_else(|| table_footer_fill(node, ctx.theme));
+        if let Some(fill) = fill {
+            ground = composite_over(fill, ground, ctx.blend_space);
+        }
+    }
+    ground
+}
+
+/// A footer's ground lies under all its rows.
+#[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
+fn render_table_section(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    ctx: &mut WgpuRenderCtx<'_>,
+    layout: &WalkLayout<'_>,
+    rect: Rect,
+    layouts: &mut Vec<NodeLayout>,
+    cache: Option<&mut WalkCache>,
+    stats: &mut WalkTraversal<'_>,
+) -> Result<(), MikuiError> {
+    let saved_background = ctx.current_background;
+    if let Some(fill) = table_footer_fill(node, ctx.theme) {
+        ctx.scene.primitives.push(Primitive::Quad(Quad {
+            rect,
+            fill,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        }));
+        ctx.current_background = composite_over(fill, saved_background, ctx.blend_space);
+    }
+    render_view(tree, node, ctx, layout, rect, layouts, cache, stats)?;
+    ctx.current_background = saved_background;
+    Ok(())
+}
+
+/// The lines are painted after all the rows, so no row's ground covers one.
+#[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
+fn render_table(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    ctx: &mut WgpuRenderCtx<'_>,
+    layout: &WalkLayout<'_>,
+    rect: Rect,
+    layouts: &mut Vec<NodeLayout>,
+    cache: Option<&mut WalkCache>,
+    stats: &mut WalkTraversal<'_>,
+) -> Result<(), MikuiError> {
+    render_view(tree, node, ctx, layout, rect, layouts, cache, stats)?;
+
+    let lines = layout.geometry.table_row_lines(node.id);
+    let ratio = ctx.registry.device_pixel_ratio;
+    for (index, line) in lines.iter().enumerate() {
+        let Some(row) = layout.geometry.get(line.row) else {
+            continue;
+        };
+        let edges = [
+            (line.above, row.origin.y, FOOTER_BORDER_COLOR, line.row),
+            (
+                line.below,
+                row.origin.y + row.size.height,
+                ROW_BORDER_COLOR,
+                // Most of the line lies on the row that follows.
+                lines.get(index + 1).map_or(line.row, |next| next.row),
+            ),
+        ];
+        for (width, edge, paint, on) in edges {
+            if width <= 0.0 {
+                continue;
+            }
+            // Centred on the edge, then on whole device pixels as a browser has it.
+            let top = ((edge - width / 2.0) * ratio + 0.5).floor() / ratio;
+            let fill = crate::theme::stroke_for_blend_space(
+                preformatted::color(paint, ctx.theme),
+                Color::TRANSPARENT,
+                table_row_ground(tree, ctx, on, ctx.current_background),
+                ctx.blend_space,
+            );
+            ctx.scene.primitives.push(Primitive::Quad(Quad {
+                rect: Rect::new(
+                    Point::new(row.origin.x, top),
+                    Size::new(row.size.width, width),
+                ),
+                fill,
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            }));
+        }
+    }
+    Ok(())
+}
+
+/// Renders [`mikui_runtime::NodeKind::TableRow`] (#274): its ground under its
+/// cells. Its lines are [`render_table`]'s.
 #[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
 fn render_table_row(
     tree: &AppTree,
@@ -7143,10 +7275,7 @@ fn render_table_row(
 ) -> Result<(), MikuiError> {
     let style = &node.resolved;
 
-    let background = style.background.or_else(|| {
-        mikui_core::components::checkbox::table_row_selected(tree, node.id)
-            .then_some(mikui_runtime::ColorRole::Muted)
-    });
+    let background = table_row_role(tree, node);
     if let Some(role) = background {
         let fill = color_role_fill(role, ctx.theme);
         ctx.scene.primitives.push(Primitive::Quad(Quad {
@@ -7180,22 +7309,6 @@ fn render_table_row(
 
     ctx.current_foreground = saved_foreground;
     ctx.current_background = saved_background;
-
-    let hairline = ctx.theme.tokens.spacing.stroke_width_hairline;
-    ctx.scene.primitives.push(Primitive::Quad(Quad {
-        rect: Rect::new(
-            Point::new(rect.origin.x, rect.origin.y + rect.size.height - hairline),
-            Size::new(rect.size.width, hairline),
-        ),
-        fill: crate::theme::stroke_for_blend_space(
-            ctx.theme.card().stroke,
-            Color::TRANSPARENT,
-            ctx.current_background,
-            ctx.blend_space,
-        ),
-        corner_radii: CornerRadii::all(0.0),
-        stroke: None,
-    }));
 
     layouts.push(NodeLayout {
         node: node.id,
