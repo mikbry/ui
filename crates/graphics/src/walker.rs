@@ -1854,7 +1854,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 FontWeight::Medium,
             );
             return Measured::new(
-                (measured.size.width + badge::chrome_width(&details)).ceil(),
+                measured.size.width + badge::chrome_width(&details),
                 recipe.height as f32,
             );
         }

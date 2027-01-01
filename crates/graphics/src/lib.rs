@@ -328,6 +328,8 @@ pub use default_fonts::{default_fonts, DefaultFontIds, DefaultFonts};
 mod system_fonts;
 #[cfg(not(target_arch = "wasm32"))]
 pub use system_fonts::attach_system_fonts;
+#[cfg(all(test, feature = "slug"))]
+mod badge_paint_tests;
 #[cfg(test)]
 mod button_motion_tests;
 #[cfg(all(test, feature = "slug", not(target_arch = "wasm32")))]

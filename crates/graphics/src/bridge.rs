@@ -764,13 +764,19 @@ pub mod builtins {
                     let details = badge::details(props);
                     let width = crate::components::measure_label_width(
                         ctx.text_system,
-                        ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
+                        // The face the label is painted in.
+                        ctx.registry
+                            .text_faces
+                            .get()
+                            .for_weight(crate::types::FontWeight::Medium)
+                            .unwrap_or(mikui_text::FontId::BITMAP),
                         recipe.font_size as f32,
                         recipe.line_height as f32,
                         label,
                     );
+                    // As the walk measures it: never narrower than the label.
                     Size::new(
-                        (width + badge::chrome_width(&details)).ceil(),
+                        mikui_text::layout_width_px(width) + badge::chrome_width(&details),
                         recipe.height as f32,
                     )
                 });
