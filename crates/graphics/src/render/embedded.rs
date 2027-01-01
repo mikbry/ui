@@ -98,6 +98,7 @@ use mikui_text::{FontRegistryRevision, TextSystem};
 
 use crate::scene::command::{build_render_commands, classify_primitive, RenderCommand, RenderLane};
 use crate::scene::ActiveTransform;
+use crate::scene::Backend;
 use crate::tessellation::{snap_stroked_quads, tessellate_primitives_with_scale};
 use crate::Scene;
 
@@ -527,6 +528,71 @@ pub struct EmbeddedRenderer {
     last_frame_slug_prepare_time: std::time::Duration,
 }
 
+/// What [`EmbeddedRenderer`] borrows from its host for one draw: the host's
+/// device and queue, the encoder it records into and the view it draws on.
+/// The host keeps all four and submits the encoder itself.
+pub struct EmbeddedFrame<'frame> {
+    device: &'frame wgpu::Device,
+    queue: &'frame wgpu::Queue,
+    encoder: &'frame mut wgpu::CommandEncoder,
+    view: &'frame wgpu::TextureView,
+    target_size: (u32, u32),
+    pub(super) timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'frame>>,
+    pub(super) backdrop_source: Option<&'frame wgpu::TextureView>,
+    pub(super) layer_target: Option<&'frame wgpu::Texture>,
+    pub(super) readable: bool,
+}
+
+impl<'frame> EmbeddedFrame<'frame> {
+    /// A frame on `view`, which is `target_size` physical pixels large.
+    pub fn new(
+        device: &'frame wgpu::Device,
+        queue: &'frame wgpu::Queue,
+        encoder: &'frame mut wgpu::CommandEncoder,
+        view: &'frame wgpu::TextureView,
+        target_size: (u32, u32),
+    ) -> Self {
+        Self {
+            device,
+            queue,
+            encoder,
+            view,
+            target_size,
+            timestamp_writes: None,
+            backdrop_source: None,
+            layer_target: None,
+            readable: false,
+        }
+    }
+}
+
+impl Backend for EmbeddedRenderer {
+    type Frame<'frame> = EmbeddedFrame<'frame>;
+    type Error = std::convert::Infallible;
+
+    fn draw(
+        &mut self,
+        scene: &Scene,
+        text: &dyn TextSystem,
+        frame: Self::Frame<'_>,
+    ) -> Result<(), Self::Error> {
+        self.render_into_internal(
+            frame.device,
+            frame.queue,
+            frame.encoder,
+            frame.view,
+            frame.target_size,
+            scene,
+            text,
+            frame.timestamp_writes,
+            frame.backdrop_source,
+            frame.layer_target,
+            frame.readable,
+        );
+        Ok(())
+    }
+}
+
 impl EmbeddedRenderer {
     /// Build the UI pipeline against the host's borrowed `device`,
     /// `target_format` — the format of the texture view the host will later
@@ -843,19 +909,9 @@ impl EmbeddedRenderer {
         scene: &Scene,
         text_system: &dyn TextSystem,
     ) {
-        self.render_into_internal(
-            device,
-            queue,
-            encoder,
-            view,
-            target_size,
-            scene,
-            text_system,
-            None,
-            None,
-            None,
-            true,
-        );
+        let mut frame = EmbeddedFrame::new(device, queue, encoder, view, target_size);
+        frame.readable = true;
+        let Ok(()) = Backend::draw(self, scene, text_system, frame);
     }
 
     /// Leave the mixing of a scrim's colour to whatever shows the target.
@@ -901,19 +957,9 @@ impl EmbeddedRenderer {
         text_system: &dyn TextSystem,
         timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
-        self.render_into_internal(
-            device,
-            queue,
-            encoder,
-            view,
-            target_size,
-            scene,
-            text_system,
-            timestamp_writes,
-            None,
-            None,
-            false,
-        );
+        let mut frame = EmbeddedFrame::new(device, queue, encoder, view, target_size);
+        frame.timestamp_writes = timestamp_writes;
+        let Ok(()) = Backend::draw(self, scene, text_system, frame);
     }
 
     #[allow(clippy::too_many_arguments)]

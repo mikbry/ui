@@ -172,19 +172,10 @@ impl EmbeddedRenderer {
             return Err(E::UnsupportedBackdrop);
         }
         let view = target.create_view(&Default::default());
-        self.render_into_internal(
-            device,
-            queue,
-            encoder,
-            &view,
-            (target.width(), target.height()),
-            scene,
-            text_system,
-            None,
-            None,
-            Some(target),
-            false,
-        );
+        let size = (target.width(), target.height());
+        let mut frame = super::EmbeddedFrame::new(device, queue, encoder, &view, size);
+        frame.layer_target = Some(target);
+        let Ok(()) = crate::scene::Backend::draw(self, scene, text_system, frame);
         Ok(())
     }
 
