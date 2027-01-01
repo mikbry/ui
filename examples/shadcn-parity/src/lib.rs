@@ -171,6 +171,9 @@ mod viewer_table;
 mod viewer_table_specimens;
 #[cfg(target_arch = "wasm32")]
 mod viewer_text_input;
+// The canvas focus check.
+#[cfg(target_arch = "wasm32")]
+mod viewer_canvas_focus;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_toast;
 
@@ -2613,6 +2616,36 @@ mod canvas_demo {
             )
         })
     }
+
+    /// The focused control's box in canvas CSS pixels, without its ring, for
+    /// the canvas focus check.
+    #[wasm_bindgen]
+    pub fn debug_focused_rect() -> Vec<f32> {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref()
+                .and_then(mikui_web::canvas::CanvasHandle::debug_focused_rect)
+                .map_or_else(Vec::new, |rect| rect.to_vec())
+        })
+    }
+
+    macro_rules! canvas_focus_reads {
+        ($($name:ident: $type:ty),*) => {$(
+            #[wasm_bindgen]
+            pub fn $name() -> $type {
+                CANVAS_HANDLE.with_borrow(|slot| {
+                    slot.as_ref()
+                        .map(mikui_web::canvas::CanvasHandle::$name)
+                        .unwrap_or_default()
+                })
+            }
+        )*};
+    }
+    canvas_focus_reads!(
+        debug_focused_clips: Vec<f32>,
+        debug_scroll_offsets: Vec<f32>,
+        debug_caret_visible: bool,
+        debug_focused_text: Vec<f32>
+    );
 
     /// Test/debug coordinates for hitting the focused control by pointer.
     #[wasm_bindgen]

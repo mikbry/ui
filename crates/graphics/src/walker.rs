@@ -615,6 +615,8 @@ pub struct WalkOutput {
     /// The focused editor's painted caret in window coordinates, also in its
     /// blink-off phase. `None` when no caret is on screen.
     pub caret_rect: Option<Rect>,
+    /// The focused editor's caret, also where a clip hides it.
+    pub caret_line: Option<Rect>,
 }
 
 /// Per-call counters [`walk_app_tree_cached`] returns alongside its
@@ -678,6 +680,8 @@ pub(crate) struct EditorPaint {
     pub composing: Option<Composing>,
     /// The focused editor and its painted caret, in window coordinates.
     pub caret: Option<(NodeId, Rect)>,
+    /// Where that caret is, also where nothing of it shows.
+    pub caret_line: Option<Rect>,
 }
 
 /// What a painter gave one text editor, for browser checks.
@@ -692,6 +696,31 @@ pub struct FieldPaint {
     pub text_rect: Rect,
     /// Set for the focused editor.
     pub caret_rect: Option<Rect>,
+}
+
+/// Where `local` is if painted next, under the transforms still open in
+/// `scene` and no clip.
+fn placed_rect(scene: &Scene, local: Rect) -> Rect {
+    use crate::types::{ActiveTransform, Primitive};
+    let mut transforms = vec![ActiveTransform::IDENTITY];
+    for primitive in &scene.primitives {
+        match primitive {
+            Primitive::PushTransform(next) => {
+                let active = transforms
+                    .last()
+                    .copied()
+                    .unwrap_or(ActiveTransform::IDENTITY);
+                transforms.push(active.compose_local(*next));
+            }
+            Primitive::PopTransform => {
+                transforms.pop();
+            }
+            _ => {}
+        }
+    }
+    transforms
+        .last()
+        .map_or(local, |active| active.affine.transform_rect_bounds(local))
 }
 
 /// Where `local` shows if painted next: under the transforms and clips still
@@ -4662,6 +4691,7 @@ fn walk_app_tree_inner_with_snapshot(
     let outer_editor = registry.editor.replace(EditorPaint {
         composing,
         caret: None,
+        caret_line: None,
     });
     {
         let mut ctx = WgpuRenderCtx {
@@ -5195,9 +5225,8 @@ fn walk_app_tree_inner_with_snapshot(
     registry.passive.borrow_mut().take(&mut hit_tests, &layouts);
 
     // A modal drops the hits of what it covers.
-    let caret_rect = registry
-        .editor
-        .replace(outer_editor)
+    let editor = registry.editor.replace(outer_editor);
+    let caret_rect = editor
         .caret
         .filter(|&(id, _)| hit_tests.iter().any(|hit| hit.node == id))
         .map(|(_, rect)| rect);
@@ -5249,6 +5278,7 @@ fn walk_app_tree_inner_with_snapshot(
             scroll_content_widths: scrolled.across.iter().map(|(&id, x)| (id, x[1])).collect(),
             scroll_viewports: scrolled.viewports,
             caret_rect,
+            caret_line: editor.caret_line,
         },
         stats.counts,
     ))
@@ -10659,7 +10689,10 @@ pub(crate) fn clamped_range(text: &str, (start, end): (usize, usize)) -> (usize,
 /// clips closed and every outer scope still open.
 pub(crate) fn record_caret(ctx: &WgpuRenderCtx<'_>, editor: NodeId, caret: Rect) {
     let shown = painted_rect(ctx.scene, caret);
-    ctx.registry.editor.borrow_mut().caret = shown.map(|rect| (editor, rect));
+    let line = placed_rect(ctx.scene, caret);
+    let mut paint = ctx.registry.editor.borrow_mut();
+    paint.caret = shown.map(|rect| (editor, rect));
+    paint.caret_line = Some(line);
 }
 
 /// [`resolve_text_field_style`] for the field `node`: dimmed while disabled,

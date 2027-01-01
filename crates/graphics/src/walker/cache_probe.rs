@@ -184,6 +184,7 @@ fn translation_diagnostic_geometry_input_and_invalidation() {
             // was actually dirty. Nothing here changes production eligibility.
             let mut replay = WalkOutput {
                 caret_rect: None,
+                caret_line: None,
                 scene: Scene::new(options.viewport),
                 hit_tests: Vec::new(),
                 row_areas: Vec::new(),
