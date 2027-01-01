@@ -8,7 +8,9 @@ import test, { after, suite } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
 import { generate } from './generate.mjs';
-import { STATES, boxes, cellValues, drive, expand, pageParts, round, verifiedPages } from './measure.mjs';
+import {
+  STATES, angleApart, angleOf, boxes, cellValues, drive, expand, fixedPoint, pageParts, round, verifiedPages,
+} from './measure.mjs';
 import { besideBox, pixelFault } from '../tabs-cells.mjs';
 import { apart, bytes, fadedBorder } from './verify-canvas.mjs';
 
@@ -870,4 +872,24 @@ test('a pixel of the Tabs is held to what its CSS says where a software browser 
   assert.ok(pixelFault(grey(242), grey(243), { tail: true }));
   assert.ok(pixelFault(grey(242), grey(242), tail));
   assert.ok(pixelFault(grey(240), grey(243), tail));
+});
+
+test('angleOf reads the turn of a computed transform', () => {
+  assert.equal(angleOf('none'), 0);
+  assert.equal(angleOf('matrix(0, 1, -1, 0, 0, 0)'), 90);
+  assert.equal(angleOf('matrix(0, -1, 1, 0, 0, 0)'), 270);
+  assert.ok(Number.isNaN(angleOf('matrix3d(1, 0, 0, 0)')));
+});
+
+test('angleApart is the shorter way round', () => {
+  assert.equal(angleApart(0, 360), 0);
+  assert.equal(angleApart(359, 1), 2);
+  assert.equal(angleApart(45, 315), 90);
+});
+
+test('fixedPoint is the pivot of the turn between two screen matrices', () => {
+  // A quarter turn about (10, 20), of an element placed at (3, 4).
+  const [x, y] = fixedPoint([1, 0, 0, 1, 3, 4], [0, 1, -1, 0, 26, 13]);
+  assert.ok(Math.abs(x - 10) < 1e-9 && Math.abs(y - 20) < 1e-9, `${x} ${y}`);
+  assert.equal(fixedPoint([1, 0, 0, 1, 3, 4], [1, 0, 0, 1, 3, 4]), undefined);
 });

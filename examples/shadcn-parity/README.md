@@ -808,6 +808,18 @@ The four Button specs (`button`, `button-size`, `button-link` and
 not checked yet. `verify.mjs` does not yet read a stored `inherit` or `mix`
 value: such a cell is reported as a difference.
 
+The Spinner's spec names what `animates` inside ours. Beside the stored cells,
+every Spinner of its specimens page is then compared with the reference's, in
+DOM and WebGPU: its size, its place in its Button or Badge, the colour it
+inherits, and, with the clock stopped at the same times, the angle (within 0.1
+degree in DOM, 0.5 on the canvas), the pivot, and in DOM the timing. A place is
+held to 0.05 px in DOM and 0.5 px on the canvas, which rounds layout. Two things
+are not compared. Our `Field` takes a control, so it holds no Spinner. Under
+reduced motion the reference keeps turning, while ours stands still at the angle
+0 in both and asks for no frames: only ours is checked. Our loading Button is
+disabled, and the reference's page has an enabled one: the canvas colour is
+compared with the reference's faded as ours in DOM is.
+
 For a spec without it, `verify.mjs` does not cover: states other than rest, boxes
 and layout (each component's `verify-*.mjs` does that), anything the WebGPU
 painter draws other than quads, and animations of anything but opacity on WebGPU. The data belongs to one

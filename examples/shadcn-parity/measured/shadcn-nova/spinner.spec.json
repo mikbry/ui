@@ -2,6 +2,14 @@
   "page": "spinner-specimens",
   "panels": true,
   "rendered": true,
+  "verify": {
+    "renderers": ["dom", "webgpu"],
+    "control": "{specimen} .mikui-spinner",
+    "holder": "button, [data-slot=badge]",
+    "skip": { "place": "field" },
+    "skipReason": "our Field takes a control, so it cannot hold a Spinner",
+    "stillReason": "the reference keeps turning there, and ours stands still at the angle 0 and asks for no frames"
+  },
   "unpainted": "a border without a width and an outline without a style draw nothing",
   "specimen": "[data-specimen-place={place}]",
   "axes": {

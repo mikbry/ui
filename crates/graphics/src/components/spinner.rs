@@ -63,7 +63,7 @@ pub(crate) fn paint(
                 crate::app::animation::Motion::Ring { inner, outer },
             ));
         }
-        ctx.scene.push_transform(NodeTransform {
+        let turn = NodeTransform {
             pivot: center,
             #[cfg(target_arch = "wasm32")]
             rotation: ctx.registry.spinner_rotation,
@@ -71,7 +71,9 @@ pub(crate) fn paint(
             rotation: 0.0,
             scale: 1.0,
             opacity: 1.0,
-        });
+        };
+        ctx.registry.note_turn(turn, rect);
+        ctx.scene.push_transform(turn);
         match glyph {
             Some(glyph) => crate::walker::icon::render_document(glyph, ctx.scene, rect, color),
             None => arc(ctx.scene, center, unit, color),
