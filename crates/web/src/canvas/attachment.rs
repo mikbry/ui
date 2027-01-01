@@ -408,6 +408,7 @@ pub(super) fn wheel_event(owner: &Rc<RefCell<CanvasApp>>, event: &WheelEvent) ->
     );
     let (dx, dy) = (event.delta_x(), event.delta_y());
     CanvasApp::update(owner, |app| {
+        app.reveal.pointer();
         if app.confirm_dialog.is_open() {
             return true;
         }
