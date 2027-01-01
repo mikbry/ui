@@ -791,7 +791,7 @@ mod cases {
 
     fn counter() {
         mod program {
-            include!("adr_programs/counter.rs");
+            include!("../examples/counter.rs");
 
             pub fn run() -> Result<(), MikuiError> {
                 main()
