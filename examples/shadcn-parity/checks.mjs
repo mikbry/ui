@@ -123,6 +123,14 @@ export const CHECKS = [
   check('button-group-places', 110),
   // It hovers and presses: a mouse, and no GPU.
   check('button-disabled-pointer', 13, 'viewer'),
+  // Measured on a developer machine: real keys and clicks, the canvas started for each case.
+  check('canvas-focus', 90),
+  check('canvas-focus-areas', 40, 'webgpu', 'verify-canvas-focus.mjs', ['areas']),
+  check('canvas-focus-caret', 80, 'webgpu', 'verify-canvas-focus.mjs', ['caret']),
+  check('canvas-focus-motion', 40, 'webgpu', 'verify-canvas-focus.mjs', ['motion']),
+  check('canvas-focus-ends', 60, 'webgpu', 'verify-canvas-focus.mjs', ['ends']),
+  check('canvas-focus-layout', 60, 'webgpu', 'verify-canvas-focus.mjs', ['layout']),
+  check('canvas-focus-presses', 45, 'webgpu', 'verify-canvas-focus.mjs', ['presses']),
   // Measured on a developer machine: real input methods and keys through DevTools.
   check('canvas-text-input', 18),
   // Measured on a developer machine: the waits between attempts are real time.

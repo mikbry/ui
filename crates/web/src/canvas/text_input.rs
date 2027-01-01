@@ -777,6 +777,7 @@ impl CanvasApp {
         if proxy.open && by_method {
             self.write_composing(id);
             self.edited();
+            self.caret_moved(id);
         } else if proxy.open {
             self.hold_from_tool(id);
         } else if composing {
@@ -854,6 +855,7 @@ impl CanvasApp {
                     },
                 );
                 self.edited();
+                self.caret_moved(id);
             }
             // The frame puts the element back.
             Err(_) => self.rebuild_and_render(),
@@ -897,6 +899,10 @@ impl CanvasApp {
             Ok(_) => {
                 if self.core.tree().focused_text_field() == Some(id) {
                     self.restart_caret_blink();
+                    // A selection by the pointer reveals nothing.
+                    if self.reveal.by_keys() {
+                        self.caret_moved(id);
+                    }
                 }
                 self.rebuild_and_render();
                 // Moved to clusters, maybe back to where the tree was.
@@ -919,6 +925,8 @@ impl CanvasApp {
         }
         proxy.open = false;
         let escaped = proxy.escaped;
+        // The browser's own end, not ours for a field that loses the focus.
+        let typed = data.is_some() && !self.pointer_press_active;
         let editor = proxy.editor.clone();
         let own = proxy.start.0.clone();
         // Nothing left, after Escape or back at the start, is a cancel.
@@ -932,6 +940,9 @@ impl CanvasApp {
         }
         self.composing = None;
         self.edited();
+        if typed {
+            self.caret_moved(id);
+        }
         self.show_proxies(&[(id, editor)]);
     }
 }
@@ -944,7 +955,10 @@ fn on_focus(app: &Rc<RefCell<CanvasApp>>, id: NodeId) {
         && state.overlay_node_allowed(id);
     drop(state);
     if enter {
-        CanvasApp::update(app, |state| state.on_canvas_focus(id));
+        CanvasApp::update(app, |state| {
+            state.reveal.native_focus(id);
+            state.on_canvas_focus(id);
+        });
     }
 }
 

@@ -187,6 +187,7 @@ mod file_input;
 #[path = "canvas_links.rs"]
 mod links;
 mod overlay;
+mod reveal;
 mod scrim_backdrop;
 mod scroll_input;
 mod select_list;
@@ -639,6 +640,7 @@ struct CanvasApp {
     /// moment later by `on_pointer_up`'s own correct decision, but still
     /// wrong, wasted work in between.
     pointer_press_active: bool,
+    reveal: reveal::PageReveal,
     /// `(node, cursor, now_ms, click_count)` from the most recent
     /// `pointerdown` that resolved to a live, enabled `TextField` (#574,
     /// porting the native `WgpuApp::last_text_field_press` onto this
@@ -882,6 +884,8 @@ struct CanvasApp {
     composing: Option<mikui_graphics::Composing>,
     /// The focused editor's painted caret, where a candidate window opens.
     caret_rect: Option<Rect>,
+    /// The focused editor's caret, also where a scroll area hides it.
+    caret_line: Option<Rect>,
     popovers: mikui_core::components::popover::Popovers,
     dismissed_tooltip: Option<NodeId>,
     input_views: Vec<NodeId>,
@@ -958,7 +962,10 @@ impl CanvasApp {
     // may run more than once (e.g. direct blend fallback) within one borrow.
     fn update<R>(owner: &RefCell<Self>, operation: impl FnOnce(&mut Self) -> R) -> R {
         let (result, notifications) = Retired::with_borrow(owner, |app, retired| {
+            let focused = app.interaction.focused_node;
             let result = operation(app);
+            app.reveal.moved(focused, app.interaction.focused_node);
+            app.reveal_caret();
             *retired = std::mem::take(&mut app.retired);
             let mut notifications = std::mem::take(&mut app.view_notifications);
             notifications.extend(app.live_views.iter().filter_map(|&root| {
@@ -974,6 +981,7 @@ impl CanvasApp {
             notify();
         }
         Self::follow_focus(owner);
+        Self::reveal_in_page(owner);
         result
     }
 
@@ -1784,6 +1792,7 @@ impl CanvasApp {
             Some(caret) => caret.rect,
             None => output.caret_rect,
         };
+        self.caret_line = output.caret_line.filter(|_| !self.confirm_dialog.is_open());
         if self.confirm_dialog.is_open()
             || legacy_modal.is_some()
             || self.overlay_modal_open()
@@ -2152,6 +2161,7 @@ impl CanvasApp {
     /// failure there is exactly this shape), so the drag is settled right
     /// here instead of left dangling.
     fn on_pointer_move(&mut self, x: f64, y: f64, pointer_id: i32, buttons: u16) {
+        self.reveal.pointer();
         if let Some(owner) = self.held_bar.as_ref().map(|held| held.pointer) {
             if owner == pointer_id {
                 self.pointer.update_cursor_raw(x, y);
@@ -2324,6 +2334,7 @@ impl CanvasApp {
     /// [`CanvasApp::drag_pointer_id`]'s own doc) and for multi-pointer
     /// isolation below.
     fn on_pointer_down(&mut self, x: f64, y: f64, pointer_id: i32, touch: bool) {
+        self.reveal.pointer();
         if let Some(owner) = self.held_bar.as_ref().map(|held| held.pointer) {
             if owner != pointer_id {
                 return;
@@ -3124,7 +3135,11 @@ impl CanvasApp {
         self.rebuild_and_render();
         editor
             .filter(|&id| self.interaction.focused_node == Some(id))
-            .and_then(|id| self.files.focusable_input(id))
+            .and_then(|id| {
+                let input = self.files.focusable_input(id)?;
+                self.reveal.press(id);
+                Some(input)
+            })
     }
 
     fn automatic_tooltip_trigger(&self) -> Option<NodeId> {
@@ -3239,11 +3254,15 @@ impl CanvasApp {
     /// Leave default Tab navigation to the browser if focus did not move.
     fn apply_tab_press(&mut self, new_focus: NodeId) -> bool {
         self.interaction.keyboard_input();
+        self.reveal.arrive();
+        self.reveal.keyboard();
         self.move_focus(new_focus)
     }
 
     /// [`CanvasApp::apply_tab_press`] without saying that a key did it.
     fn move_focus(&mut self, new_focus: NodeId) -> bool {
+        // Also where the focus stays, out of view.
+        self.reveal.request(new_focus);
         if Some(new_focus) == self.interaction.focused_node {
             return self.scroll_into_view(new_focus);
         }
@@ -3343,16 +3362,22 @@ impl CanvasApp {
                 return focus;
             }
         }
-        if current.is_none() {
-            return tab_in_entry(&order, reverse);
+        let target = if current.is_none() {
+            tab_in_entry(&order, reverse)
+        } else {
+            let app = owner.borrow();
+            if !app.overlay_modal_open()
+                && tab_escapes_canvas(app.core.tree(), &order, current, reverse)
+            {
+                None
+            } else {
+                next_tab_focus(&order, current, reverse)
+            }
+        };
+        if target.is_none() {
+            owner.borrow_mut().reveal.arrive();
         }
-        let app = owner.borrow();
-        if !app.overlay_modal_open()
-            && tab_escapes_canvas(app.core.tree(), &order, current, reverse)
-        {
-            return None;
-        }
-        next_tab_focus(&order, current, reverse)
+        target
     }
 
     /// Every enclosing `ScrollArea` ancestor of `target`, innermost first,
@@ -3397,16 +3422,18 @@ impl CanvasApp {
     /// border width — the same #513 review round 8 bug the native walker
     /// fixed, never ported to this consumer.
     fn scroll_into_view(&mut self, target: NodeId) -> bool {
+        let ring = self.reveal.ring();
+        self.scroll_control_into_view(target, ring)
+    }
+
+    /// [`CanvasApp::scroll_into_view`] with `ring` around the control.
+    fn scroll_control_into_view(&mut self, target: NodeId, ring: f32) -> bool {
         // A list scrolls itself, and only for keys.
         if self.in_list(target) {
             return false;
         }
         let attachment_moved = self.reveal_attachment_child(target);
         let horizontally_revealed = attachment_moved.is_some();
-        let areas = self.ancestor_scroll_areas(target);
-        if areas.is_empty() {
-            return horizontally_revealed;
-        }
         let Some(target_rect) = self
             .layouts
             .iter()
@@ -3416,9 +3443,18 @@ impl CanvasApp {
             return horizontally_revealed;
         };
         // The layouts are from before an attachment row moved.
-        let mut moved_rect = target_rect;
+        let mut moved_rect = target_rect.expand(ring);
         moved_rect.origin.x += attachment_moved.unwrap_or(0.0);
-        let revealed_x = self.reveal_x(target, moved_rect);
+        self.scroll_rect_into_view(target, moved_rect) || horizontally_revealed
+    }
+
+    /// Scrolls the scroll areas around `target` until they show `rect`.
+    fn scroll_rect_into_view(&mut self, target: NodeId, rect: Rect) -> bool {
+        let areas = self.ancestor_scroll_areas(target);
+        if areas.is_empty() {
+            return false;
+        }
+        let revealed_x = self.reveal_x(target, rect);
         let viewports: Vec<(NodeId, Rect)> = areas
             .into_iter()
             .map(|(scroll_id, outer_rect)| {
@@ -3438,11 +3474,10 @@ impl CanvasApp {
             .collect();
         scroll_areas_into_view(
             &viewports,
-            target_rect,
+            rect,
             &mut self.interaction.scroll_offsets,
             &self.scroll_content_lens,
         ) || revealed_x
-            || horizontally_revealed
     }
 
     /// Scroll every ancestor `ScrollArea` of `select_id` just far enough
@@ -3887,6 +3922,8 @@ impl CanvasApp {
         if belongs_to_input_method(event) {
             return None;
         }
+        self.reveal.let_go();
+        self.reveal.keyboard();
         if shows_focus_ring(&event.key()) && !event.ctrl_key() && !event.meta_key() {
             let before = self.interaction.ring_focus(self.core.tree());
             self.interaction.keyboard_input();
@@ -4014,7 +4051,7 @@ impl CanvasApp {
                     if let Some(trigger) = self.overlay.tab_from_panel(self.core.tree_mut(), node) {
                         self.focus_overlay_target(trigger);
                         self.rebuild_and_render();
-                        return Some(PendingKeyOp::Tab);
+                        return self.reveal.tab();
                     }
                 }
                 let routed = mikui_core::components::overlay::routed(self.core.tree(), node);
@@ -4038,7 +4075,7 @@ impl CanvasApp {
                     }
                     self.rebuild_and_render();
                     if dom_key == "Tab" {
-                        return Some(PendingKeyOp::Tab);
+                        return self.reveal.tab();
                     }
                     event.prevent_default();
                     return None;
@@ -4115,6 +4152,7 @@ impl CanvasApp {
                     focused,
                 )
                 .unwrap_or(focused);
+                self.reveal.request(target);
                 if self.scroll_into_view(target) {
                     self.rebuild_and_render();
                 }
@@ -4251,6 +4289,7 @@ impl CanvasApp {
             if select_closed {
                 self.rebuild_and_render();
                 if let Some(focused) = self.interaction.focused_node {
+                    self.reveal.request(focused);
                     self.scroll_into_view(focused);
                 }
             }
@@ -4334,7 +4373,7 @@ impl CanvasApp {
         }
 
         if key == Key::Tab {
-            return Some(PendingKeyOp::Tab);
+            return self.reveal.tab();
         }
 
         // Review (#672 round 4): the focused node's own key-repeat
@@ -4485,6 +4524,9 @@ impl CanvasApp {
             // its sole caller.
             self.restart_caret_blink();
             self.rebuild_and_render();
+            if let Some(id) = self.core.tree().focused_text_field() {
+                self.caret_moved(id);
+            }
             return None;
         }
 
@@ -4503,7 +4545,9 @@ impl CanvasApp {
                     event.prevent_default();
                     self.set_focused_node(Some(target));
                     self.rebuild_and_render();
-                    self.scroll_into_view(target);
+                    if self.scroll_into_view(target) {
+                        self.rebuild_and_render();
+                    }
                     return None;
                 }
             }
@@ -4531,6 +4575,15 @@ impl CanvasApp {
                 )
             {
                 event.prevent_default();
+                // The arrows move inside a radio group, and a Select can
+                // close: the focus stays.
+                if matches!(
+                    self.core.tree().get(focused).map(|node| &node.kind),
+                    Some(NodeKind::Custom { type_name, .. })
+                        if matches!(type_name.as_str(), "radio_group" | "select")
+                ) {
+                    self.reveal.request(focused);
+                }
                 // #581 review round 9: an ArrowDown/ArrowUp that just
                 // opened the select or moved its highlight can leave the
                 // highlighted row outside an enclosing `ScrollArea`'s own
@@ -4663,7 +4716,10 @@ impl CanvasApp {
             // Props can grow between frames: refresh geometry and scroll
             // limits before bringing the effective enabled row into view.
             self.rebuild_and_render();
-            self.scroll_into_view(focused);
+            self.reveal.request(focused);
+            if self.scroll_into_view(focused) {
+                self.rebuild_and_render();
+            }
         }
         consumed
     }
@@ -4705,6 +4761,7 @@ impl CanvasApp {
         if command::apply_query_key(self.core.tree_mut(), id, edit) == Some(true) {
             self.rebuild_and_render();
             if let Some(highlighted) = command::highlighted_button_id(self.core.tree(), id) {
+                self.reveal.request(highlighted);
                 if self.scroll_into_view(highlighted) {
                     self.rebuild_and_render();
                 }
@@ -4809,6 +4866,8 @@ impl CanvasApp {
             self.rebuild_and_render();
             return;
         }
+        // The release opens the panels that move the focus.
+        self.reveal.keyboard();
         let activated = press.release(
             self.core.tree_mut(),
             id,
@@ -4859,6 +4918,7 @@ impl CanvasApp {
     /// Tab action move DOM focus off the canvas) must not leave that
     /// `Button`'s ring stuck on screen.
     fn on_canvas_blur(&mut self) {
+        self.reveal.let_go();
         self.finish_view_drag(true);
         let bar_let_go = self.let_go_of_bar();
         self.finger_pan = None;
@@ -4937,6 +4997,7 @@ impl CanvasApp {
     /// itself via `try_borrow`.
     fn on_canvas_focus(&mut self, entry: NodeId) {
         self.set_focused_node(Some(entry));
+        self.reveal.request(entry);
         // #416 review follow-up: `entry` may sit scrolled out of its
         // ancestor `ScrollArea`'s own viewport — bring it on screen the
         // same way [`CanvasApp::apply_tab_press`]'s own within-canvas Tab
@@ -5348,7 +5409,7 @@ impl CanvasApp {
             ) {
                 self.scroll_select_highlight_into_view(click.node);
             } else {
-                self.scroll_into_view(click.node);
+                self.scroll_control_into_view(click.node, 0.);
             }
         }
         let action_id = match dispatch_result {
@@ -6018,12 +6079,17 @@ fn scroll_areas_into_view(
         let target_top = target_rect.origin.y;
         let target_bottom = target_top + target_rect.size.height;
         let current = scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
-        let desired = if target_top < viewport_top {
-            current - (viewport_top - target_top)
-        } else if target_bottom > viewport_bottom {
-            current + (target_bottom - viewport_bottom)
-        } else {
+        // As CSS `nearest`: a target that covers the view stays, or it would go
+        // from one edge to the other.
+        let above = target_top < viewport_top;
+        let under = target_bottom > viewport_bottom;
+        if above == under {
             continue;
+        }
+        let desired = if above != (target_rect.size.height > viewport.size.height) {
+            current + (target_top - viewport_top)
+        } else {
+            current + (target_bottom - viewport_bottom)
         };
         let content_len = scroll_content_lens
             .get(&scroll_id)
@@ -7690,6 +7756,9 @@ fn spawn_clipboard_paste(app: Rc<RefCell<CanvasApp>>, snapshot: FocusedTextField
                 // `Promise` resolves, which is exactly when this runs.
                 app.restart_caret_blink();
                 app.rebuild_and_render();
+                if let Some(id) = app.core.tree().focused_text_field() {
+                    app.caret_moved(id);
+                }
             }
         }),
         Err(err) => {
@@ -7743,6 +7812,9 @@ fn spawn_clipboard_cut(
                     // which is exactly when this runs.
                     app.restart_caret_blink();
                     app.rebuild_and_render();
+                    if let Some(id) = app.core.tree().focused_text_field() {
+                        app.caret_moved(id);
+                    }
                 }
             });
         }),
@@ -9133,6 +9205,7 @@ pub async fn mount_with_render_mode(
         layouts: Vec::new(),
         key_pressed_button: None,
         pointer_press_active: false,
+        reveal: Default::default(),
         last_text_field_press: None,
         slider_drag: None,
         drag_pointer_id: None,
@@ -9172,6 +9245,7 @@ pub async fn mount_with_render_mode(
         comboboxes: combobox::Comboboxes::default(),
         composing: None,
         caret_rect: None,
+        caret_line: None,
         popovers: mikui_core::components::popover::Popovers::default(),
         dismissed_tooltip: None,
         input_views: Vec::new(),
@@ -9225,11 +9299,9 @@ pub async fn mount_with_render_mode(
             ))
         })?;
 
-    let _ = app
-        .borrow()
-        .inputs
-        .sentinels
-        .set([sentinel_before.clone(), sentinel_after.clone()]);
+    let sentinels = [sentinel_before.clone(), sentinel_after.clone()];
+    reveal::raise(&sentinels);
+    let _ = app.borrow().inputs.sentinels.set(sentinels);
     wire_listeners(&canvas, &sentinel_before, &sentinel_after, &app);
     let read = Rc::downgrade(&app);
     let write = read.clone();
@@ -9318,8 +9390,10 @@ fn make_focus_sentinel(
     let _ = element.set_attribute("data-mikui-focus-sentinel", which);
     let _ = element.set_attribute(
         "style",
-        "position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none;",
+        "display: block; position: fixed; inset: auto; top: 0; left: 0; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; opacity: 0; overflow: hidden; pointer-events: none;",
     );
+    reveal::dress_sentinel(document, &element)
+        .map_err(|err| CanvasError(format!("preparing a focus sentinel failed: {err:?}")))?;
     Ok(element)
 }
 
@@ -9434,15 +9508,19 @@ fn wire_listeners(
             // `crate::pointer::left_button_state` enforces natively: a
             // right/middle-click must never arm (and, on release, fire) a
             // canvas button.
-            if event.button() == 2 && event.pointer_type() == "mouse" {
-                let (left, top, _) = canvas_origin(&app);
-                let (client_x, client_y) = crate::utils::client_position(&event);
-                let at = Point::new((client_x - left) as f32, (client_y - top) as f32);
-                if CanvasApp::update(&app, |app| app.right_press_member(at)) {
-                    event.prevent_default();
-                }
-            }
             if event.button() != 0 {
+                // Before the press moves the focus: it scrolls nothing.
+                if let Ok(mut app) = app.try_borrow_mut() {
+                    app.reveal.hold();
+                }
+                if event.button() == 2 && event.pointer_type() == "mouse" {
+                    let (left, top, _) = canvas_origin(&app);
+                    let (client_x, client_y) = crate::utils::client_position(&event);
+                    let at = Point::new((client_x - left) as f32, (client_y - top) as f32);
+                    if CanvasApp::update(&app, |app| app.right_press_member(at)) {
+                        event.prevent_default();
+                    }
+                }
                 return;
             }
             let (left, top, dpr) = canvas_origin(&app);
@@ -9484,7 +9562,11 @@ fn wire_listeners(
                     (f64::from(event.client_x()) - left) as f32,
                     (f64::from(event.client_y()) - top) as f32,
                 );
-                if CanvasApp::update(&app, |app| app.on_context_menu(cursor)) {
+                if CanvasApp::update(&app, |app| {
+                    app.reveal.pointer();
+                    app.reveal.let_go();
+                    app.on_context_menu(cursor)
+                }) {
                     event.prevent_default();
                 }
             }
@@ -9498,6 +9580,9 @@ fn wire_listeners(
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
             if event.button() != 0 {
+                if let Ok(mut app) = app.try_borrow_mut() {
+                    app.reveal.let_go();
+                }
                 return;
             }
             let (left, top, dpr) = canvas_origin(&app);
@@ -9507,11 +9592,34 @@ fn wire_listeners(
             let file = CanvasApp::update(&app, |app| app.on_pointer_up(x, y, event.pointer_id()));
             if let Some(input) = file {
                 // The native focus event can synchronously re-enter the app.
-                let _ = input.focus();
+                let _ = input.focus_with_options(&crate::render::in_place());
             }
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ =
             canvas.add_event_listener_with_callback("pointerup", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    // On Linux the browser pastes the selected text as the middle button is
+    // let go: into the element that has the focus, wherever the pointer is, and
+    // scrolls the page to it. Only a press on that editor asks for it.
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::MouseEvent| {
+            if event.button() != 1 {
+                return;
+            }
+            let (left, top, _) = canvas_origin(&app);
+            let cursor = Point::new(
+                (f64::from(event.client_x()) - left) as f32,
+                (f64::from(event.client_y()) - top) as f32,
+            );
+            if !app.borrow().on_focused_editor(cursor) {
+                event.prevent_default();
+            }
+        }) as Box<dyn FnMut(web_sys::MouseEvent)>);
+        let _ =
+            canvas.add_event_listener_with_callback("mouseup", closure.as_ref().unchecked_ref());
         closure.forget();
     }
 
@@ -9550,7 +9658,10 @@ fn wire_listeners(
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
-            CanvasApp::update(&app, |app| app.on_pointer_cancel(event.pointer_id()));
+            CanvasApp::update(&app, |app| {
+                app.reveal.let_go();
+                app.on_pointer_cancel(event.pointer_id());
+            });
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointercancel", closure.as_ref().unchecked_ref());
@@ -9638,11 +9749,12 @@ fn wire_listeners(
                         .and_then(file_input::props)
                         .is_some()
                 {
-                    CanvasApp::tab_to(&app, entry);
+                    CanvasApp::hand_focus_on(&app, entry);
                 } else {
                     // Focus reached the canvas without a press: by Tab.
                     CanvasApp::update(&app, |app| {
                         app.interaction.keyboard_input();
+                        app.reveal.keyboard();
                         app.on_canvas_focus(entry);
                     });
                 }
@@ -9797,7 +9909,7 @@ fn wire_sentinel_listeners(
     for sentinel in [sentinel_before, sentinel_after] {
         let canvas = canvas.clone();
         let closure = Closure::wrap(Box::new(move |_event: web_sys::FocusEvent| {
-            let _ = canvas.focus();
+            let _ = canvas.focus_with_options(&crate::render::in_place());
         }) as Box<dyn FnMut(web_sys::FocusEvent)>);
         let _ =
             sentinel.add_event_listener_with_callback("focus", closure.as_ref().unchecked_ref());
@@ -9837,6 +9949,10 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
         .unwrap_or(1.0)
         .max(0.0001);
     CanvasApp::update(app, |app| {
+        // Also a canvas that is attached, or attached again, after its mount.
+        if let Some(sentinels) = app.inputs.sentinels.get() {
+            reveal::raise(sentinels);
+        }
         app.resize(rect.width().max(1.0), rect.height().max(1.0), dpr);
         // A moved canvas of the same size does not draw again.
         app.follow_browser_date_pickers();
@@ -9846,6 +9962,8 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
 /// Page scroll changes the canvas-local viewport without resizing its surface.
 fn recenter_overlays_on_scroll(app: &Rc<RefCell<CanvasApp>>) {
     CanvasApp::update(app, |app| {
+        // Whoever scrolls the page, it stays where they put it.
+        app.reveal.pointer();
         app.place_graphics_message();
         app.follow_browser_date_pickers();
         if !app.confirm_dialog.is_open() && app.overlay.top().is_none() && !app.has_raised_focus() {
@@ -13790,6 +13908,23 @@ mod tests {
              content y 1..37, same inset the fixture's own closed_select_rect already \
              carries"
         );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn scroll_areas_into_view_keeps_a_target_that_covers_the_view() {
+        let area = mikui_runtime::AppTree::new().root();
+        let view = Rect::new(Point::new(0., 100.), Size::new(100., 50.));
+        let lens = HashMap::from([(area, 1000.)]);
+        let mut offsets = HashMap::from([(area, 200.)]);
+        let mut show = |y: f32| {
+            let target = Rect::new(Point::new(0., y), Size::new(100., 80.));
+            scroll_areas_into_view(&[(area, view)], target, &mut offsets, &lens)
+                .then(|| offsets[&area])
+        };
+        assert_eq!(show(90.), None, "covers the view");
+        // Taller than the view and past one edge: the other edges meet.
+        assert_eq!(show(40.), Some(170.), "bottoms");
+        assert_eq!(show(130.), Some(200.), "tops");
     }
 
     /// #416: once a target is already fully visible, scrolling toward it

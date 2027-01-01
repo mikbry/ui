@@ -249,7 +249,10 @@ impl FileInput {
             let enabled = state.files.focusable_input(id).is_some();
             drop(state);
             if enabled {
-                CanvasApp::update(app, |state| state.on_canvas_focus(id));
+                CanvasApp::update(app, |state| {
+                    state.reveal.native_focus(id);
+                    state.on_canvas_focus(id);
+                });
             }
         })?;
         input.listen("blur", owner, move |app, event| {
@@ -262,6 +265,9 @@ impl FileInput {
                 });
             let clear = state.interaction.focused_node == Some(id) && !to_canvas;
             drop(state);
+            if let Ok(mut state) = app.try_borrow_mut() {
+                state.reveal.release(id);
+            }
             if clear {
                 CanvasApp::update(app, CanvasApp::on_canvas_blur);
             }
@@ -287,6 +293,11 @@ impl FileInput {
                     CanvasApp::update(app, |state| state.on_key_down(event));
                 }
                 _ => {}
+            }
+        })?;
+        input.listen("pointerdown", owner, move |app, _| {
+            if let Ok(mut state) = app.try_borrow_mut() {
+                state.reveal.press(id);
             }
         })?;
         input.listen("click", owner, move |app, event| {

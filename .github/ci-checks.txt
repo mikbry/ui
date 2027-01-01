@@ -258,6 +258,7 @@ run wasm32-browser-tests: fi
 run wasm32-browser-tests: "$bin" --version
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::combobox
+run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::reveal
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::declared_transform_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::device
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --test scrollbars_canvas
@@ -471,6 +472,13 @@ check button-mix-dark-rtl-1: node verify-button-mix.mjs dark rtl 1/2 [webgpu-poi
 check button-mix-dark-rtl-2: node verify-button-mix.mjs dark rtl 2/2 [webgpu-pointer]
 check button-group-places: node verify-button-group-places.mjs [webgpu]
 check button-disabled-pointer: node verify-button-disabled-pointer.mjs [viewer]
+check canvas-focus: node verify-canvas-focus.mjs [webgpu]
+check canvas-focus-areas: node verify-canvas-focus.mjs areas [webgpu]
+check canvas-focus-caret: node verify-canvas-focus.mjs caret [webgpu]
+check canvas-focus-motion: node verify-canvas-focus.mjs motion [webgpu]
+check canvas-focus-ends: node verify-canvas-focus.mjs ends [webgpu]
+check canvas-focus-layout: node verify-canvas-focus.mjs layout [webgpu]
+check canvas-focus-presses: node verify-canvas-focus.mjs presses [webgpu]
 check canvas-text-input: node verify-canvas-text-input.mjs [webgpu]
 check device-loss: node verify-device-loss.mjs [webgpu]
 check calendar: node verify-calendar.mjs [webgpu-pointer]
