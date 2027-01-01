@@ -33,11 +33,11 @@ use mikui_text::{
     BitmapTextSystem, FontId, GlyphFormat, HintingMode, LayoutGlyph, LayoutRun, LayoutSpec,
     OutlineKey, SfntFace, TextRenderClass, TextSystem, VariationSettings,
 };
+use mikui_vector::PlacedSlugGlyph;
 use mikui_vector::{
     extract_slug_glyph, glyph_outline_to_path, SlugBlobCache, SlugEncodeError, SlugGlyph,
     SlugGlyphKey,
 };
-use mikui_wgpu::PlacedSlugGlyph;
 
 use crate::tessellation::map_align;
 use crate::types::{

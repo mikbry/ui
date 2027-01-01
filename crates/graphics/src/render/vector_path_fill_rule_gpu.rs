@@ -16,7 +16,8 @@
 //!   position, not the authored one.
 
 use mikui_vector::Affine2;
-use mikui_wgpu::{Bounds, FillRule, PathCommand, PlacedVectorPath, SlugAdapter, Vec2, VectorPath};
+use mikui_vector::{Bounds, FillRule, PathCommand, PlacedVectorPath, Vec2, VectorPath};
+use mikui_wgpu::SlugAdapter;
 
 use super::offscreen::OffscreenRenderer;
 use super::INTERMEDIATE_FORMAT;

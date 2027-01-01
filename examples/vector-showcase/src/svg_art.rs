@@ -150,7 +150,7 @@ fn draw_svg(
 mod tests {
     use super::*;
     use mikui_svg::GradientKind;
-    use mikui_wgpu::PathPaint;
+    use mikui_vector::PathPaint;
 
     #[test]
     fn sunset_lowers_to_linear_and_radial_fills_and_a_gradient_stroke() {

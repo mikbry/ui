@@ -84,7 +84,7 @@ pub(crate) fn swept_radii(unit: f32) -> (f32, f32) {
 #[cfg(feature = "slug")]
 fn arc(scene: &mut Scene, center: Point, unit: f32, color: Color) {
     use crate::types::PlacedVectorPath;
-    use mikui_wgpu::{Bounds, FillRule, LineCap, PathCommand, Stroke, Vec2, VectorPath};
+    use mikui_vector::{Bounds, FillRule, LineCap, PathCommand, Stroke, Vec2, VectorPath};
     use std::sync::{Arc, LazyLock};
 
     static ARC: LazyLock<Arc<VectorPath>> = LazyLock::new(|| {

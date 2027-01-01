@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 #[cfg(feature = "slug")]
 use crate::types::PlacedVectorPath;
 #[cfg(feature = "slug")]
-use mikui_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
+use mikui_vector::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 
 /// Card chrome — rounded rect with fill, stroke, and an optional elevation
 /// shadow (#415, `style.shadow`). The shadcn "Card" primitive (minus the
@@ -121,7 +121,7 @@ fn card_triangulated(scene: &mut Scene, rect: Rect, style: &CardStyle) {
 /// corners + border lane, in place of the triangulated approximation.
 ///
 /// The border is *filled* geometry (an outer-minus-inner annulus, built by
-/// [`build_rounded_rect_border_path`]), not a [`mikui_wgpu::Stroke`]
+/// [`build_rounded_rect_border_path`]), not a [`mikui_vector::Stroke`]
 /// centered on a path. Codex round-1 review of #141 found that a centered
 /// stroke on the fill's own outer boundary paints half the border outside
 /// the card's allocated rect; round-2 review found that re-centering the
@@ -398,7 +398,7 @@ fn reverse_contour(commands: &[PathCommand]) -> Vec<PathCommand> {
 /// Build the card border as a single filled annulus — the fill's own outer
 /// contour, plus a smaller inner contour (the border's inner edge) wound the
 /// opposite direction so [`FillRule::NonZero`] punches it out as a hole —
-/// rather than as a [`mikui_wgpu::Stroke`] centered on some
+/// rather than as a [`mikui_vector::Stroke`] centered on some
 /// centerline path.
 ///
 /// Codex round-2 review of #141 found that centering a stroke on an *inset*

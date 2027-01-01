@@ -311,7 +311,9 @@ pub use walker::{
 // + WGSL coverage pipeline; mikui-graphics re-exports its surface so consumers
 // don't also name the adapter crate directly.
 #[cfg(feature = "slug")]
-pub use mikui_wgpu::{PlacedSlugGlyph, PreparedSlug, SlugAdapter};
+pub use mikui_vector::PlacedSlugGlyph;
+#[cfg(feature = "slug")]
+pub use mikui_wgpu::{PreparedSlug, SlugAdapter};
 
 // #67 renderer-side outline-text glue.
 #[cfg(feature = "slug")]

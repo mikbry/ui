@@ -20,8 +20,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use mikui_vector::PlacedSlugGlyph;
 use mikui_vector::{BandRange, FillRule, GlyphBounds, SlugCurve, SlugGlyph, Vec2};
-use mikui_wgpu::{PlacedSlugGlyph, SlugAdapter};
+use mikui_wgpu::SlugAdapter;
 
 use super::offscreen::{OffscreenRenderer, BYTES_PER_PIXEL};
 
