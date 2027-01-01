@@ -1028,6 +1028,7 @@ fn render_node(
                 el.set_attribute("class", class)?;
             }
             el.set_attribute("data-slot", "table-caption")?;
+            el.set_attribute(CAPTION_NODE_ATTRIBUTE, &caption_node_value(node.id))?;
             let style = table_element_style(&el)?;
             let margin = CAPTION_MARGIN;
             style.set_property(
@@ -1711,6 +1712,13 @@ fn is_table_caption(tree: &AppTree, id: NodeId) -> bool {
         .is_some_and(|node| matches!(node.kind, NodeKind::TableCaption(_)))
 }
 
+/// On a `<caption>`: the node it was rendered from.
+const CAPTION_NODE_ATTRIBUTE: &str = "data-mikui-caption";
+
+fn caption_node_value(id: NodeId) -> String {
+    format!("{}:{}", id.index(), id.generation())
+}
+
 /// A table's section nodes with their elements. The caption and the
 /// `<colgroup>` are no sections.
 fn table_sections<'a>(
@@ -1725,7 +1733,8 @@ fn table_sections<'a>(
         .zip(
             element_children(table)
                 .into_iter()
-                .filter(|el| !matches!(el.tag_name().as_str(), "CAPTION" | "COLGROUP")),
+                // `tagName` is lower-case in an XHTML document.
+                .filter(|el| !matches!(el.local_name().as_str(), "caption" | "colgroup")),
         )
 }
 
@@ -1820,7 +1829,13 @@ fn apply_table_plan(
         .find_map(|&id| tree.get(id));
     match caption {
         Some(caption) => {
-            let el = match caption_el.take() {
+            let node_value = Some(caption_node_value(caption.id));
+            if let Some(el) =
+                caption_el.take_if(|el| el.get_attribute(CAPTION_NODE_ATTRIBUTE) != node_value)
+            {
+                el.remove();
+            }
+            let el = match caption_el {
                 Some(el) => el,
                 None => {
                     let el = render_ordinary_child(tree, caption.id, document, owner)?;
