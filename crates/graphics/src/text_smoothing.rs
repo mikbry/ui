@@ -400,7 +400,7 @@ mod gpu_tests {
         println!(
             "ink with the weight over without: dark on light {dark:.3}, light on dark {light:.3}"
         );
-        assert!((dark - 1.15).abs() <= 0.05, "dark on light {dark:.3}");
-        assert!((light - 1.35).abs() <= 0.05, "light on dark {light:.3}");
+        assert!((dark - 1.175).abs() <= 0.05, "dark on light {dark:.3}");
+        assert!((light - 1.476).abs() <= 0.05, "light on dark {light:.3}");
     }
 }

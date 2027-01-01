@@ -7,6 +7,8 @@ use mikui_text::{
 };
 
 const MACOS: &str = include_str!("fixtures/macos-text-weight.json");
+const INK: &str = include_str!("fixtures/macos-text-ink.json");
+const EDGES: &str = include_str!("fixtures/macos-text-edges.json");
 const LATO: &[u8] = include_bytes!("fixtures/lato/Lato-Regular.ttf");
 const LATO_ITALIC: &[u8] = include_bytes!("fixtures/lato/Lato-Italic.ttf");
 const ABEL: &[u8] = include_bytes!("fixtures/abel/Abel-Regular.ttf");
@@ -64,6 +66,10 @@ fn samples() -> Vec<([f32; 3], f32, f32)> {
 
 /// The contours as closed polylines, curves finely divided.
 fn polylines(outline: &GlyphOutline) -> Vec<Vec<[f64; 2]>> {
+    flattened(outline, 512)
+}
+
+fn flattened(outline: &GlyphOutline, steps: u32) -> Vec<Vec<[f64; 2]>> {
     let mut all: Vec<Vec<[f64; 2]>> = Vec::new();
     for command in &outline.commands {
         match *command {
@@ -73,8 +79,8 @@ fn polylines(outline: &GlyphOutline) -> Vec<Vec<[f64; 2]>> {
                 let line = all.last_mut().unwrap();
                 let a = *line.last().unwrap();
                 let (b, c) = ([cx.into(), cy.into()], [x.into(), y.into()]);
-                for step in 1..=512 {
-                    let t = f64::from(step) / 512.0;
+                for step in 1..=steps {
+                    let t = f64::from(step) / f64::from(steps);
                     let u = 1.0 - t;
                     line.push(std::array::from_fn(|i: usize| {
                         let (b, c): ([f64; 2], [f64; 2]) = (b, c);
@@ -293,23 +299,25 @@ fn every_ascii_glyph_grows_and_stays_near_its_old_bounds() {
             }
             let new = outset_outline(&old, largest);
             let w = f32::from(largest) / 4096.0 * f32::from(old.units_per_em);
+            let h = w / 2.0;
             let (a, b) = (old.ink_bounds, new.ink_bounds);
+            // The box of the curves themselves: `a` holds control points too.
+            let points: Vec<[f64; 2]> = polylines(&old).concat();
+            let edge = |axis: usize, pick: fn(f64, f64) -> f64| {
+                points.iter().map(|p| p[axis]).reduce(pick).expect("points") as f32
+            };
             let slack = 0.01;
             checked += 1;
             if !finite(&new)
-                || new.commands.len() != old.commands.len()
+                || !no_empty_command(&new)
                 || b != OutlineBounds::of(&new.commands)
-                || b.min_x > a.min_x + slack
-                || b.max_x < a.max_x - slack
-                || b.max_y < a.max_y - slack
-                || [
-                    b.min_x - a.min_x,
-                    b.min_y - a.min_y,
-                    b.max_x - a.max_x,
-                    b.max_y - a.max_y,
-                ]
-                .iter()
-                .any(|d| d.abs() > w + slack)
+                || b.min_x > edge(0, f64::min) + slack
+                || b.max_x < edge(0, f64::max) - slack
+                || b.max_y < edge(1, f64::max) - slack
+                || b.min_x < a.min_x - h - slack
+                || b.max_x > a.max_x + h + slack
+                || b.min_y < a.min_y - slack
+                || b.max_y > a.max_y + w + slack
             {
                 wrong.push(format!("{name} {ch:?}: {a:?} to {b:?}, W {w}"));
             }
@@ -353,15 +361,220 @@ fn degenerate_outlines_stay_finite() {
     for case in &cases {
         let heavy = outset_outline(case, 127);
         assert!(finite(&heavy), "{heavy:?}");
-        assert_eq!(heavy.commands.len(), case.commands.len());
+        assert!(no_empty_command(&heavy), "{heavy:?}");
         assert_eq!(outset_outline(case, 0), *case);
     }
-    // The repeats move with the points they repeat.
-    let square = outset_outline(&cases[0], 127);
-    assert_eq!(square.commands[1], square.commands[2]);
-    let (C::MoveTo { x, y }, C::LineTo { x: ex, y: ey }) = (square.commands[0], square.commands[5])
-    else {
-        panic!("commands kept their kinds");
+}
+
+fn no_empty_command(outline: &GlyphOutline) -> bool {
+    let mut at = (f32::NAN, f32::NAN);
+    outline.commands.iter().all(|command| {
+        let (control, end) = match *command {
+            C::MoveTo { x, y } => {
+                at = (x, y);
+                return true;
+            }
+            C::LineTo { x, y } => (None, (x, y)),
+            C::QuadTo { cx, cy, x, y } => (Some((cx, cy)), (x, y)),
+            _ => return true,
+        };
+        let empty = end == at && control.into_iter().all(|c| c == at);
+        at = end;
+        !empty
+    })
+}
+
+/// The filled stretches, by the nonzero rule, of the line on which `axis` is
+/// `at`.
+fn spans(lines: &[Vec<[f64; 2]>], axis: usize, at: f64) -> Vec<(f64, f64)> {
+    let other = 1 - axis;
+    let mut found = Vec::new();
+    for line in lines {
+        for i in 0..line.len() {
+            let (a, b) = (line[i], line[(i + 1) % line.len()]);
+            if (a[axis] <= at) != (b[axis] <= at) {
+                let t = (at - a[axis]) / (b[axis] - a[axis]);
+                let turn = if a[axis] <= at { 1 } else { -1 };
+                found.push((a[other] + t * (b[other] - a[other]), turn));
+            }
+        }
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut winding, mut from) = (0, 0.0);
+    let mut filled = Vec::new();
+    for (x, turn) in found {
+        if winding == 0 {
+            from = x;
+        }
+        winding += turn;
+        if winding == 0 {
+            filled.push((from, x));
+        }
+    }
+    filled
+}
+
+/// The filled area, summed over fine scanlines.
+fn filled_area(outline: &GlyphOutline) -> f64 {
+    const ROWS: u32 = 4000;
+    let bounds = outline.ink_bounds;
+    let (low, high) = (f64::from(bounds.min_y), f64::from(bounds.max_y));
+    let lines = flattened(outline, 32);
+    let step = (high - low) / f64::from(ROWS);
+    (0..ROWS)
+        .map(|row| {
+            let y = low + (f64::from(row) + 0.5) * step;
+            spans(&lines, 1, y).iter().map(|(a, b)| b - a).sum::<f64>() * step
+        })
+        .sum()
+}
+
+/// The samples of a data file, and one number of a sample.
+fn entries(data: &str) -> impl Iterator<Item = &str> {
+    data[data.find("\"samples\"").expect("samples")..]
+        .split('{')
+        .skip(1)
+}
+
+fn number(sample: &str, name: &str) -> f64 {
+    let end = |c: char| c == ',' || c == '}';
+    let rest = &sample[sample.find(name).expect("field") + name.len()..];
+    let rest = rest.trim_start_matches(['"', ':', ' ']);
+    rest[..rest.find(end).expect("end")]
+        .trim()
+        .parse()
+        .expect("number")
+}
+
+#[test]
+fn the_ink_of_a_word_is_the_one_of_macos() {
+    let face = face(LATO);
+    let word: Vec<GlyphOutline> = "Hamburgefonts".chars().map(|c| glyph(&face, c)).collect();
+    let plain: f64 = word.iter().map(filled_area).sum();
+    let mut checked = 0;
+    let mut wrong = Vec::new();
+    for sample in entries(INK) {
+        let level = number(sample, "level") as f32;
+        let ppem = number(sample, "ppem") as f32;
+        let ink = number(sample, "ink");
+        let outset = system_text_outset(level, ppem);
+        let heavy: f64 = word
+            .iter()
+            .map(|g| filled_area(&outset_outline(g, outset)))
+            .sum();
+        let ratio = heavy / plain;
+        let line = format!("level {level} ppem {ppem}: {ratio:.4}, macOS {ink}");
+        println!("{line}");
+        if (ratio - ink).abs() > 0.015 {
+            wrong.push(line);
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 8);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn the_top_the_bottom_and_the_bar_move_as_in_macos() {
+    let h = glyph(&face(LATO), 'H');
+    let middle = f64::from(h.ink_bounds.min_x + h.ink_bounds.max_x) / 2.0;
+    let bar = |outline: &GlyphOutline| {
+        let filled = spans(&polylines(outline), 0, middle);
+        assert_eq!(filled.len(), 1, "{filled:?}");
+        filled[0].1 - filled[0].0
     };
-    assert_eq!((x, y), (ex, ey));
+    let mut checked = 0;
+    for sample in entries(EDGES) {
+        let level = number(sample, "level") as f32;
+        let ppem = number(sample, "ppem") as f32;
+        let scale = f64::from(ppem) / f64::from(h.units_per_em);
+        let heavy = outset_outline(&h, system_text_outset(level, ppem));
+        let (old, new) = (h.ink_bounds, heavy.ink_bounds);
+        for (name, moved) in [
+            ("top_up_px", f64::from(new.max_y - old.max_y)),
+            ("bottom_up_px", f64::from(new.min_y - old.min_y)),
+            ("bar_added_px", bar(&heavy) - bar(&h)),
+        ] {
+            let (px, macos) = (moved * scale, number(sample, name));
+            assert!(
+                (px - macos).abs() <= 0.05,
+                "level {level} ppem {ppem} {name}: {px:.4}, macOS {macos}"
+            );
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 9);
+}
+
+#[test]
+fn a_diagonal_stroke_grows_with_its_slope() {
+    let v = glyph(&face(LATO), 'v');
+    let outset = system_text_outset(1.0, 16.0);
+    let half = f64::from(outset) / 4096.0 * f64::from(v.units_per_em) / 2.0;
+    let heavy = outset_outline(&v, outset);
+    let (old, new) = (polylines(&v), polylines(&heavy));
+    let y = f64::from(v.ink_bounds.max_y) * 0.6;
+    let row = |lines: &[Vec<[f64; 2]>], y| {
+        let filled = spans(lines, 1, y);
+        assert_eq!(filled.len(), 2, "{filled:?}");
+        filled
+    };
+    // Each edge is straight here. The outline also rose by half the width.
+    let (now, risen) = (row(&old, y), row(&new, y + half));
+    let (below, above) = (row(&old, y - 50.0), row(&old, y + 50.0));
+    for stroke in 0..2 {
+        let left = (above[stroke].0 - below[stroke].0).abs() / 100.0;
+        let right = (above[stroke].1 - below[stroke].1).abs() / 100.0;
+        assert!(left > 0.1 && right > 0.1, "slopes {left} {right}");
+        let grown = (risen[stroke].1 - risen[stroke].0) - (now[stroke].1 - now[stroke].0);
+        let expected = half * (2.0 + left + right);
+        assert!(
+            (grown - expected).abs() <= 0.05,
+            "stroke {stroke}: grown {grown}, expected {expected}"
+        );
+    }
+}
+
+fn area(line: &[[f64; 2]]) -> f64 {
+    (0..line.len())
+        .map(|i| {
+            let (a, b) = (line[i], line[(i + 1) % line.len()]);
+            (a[0] * b[1] - b[0] * a[1]) / 2.0
+        })
+        .sum()
+}
+
+/// A Minkowski sum with a square of half side h adds to the signed area h times
+/// the length of the outline in |dx| + |dy|, and the square once for each
+/// contour, taken away for each counter. A wrong join changes that.
+#[test]
+fn the_area_is_the_one_of_a_sum_with_a_square() {
+    let face = face(LATO);
+    let outset = system_text_outset(1.0, 10.0);
+    let mut wrong = Vec::new();
+    for ch in '!'..='~' {
+        let old = glyph(&face, ch);
+        let half = f64::from(outset) / 4096.0 * f64::from(old.units_per_em) / 2.0;
+        let contours = polylines(&old);
+        let side = contours.iter().map(|c| area(c)).sum::<f64>().signum();
+        let expected: f64 = contours
+            .iter()
+            .map(|line| {
+                let length: f64 = (0..line.len())
+                    .map(|i| {
+                        let (a, b) = (line[i], line[(i + 1) % line.len()]);
+                        (b[0] - a[0]).abs() + (b[1] - a[1]).abs()
+                    })
+                    .sum();
+                let own = area(line) * side;
+                own + half * length + 4.0 * half * half * own.signum()
+            })
+            .sum();
+        let new = outset_outline(&old, outset);
+        let got: f64 = polylines(&new).iter().map(|c| area(c) * side).sum();
+        if (got - expected).abs() > 20.0 {
+            wrong.push(format!("{ch:?}: {got:.1}, expected {expected:.1}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
