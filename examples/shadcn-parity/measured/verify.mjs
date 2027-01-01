@@ -285,14 +285,17 @@ async function readCanvas(url, kind, animation, lowest) {
       }
       return pixels;
     };
-    read.running = await askedUntil(true);
+    // What stands still asks for no frames: waiting for some would take the whole limit.
+    if (animation.duration > 0) {
+      read.running = await askedUntil(true);
 
-    // Off screen: a filler below the canvas is scrolled to.
-    await evaluate(cdp, `document.body.insertAdjacentHTML('beforeend', '<div id="filler" style="height:6000px"></div>');
-      window.scrollTo(0, document.documentElement.scrollHeight)`);
-    read.hidden = await askedUntil(false);
-    await evaluate(cdp, `document.querySelector('#filler').remove(); window.scrollTo(0, 0)`);
-    read.shown = await askedUntil(true);
+      // Off screen: a filler below the canvas is scrolled to.
+      await evaluate(cdp, `document.body.insertAdjacentHTML('beforeend', '<div id="filler" style="height:6000px"></div>');
+        window.scrollTo(0, document.documentElement.scrollHeight)`);
+      read.hidden = await askedUntil(false);
+      await evaluate(cdp, `document.querySelector('#filler').remove(); window.scrollTo(0, 0)`);
+      read.shown = await askedUntil(true);
+    }
 
     await evaluate(cdp, 'window.holdFrames = true');
     read.samples = [];

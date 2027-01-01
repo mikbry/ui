@@ -34,7 +34,9 @@ const widths = [320, 840];
 const panesOf = {separator: ['reference', 'dom', 'gpu'], 'scroll-area': ['reference', 'gpu'],
   'separator-specimens': ['reference', 'dom', 'gpu']};
 const themesOf = {separator: ['light', 'dark'], 'scroll-area': ['light'], 'separator-specimens': ['light', 'dark']};
+// Without a language the `rtl` examples show their Arabic, right to left.
 const directionsOf = {'separator-specimens': ['en', 'ar']};
+const languagesOf = component => directionsOf[component] ?? [undefined];
 const toleranceOf = {'separator-specimens': 0.5};
 // The visible separators of each example: width, height, x and y inside the
 // parent box, and the parent's height.
@@ -64,10 +66,10 @@ const canvasBoxes = `import('./pkg-canvas/shadcn_parity.js').then(m => {
 
 // Loads into a page that is already open, and reads once the boxes stop changing.
 async function measure(cdp, pane, component, width, theme, lang) {
-  const context = `${pane} ${component} ${width}px ${theme} ${lang}`;
+  const context = `${pane} ${component} ${width}px ${theme} ${lang ?? 'own language'}`;
   await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: false});
   const previous = await evaluate(cdp, 'performance.timeOrigin');
-  await cdp.send('Page.navigate', {url: `${origin}/${pages[pane]}?component=${component}&theme=${theme}&lang=${lang}`});
+  await cdp.send('Page.navigate', {url: `${origin}/${pages[pane]}?component=${component}&theme=${theme}${lang ? `&lang=${lang}` : ''}`});
   await waitForPaneReload(cdp, previous);
   const rows = Object.keys(components[component]);
   const selectors = pane === 'gpu' ? null
@@ -102,8 +104,8 @@ async function collect(pane) {
       if (!panesOf[component].includes(pane)) continue;
       for (const width of widths) {
         for (const theme of themesOf[component]) {
-          for (const lang of directionsOf[component] ?? ['en']) {
-            found.set(`${component} ${width} ${theme} ${lang}`, await measure(cdp, pane, component, width, theme, lang));
+          for (const lang of languagesOf(component)) {
+            found.set(`${component} ${width} ${theme} ${lang ?? 'own language'}`, await measure(cdp, pane, component, width, theme, lang));
           }
         }
       }
@@ -119,8 +121,8 @@ try {
   for (const [component, examples] of Object.entries(components)) {
     for (const width of widths) {
       for (const [theme, lang] of themesOf[component].flatMap(theme =>
-        (directionsOf[component] ?? ['en']).map(lang => [theme, lang]))) {
-        const key = `${component} ${width} ${theme} ${lang}`;
+        languagesOf(component).map(lang => [theme, lang]))) {
+        const key = `${component} ${width} ${theme} ${lang ?? 'own language'}`;
         for (const [id, [flat, upright]] of Object.entries(examples)) {
           const expected = panes.reference.get(key)[id];
           // The third menu column and its separator appear from 768px.
