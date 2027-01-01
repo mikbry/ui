@@ -506,14 +506,10 @@ export function pages(system, spec) {
     })));
 }
 
-// About how many seconds one page of a component takes `verify.mjs` in CI,
-// estimated from the times of whole jobs; runners differ up to two times. A
-// component that is not named gets `PAGE_DEFAULT`.
-const PAGE_SECONDS = {
-  button: 520, 'button-group': 60, 'button-link': 660, 'button-link-size': 60, 'button-size': 80, 'choice-card': 400,
-  'select-list': 90, 'select-motion': 20, 'select-trigger': 150, skeleton: 60, slider: 120, switch: 300, tabs: 40,
-  'tabs-icon': 30, 'tabs-trigger': 540,
-};
+// The file of a system that says about how many seconds one page of a component
+// takes `verify.mjs` in CI, estimated from the times of whole jobs; runners
+// differ up to two times. A component that is not named gets `PAGE_DEFAULT`.
+const PAGE_SECONDS = 'verify-seconds.json';
 const PAGE_DEFAULT = 400;
 // The places of a component are compared with its first page.
 const POSITIONS_SECONDS = 60;
@@ -528,11 +524,13 @@ export function verifiedPages(folder, wanted = []) {
   const json = path => JSON.parse(readFileSync(path, 'utf8'));
   return readdirSync(folder).sort().filter(name => existsSync(join(folder, name, 'system.json'))).flatMap(name => {
     const system = json(join(folder, name, 'system.json'));
+    const times = join(folder, name, PAGE_SECONDS);
+    const known = existsSync(times) ? json(times) : {};
     return readdirSync(join(folder, name)).sort().filter(file => file.endsWith('.spec.json')).flatMap(file => {
       const component = file.slice(0, -'.spec.json'.length);
       const spec = json(join(folder, name, file));
       if (spec.rendered === false || (wanted.length && !wanted.includes(component))) return [];
-      const seconds = PAGE_SECONDS[component] ?? PAGE_DEFAULT;
+      const seconds = known[component] ?? PAGE_DEFAULT;
       if (!spec.verify) return [{ name: pageName(name, component), seconds }];
       return pages(system, spec).map((page, i) => ({
         name: pageName(name, component, page),

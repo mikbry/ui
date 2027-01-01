@@ -1,0 +1,17 @@
+{
+  "button": 520,
+  "button-group": 60,
+  "button-link": 660,
+  "button-link-size": 60,
+  "button-size": 80,
+  "choice-card": 400,
+  "select-list": 90,
+  "select-motion": 20,
+  "select-trigger": 150,
+  "skeleton": 60,
+  "slider": 120,
+  "switch": 300,
+  "tabs": 40,
+  "tabs-icon": 30,
+  "tabs-trigger": 540
+}
