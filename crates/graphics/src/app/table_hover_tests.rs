@@ -12,6 +12,7 @@ use mikui_runtime::animation::set_reduced_motion;
 
 use super::*;
 use crate::platform::{MouseScrollDelta, PhysicalPosition};
+use crate::transitions::tests::preference;
 use crate::types::Point;
 
 /// A body of `count` rows, each with a button in its first cell.
@@ -120,6 +121,7 @@ fn wheel_over(app: &mut WgpuApp, at: Point, y: f32) -> bool {
 
 #[test]
 fn a_button_in_a_row_and_the_row_both_react_and_the_row_takes_nothing() {
+    let _lock = preference();
     let fonts = Fonts::new();
     let clicks = Rc::new(Cell::new(0));
     let mut app = shown(&fonts, with_buttons(40, &clicks));
@@ -163,6 +165,7 @@ fn a_button_in_a_row_and_the_row_both_react_and_the_row_takes_nothing() {
 
 #[test]
 fn the_header_row_and_a_footer_row_have_a_ground_under_the_pointer() {
+    let _lock = preference();
     let fonts = Fonts::new();
     let mut app = shown(&fonts, table(ROWS).footer_row(footer()));
     let now = clocked(&mut app);
@@ -189,6 +192,7 @@ fn the_header_row_and_a_footer_row_have_a_ground_under_the_pointer() {
 
 #[test]
 fn selection_wins_over_the_pointer_and_the_pointer_over_a_class() {
+    let _lock = preference();
     let fonts = Fonts::new();
     let chosen = |id: &'static str| {
         let checkbox = Checkbox::new().id(id).default_checked(true);
@@ -229,6 +233,7 @@ fn selection_wins_over_the_pointer_and_the_pointer_over_a_class() {
 
 #[test]
 fn an_open_menu_keeps_its_row_s_ground_and_covers_the_rows_below() {
+    let _lock = preference();
     let fonts = Fonts::new();
     let menu = DropdownMenu::new(Button::new("Menu"))
         .entries(["One", "Two", "Three", "Four"].map(MenuEntry::new));
@@ -281,6 +286,7 @@ fn an_open_menu_keeps_its_row_s_ground_and_covers_the_rows_below() {
 
 #[test]
 fn a_row_with_an_open_select_or_combobox_has_the_open_ground() {
+    let _lock = preference();
     let fonts = Fonts::new();
     let select = Select::new().option("One").option("Two");
     let combobox = Combobox::new("Fruit").item("Apple");
@@ -329,6 +335,7 @@ fn a_row_with_an_open_select_or_combobox_has_the_open_ground() {
 
 #[test]
 fn a_row_half_scrolled_out_is_not_hovered_outside_the_clip() {
+    let _lock = preference();
     let fonts = Fonts::new();
     let mut app = shown(&fonts, table(MANY));
     let now = clocked(&mut app);
@@ -360,6 +367,7 @@ fn a_row_half_scrolled_out_is_not_hovered_outside_the_clip() {
 
 #[test]
 fn the_ground_moves_there_and_back_and_not_with_reduced_motion() {
+    let _lock = preference();
     let fonts = Fonts::new();
     let mut app = shown(&fonts, table(ROWS));
     let now = clocked(&mut app);
@@ -407,6 +415,7 @@ fn the_ground_moves_there_and_back_and_not_with_reduced_motion() {
 
 #[test]
 fn a_drag_through_cells_selects_their_text_and_hovers_no_row() {
+    let _lock = preference();
     let fonts = Fonts::new();
     let mut app = fonts.app(Mikui::new().child(View::new().selectable(true).child(table(ROWS))));
     app.set_surface_size(800, 600, 1.0);
@@ -438,6 +447,7 @@ fn a_drag_through_cells_selects_their_text_and_hovers_no_row() {
 
 #[test]
 fn going_from_one_of_300_rows_to_the_next_walks_those_two_alone() {
+    let _lock = preference();
     let fonts = Fonts::new();
     let mut app = shown(&fonts, table(MANY));
     let now = clocked(&mut app);
@@ -462,6 +472,7 @@ fn going_from_one_of_300_rows_to_the_next_walks_those_two_alone() {
 
 #[test]
 fn a_row_of_a_nested_table_and_the_row_that_holds_it_are_both_hovered() {
+    let _lock = preference();
     let fonts = Fonts::new();
     let inner = table(2);
     let outer = Table::new()
@@ -497,6 +508,7 @@ fn a_row_of_a_nested_table_and_the_row_that_holds_it_are_both_hovered() {
 
 #[test]
 fn a_row_with_an_open_context_menu_has_the_open_ground() {
+    let _lock = preference();
     let plain = ContextMenu::new("Target").item("Copy");
     let rich = ContextMenu::new("Target").entries([ContextEntry::new("Copy")]);
     for (menu, kind) in [(plain, "plain"), (rich, "rich")] {
@@ -529,6 +541,7 @@ fn a_row_with_an_open_context_menu_has_the_open_ground() {
 
 #[test]
 fn a_row_with_an_expanded_collapsible_has_the_open_ground_and_the_trigger_s_own_height() {
+    let _lock = preference();
     let fonts = Fonts::new();
     let trigger = Button::new("Open")
         .variant(ButtonVariant::Link)
