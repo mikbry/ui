@@ -101,15 +101,20 @@ fn a_capped_vertical_one_is_painted_within_the_cap() {
         (
             "flex h-10 items-center",
             "max-h-4",
-            [12.0, 16.0],
+            Some([0.0, 16.0]),
             [10.0, 20.0],
         ),
-        ("flex flex-col h-40 max-h-10", "", [0.0, 40.0], [40.0, 20.0]),
-        ("flex flex-wrap h-40 max-h-10", "", [0.0, 40.0], [0.0, 20.0]),
+        ("flex flex-col h-40 max-h-10", "", None, [0.0, 20.0]),
+        (
+            "flex flex-wrap h-40 max-h-10",
+            "",
+            Some([0.0, 40.0]),
+            [0.0, 20.0],
+        ),
         (
             "flex flex-wrap items-center h-40 max-h-10",
             "",
-            [0.0, 40.0],
+            Some([0.0, 40.0]),
             [10.0, 20.0],
         ),
     ] {
@@ -131,7 +136,7 @@ fn a_capped_vertical_one_is_painted_within_the_cap() {
                 .map(|quad| [quad[1], quad[3]])
                 .collect()
         };
-        assert_eq!(spans(1.0), [separator], "{class}");
+        assert_eq!(spans(1.0), Vec::from_iter(separator), "{class}");
         assert_eq!(spans(16.0), [beside], "{class}");
     }
 }

@@ -1284,8 +1284,8 @@ fn flat_rule(node: &Node, style: &ResolvedStyle, measure: &dyn LeafMeasure) -> b
         && !matches!(&node.kind, NodeKind::Custom { props, .. } if props["width"].is_number())
 }
 
-/// As `height: 100%` does: a vertical separator with no height of its own has
-/// the height of its row or definite column, and adds none to it.
+/// As `align-self: stretch` does: a vertical separator with no height of its own
+/// has the height of its row, and adds none to it. A column gives it none.
 fn fills_line(node: &Node, style: &ResolvedStyle, measure: &dyn LeafMeasure) -> bool {
     upright_separator(node, measure) == Some(true)
         && style.height.is_none()
@@ -2209,8 +2209,8 @@ fn layout_subtree_inner(
                 size.height = height;
             }
             if fills_line(node, style, measure) {
-                // Only the parent knows the height: a column with a definite
-                // one passes it down, and a row sets it on its finished line.
+                // A growing column passes the height down; a row sets it on its
+                // finished line.
                 size.height = avail_height.filter(|_| force_height).unwrap_or(0.0);
             }
             // Only a skeleton keeps the token; an authored height wins.
@@ -2989,12 +2989,10 @@ fn layout_container(
 
     // A row may learn its height only here, from `min-h-*` or its equal
     // columns: its vertical separators follow. The lines of a wrapping row and
-    // a button group have set theirs, and a column passed its height down.
+    // a button group have set theirs.
     let inner_height = (own_height - vertical_padding).max(0.0);
     let in_group = is_button_group(node);
-    // An attachment wraps without `flex-wrap`: its lines keep their place.
-    let wraps = matches!(node.class.conversation(), Some(Slot::Attachment(..)));
-    for (id, origin, computed) in &mut children {
+    for (id, _, computed) in &mut children {
         let child = tree.get(*id).expect("visible child must exist");
         if dir == Direction::Column
             || style.flex_wrap
@@ -3005,13 +3003,6 @@ fn layout_container(
         }
         let cap = separator_cap(child, viewport_width, measure);
         computed.size.height = inner_height.min(cap);
-        if cap.is_finite() && !wraps {
-            let free = match align(&node.resolved) {
-                Align::Stretch => 0.0,
-                Align::Center => inner_height - computed.size.height,
-            };
-            origin.y = content_offset.y + free / 2.0;
-        }
     }
 
     // A whole-file trigger is out of flow but needs a real layout frame
@@ -4185,19 +4176,7 @@ fn layout_column_children(
     let mut computed: Vec<ComputedNode> = plans
         .iter()
         .zip(&child_widths)
-        .map(|(p, &width)| {
-            let child = tree.get(p.id).expect("visible child");
-            let resolved = child.resolved.at_viewport(viewport_width);
-            // The synthetic root is the DOM's mount element: its height is
-            // automatic, whatever the viewport offers.
-            let height = budget.filter(|_| {
-                // A growing one starts from nothing and shares the free space.
-                p.grow == 0
-                    && !matches!(node.kind, NodeKind::Root)
-                    && fills_line(child, &resolved, measure)
-            });
-            layout_child(p.id, width, height)
-        })
+        .map(|(p, &width)| layout_child(p.id, width, None))
         .collect();
 
     if let ([_, _], [body, decoration], Some(edge)) = (
@@ -4714,9 +4693,12 @@ fn layout_row_children(
             let w = line_basis[idx];
             let child = std::mem::replace(&mut line_computed[idx], ComputedNode::leaf(Size::ZERO));
             let h = child.size.height;
+            // `align-self: stretch` starts a vertical separator at the top, also
+            // one that its own height or cap keeps shorter than the row.
+            let upright = tree.get(p.id).expect("visible child");
             let y = match align_mode {
                 Align::Stretch => 0.0,
-                Align::Center if fills(p.id) => (separator_line - h) / 2.0,
+                Align::Center if upright_separator(upright, measure) == Some(true) => 0.0,
                 Align::Center => (line_height - h) / 2.0,
             };
             let x = if tree

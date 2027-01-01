@@ -110,6 +110,7 @@
 //! near-miss just falls back to a normal re-walk of that one subtree,
 //! identical to the stateless path.
 
+use mikui_style::measured::shadcn_nova::separator::{HORIZONTAL_HEIGHT, VERTICAL_WIDTH};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -2108,7 +2109,11 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .get("orientation")
                 .and_then(|v| v.as_str())
                 .is_some_and(|s| s == "vertical");
-            let (default_width, default_height) = if vertical { (1.0, 0.0) } else { (0.0, 1.0) };
+            let (default_width, default_height) = if vertical {
+                (VERTICAL_WIDTH, 0.0)
+            } else {
+                (0.0, HORIZONTAL_HEIGHT)
+            };
             let width = mikui_layout::explicit_width_px(style)
                 .or_else(|| {
                     props
