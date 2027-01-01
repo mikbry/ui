@@ -1,8 +1,11 @@
-//! The Nova Badge recipe and optional light/dark palette overrides.
+//! The Nova Badge recipe and optional light/dark palette overrides. The
+//! dimensions and state colours are the measured reference's.
 
 use serde::{Deserialize, Serialize};
 
-use crate::recipe::{Color, Token::*};
+use crate::element::{Inheritable, Paint};
+use crate::measured::shadcn_nova::{badge as measured, badge_size as measured_size};
+use crate::recipe::Color;
 
 /// Opaque sRGB background and text colors for a Badge.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -67,6 +70,9 @@ pub struct BadgeRecipe {
     pub padding: u32,
     pub icon_padding: u32,
     pub focus_width: u32,
+    /// The browser's own ring of a focused link, over the shadow ring.
+    pub outline_width: u32,
+    pub outline_offset: u32,
     pub underline_offset: u32,
 }
 
@@ -79,33 +85,73 @@ impl BadgeRecipe {
         }
     }
 
+    /// The corner radius under a theme whose radius is `theme`, no rounder
+    /// than a pill.
+    pub fn radius_px(self, theme: f32) -> f32 {
+        let Some(radius) = measured_size::ROOT_RADIUS_SOURCE else {
+            unreachable!("the measured radius follows the theme's")
+        };
+        (theme * radius.factor).min(self.height as f32 / 2.0)
+    }
+
     pub fn inset(self, adorned: bool) -> u32 {
         self.border + self.padding_for(adorned) + if adorned { self.icon + self.gap } else { 0 }
     }
 }
 
 pub const fn badge() -> BadgeRecipe {
+    use measured::Variant;
     BadgeRecipe {
-        height: 20,
-        font_size: 12,
-        line_height: 16,
-        icon: 12,
-        gap: 4,
-        border: 1,
-        padding: 8,
-        icon_padding: 6,
-        focus_width: 3,
-        underline_offset: 4,
+        height: measured_size::ROOT_HEIGHT as u32,
+        font_size: measured_size::ROOT_FONT_SIZE as u32,
+        line_height: measured_size::ROOT_LINE_HEIGHT as u32,
+        icon: measured_size::ICON_START_WIDTH as u32,
+        gap: measured_size::ROOT_GAP as u32,
+        border: measured_size::ROOT_BORDER_WIDTH as u32,
+        padding: measured_size::root_padding(false, false, false).left as u32,
+        icon_padding: measured_size::root_padding(false, true, false).left as u32,
+        focus_width: measured::link_shadows(Variant::Default, false, true)[0].spread as u32,
+        outline_width: measured::link_outline_width(true) as u32,
+        outline_offset: measured::link_outline_offset(true) as u32,
+        underline_offset: match measured::root_underline_offset(Variant::Link) {
+            Some(offset) => offset as u32,
+            None => panic!("the measured link has an underline offset"),
+        },
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BadgePaint {
     pub fill: Color,
-    pub text: Color,
+    /// `Inherited`: the text colour around the badge.
+    pub text: Inheritable<Color>,
     pub border: Color,
+    /// Transparent and 0 wide without one.
     pub ring: Color,
+    pub ring_width: f32,
     pub underline: bool,
+}
+
+/// What a Badge is doing. Only a link is hovered or takes the focus.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct BadgeState {
+    pub linked: bool,
+    pub hovered: bool,
+    pub invalid: bool,
+    pub focused: bool,
+}
+
+fn themed(paint: Paint, dark: bool) -> Color {
+    match paint {
+        Paint::Themed { light, dark: night } => {
+            if dark {
+                night
+            } else {
+                light
+            }
+        }
+        _ => unreachable!("measured paints are themed"),
+    }
 }
 
 impl BadgeRecipe {
@@ -113,59 +159,62 @@ impl BadgeRecipe {
         self,
         variant: &str,
         dark: bool,
-        linked: bool,
-        hovered: bool,
+        state: BadgeState,
         palette: Option<BadgePalette>,
     ) -> BadgePaint {
-        use Color::{Tint, Transparent};
-
-        let (mut fill, mut text, border) = match variant {
-            "secondary" => (Secondary.into(), SecondaryForeground, Transparent),
-            "destructive" => (
-                Tint(
-                    Destructive,
-                    if dark || linked && hovered { 0.2 } else { 0.1 },
-                ),
-                Destructive,
-                Transparent,
-            ),
-            "outline" => (Transparent, Foreground, Border.into()),
-            "ghost" => (Transparent, Foreground, Transparent),
-            "link" => (Transparent, Primary, Transparent),
-            _ => (Primary.into(), PrimaryForeground, Transparent),
+        use measured::Variant;
+        let BadgeState {
+            linked,
+            hovered,
+            invalid,
+            focused,
+        } = state;
+        let variant = match variant {
+            "secondary" => Variant::Secondary,
+            "destructive" => Variant::Destructive,
+            "outline" => Variant::Outline,
+            "ghost" => Variant::Ghost,
+            "link" => Variant::Link,
+            _ => Variant::Default,
         };
-        if hovered {
-            match variant {
-                "ghost" | "outline" if variant == "ghost" || linked => {
-                    fill = if dark && variant == "ghost" {
-                        Tint(Muted, 0.5)
-                    } else {
-                        Muted.into()
-                    };
-                    text = MutedForeground;
-                }
-                "default" if linked => fill = Tint(Primary, 0.8),
-                "secondary" if linked => fill = Tint(Secondary, 0.8),
-                _ => {}
-            }
-        }
+        let (fill, text, border, underline) = if linked {
+            (
+                measured::link_fill(variant, hovered),
+                measured::link_text_color(variant, hovered),
+                measured::link_border_color(variant, invalid, focused),
+                measured::link_underline(variant, hovered),
+            )
+        } else {
+            (
+                measured::root_fill(variant, hovered),
+                measured::root_text_color(variant, hovered),
+                measured::root_border_color(variant, invalid),
+                measured::root_underline(variant, hovered),
+            )
+        };
+        let shadow = if linked {
+            measured::link_shadows(variant, invalid, focused).first()
+        } else {
+            None
+        };
+        let mut fill = themed(fill, dark);
         let text = if let Some(palette) = palette {
             let colors = if dark { palette.dark } else { palette.light };
             fill = Color::Srgb(colors.background);
-            Color::Srgb(colors.foreground)
+            Inheritable::Own(Color::Srgb(colors.foreground))
         } else {
-            text.into()
+            match text {
+                Inheritable::Own(paint) => Inheritable::Own(themed(paint, dark)),
+                Inheritable::Inherited => Inheritable::Inherited,
+            }
         };
         BadgePaint {
             fill,
             text,
-            border,
-            ring: if variant == "destructive" {
-                Tint(Destructive, if dark { 0.4 } else { 0.2 })
-            } else {
-                Tint(Ring, 0.5)
-            },
-            underline: hovered && variant == "link",
+            border: themed(border, dark),
+            ring: shadow.map_or(Color::Transparent, |shadow| themed(shadow.color, dark)),
+            ring_width: shadow.map_or(0.0, |shadow| shadow.spread),
+            underline,
         }
     }
 }

@@ -375,7 +375,10 @@ export function collectSources() {
             Object.assign(rust, select());
             ref.Select = tsx('ui/select');
           }
-          if (id === 'badge') ref.Badge = tsx('ui/badge');
+          if (id === 'badge') {
+            ref.Badge = tsx('ui/badge');
+            rust['Badge helper'] = fn(fixture + 'src/viewer_badge.rs', 'badge');
+          }
           if (id === 'button-group') {
             ref.Group = tsx('ui/button-group');
             rust['Button Group'] = excerpt('crates/core/src/components/button_group.rs');

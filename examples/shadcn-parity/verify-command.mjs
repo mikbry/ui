@@ -24,6 +24,34 @@ async function until(cdp, expression) {
   assert.ok(await evaluate(cdp, expression, { awaitPromise: true }), expression);
 }
 
+// The reference moves the focus into its dialog in an animation frame. In the
+// first seconds of a CI job that took longer than `until` waits, in 2 of 3 runs.
+// A late focus is said in the log; one that never comes says what holds it.
+const FOCUS_MS = 10000;
+async function untilFocused(cdp, host, id) {
+  const focused = `${dialog}?.querySelector('[role=combobox]') === document.activeElement`;
+  const started = Date.now();
+  await evaluate(cdp, `(() => {
+    const seen = window.__frames = { count: 0, on: true };
+    const next = () => { seen.count++; if (seen.on) requestAnimationFrame(next); };
+    requestAnimationFrame(next);
+  })()`);
+  let ok;
+  while (!(ok = await evaluate(cdp, focused)) && Date.now() - started < FOCUS_MS) await delay(50);
+  const ms = Date.now() - started;
+  const state = await evaluate(cdp, `(() => {
+    const name = e => e && [e.tagName, e.getAttribute('role'), e.textContent.trim().slice(0, 40)].join(' ');
+    window.__frames.on = false;
+    return JSON.stringify({
+      frames: window.__frames.count, pageHasFocus: document.hasFocus(), active: name(document.activeElement),
+      dialogs: [...document.querySelectorAll('dialog, [role=dialog]')].map(e =>
+        [...e.attributes].filter(a => a.name === 'open' || a.name.startsWith('data-')).map(a => a.name).join(' ')),
+    });
+  })()`);
+  assert.ok(ok, `${host} ${id}: no focus in the search field of the dialog after ${ms} ms: ${state}`);
+  if (ms > 1000) console.log(`${host} ${id}: the focus came after ${ms} ms: ${state}`);
+}
+
 async function verify(cdp, host) {
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width: 320, height: 820, deviceScaleFactor: 1, mobile: false,
@@ -54,7 +82,7 @@ async function verify(cdp, host) {
         button.click();
       })()`);
     }
-    await until(cdp, `${dialog}?.querySelector('[role=combobox]') === document.activeElement`);
+    await untilFocused(cdp, host, id);
     const labels = await evaluate(cdp, `[...${dialog}.querySelectorAll('[role=option]')].map(e => e.textContent.trim())`);
     assert.equal(labels.length, id === 'groups' ? 6 : id === 'scrollable' ? 23 : 3, host);
     if (id === 'scrollable') {

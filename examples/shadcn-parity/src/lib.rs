@@ -34,6 +34,8 @@ mod viewer_avatar;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_badge;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_badge_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_breadcrumb;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_browser_widths;
@@ -1481,6 +1483,8 @@ mod web {
                 super::viewer_slider_specimens::mount(true)?;
             } else if id == "button-specimens" {
                 super::viewer_button_specimens::mount()?;
+            } else if id == "badge-specimens" {
+                super::viewer_badge_specimens::mount()?;
             } else if id == "switch-specimens" {
                 super::viewer_switch_specimens::mount()?;
             } else if id == "breadcrumb" {
@@ -1614,7 +1618,13 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
     #[cfg(target_arch = "wasm32")]
     if matches!(
         viewer::selected().as_deref(),
-        Some("button-specimens" | "switch-specimens" | "select-specimens" | "select-placed")
+        Some(
+            "badge-specimens"
+                | "button-specimens"
+                | "switch-specimens"
+                | "select-specimens"
+                | "select-placed"
+        )
     ) {
         theme.tokens.destructive = theme.tokens.destructive.with_alpha(1.0);
     }
@@ -1623,7 +1633,7 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
     #[cfg(target_arch = "wasm32")]
     if matches!(
         viewer::selected().as_deref(),
-        Some("button-specimens" | "select-specimens" | "select-placed")
+        Some("badge-specimens" | "button-specimens" | "select-specimens" | "select-placed")
     ) {
         let catalog = match value {
             Some("dark") => mikui_style::ColorTokens::dark(),
@@ -1632,7 +1642,7 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
         if viewer::selected().as_deref() == Some("button-specimens") {
             // An outline Button's dark border and fill.
             theme.tokens.input = catalog.input.to_srgb().into();
-        } else {
+        } else if viewer::selected().as_deref() != Some("badge-specimens") {
             // A popover has the card's colours.
             theme.tokens.popover_colors = Some((
                 catalog.card.to_srgb().into(),
@@ -2261,37 +2271,54 @@ mod canvas_demo {
     /// Every Button, top to bottom.
     #[wasm_bindgen]
     pub fn debug_buttons() -> String {
-        serde_json::Value::Array(buttons_top_to_bottom().unwrap_or_default()).to_string()
+        serde_json::Value::Array(
+            top_to_bottom(|canvas| canvas.debug_painted_buttons()).unwrap_or_default(),
+        )
+        .to_string()
     }
 
-    fn buttons_top_to_bottom() -> Option<Vec<serde_json::Value>> {
+    fn top_to_bottom(
+        read: impl Fn(&mikui_web::canvas::CanvasHandle) -> Vec<serde_json::Value>,
+    ) -> Option<Vec<serde_json::Value>> {
         CANVAS_HANDLE.with_borrow(|slot| {
-            let mut buttons = slot.as_ref()?.debug_painted_buttons();
-            buttons.sort_by(|a, b| {
+            let mut painted = read(slot.as_ref()?);
+            painted.sort_by(|a, b| {
                 a["box"][1]
                     .as_f64()
                     .partial_cmp(&b["box"][1].as_f64())
                     .unwrap()
             });
-            Some(buttons)
+            Some(painted)
         })
+    }
+
+    fn named(painted: Option<Vec<serde_json::Value>>, names: Vec<String>) -> String {
+        let Some(painted) = painted.filter(|painted| painted.len() == names.len()) else {
+            return "null".into();
+        };
+        let named = painted.into_iter().zip(names).map(|(mut control, name)| {
+            control["props"] = serde_json::json!({"id": name, "disabled": control["disabled"]});
+            control
+        });
+        serde_json::Value::Array(named.collect()).to_string()
     }
 
     /// Each Button of the specimens shown, top to bottom, named by its axes.
     #[wasm_bindgen]
     pub fn debug_painted_buttons() -> String {
-        let Some(buttons) = buttons_top_to_bottom() else {
-            return "null".into();
-        };
-        let names = super::viewer_button_specimens::shown_names();
-        if names.len() != buttons.len() {
-            return "null".into();
-        }
-        let named = buttons.into_iter().zip(names).map(|(mut button, name)| {
-            button["props"] = serde_json::json!({"id": name, "disabled": button["disabled"]});
-            button
-        });
-        serde_json::Value::Array(named.collect()).to_string()
+        named(
+            top_to_bottom(|canvas| canvas.debug_painted_buttons()),
+            super::viewer_button_specimens::shown_names(),
+        )
+    }
+
+    /// Each Badge of the specimens shown, as the Buttons are reported.
+    #[wasm_bindgen]
+    pub fn debug_painted_badges() -> String {
+        named(
+            top_to_bottom(|canvas| canvas.debug_painted_badges()),
+            super::viewer_badge_specimens::shown_names(),
+        )
     }
 
     /// Each view with the class `class`, as `debug_painted_shapes` reports a

@@ -1,0 +1,151 @@
+{
+  "page": "badge-specimens",
+  "panels": true,
+  "rendered": true,
+  "verify": {
+    "renderers": ["dom", "webgpu"],
+    "control": "{specimen} [data-slot=badge]",
+    "canvasCheck": "badge-cells.mjs",
+    "family": "data-specimen-start",
+    "node": "{start} {end}",
+    "shapes": {
+      "badge-size/root": 0,
+      "badge-size/icon-start": "content",
+      "badge-size/icon-end": "content"
+    },
+    "points": {
+      "inside": [0, 0.5, 3.5, 0],
+      "the border": [0.5, 0, 0, 0.5],
+      "the background": [0.5, 0, 0, -8]
+    },
+    "canvasContent": {
+      "label": {
+        "reference": "{specimen} [data-slot=badge]::text",
+        "text": "Badge"
+      },
+      "icon-start": {
+        "reference": "{specimen} [data-slot=badge] > svg[data-icon=inline-start] > path",
+        "text": "icon-start",
+        "when": {
+          "start": "true"
+        }
+      },
+      "icon-end": {
+        "reference": "{specimen} [data-slot=badge] > svg[data-icon=inline-end] > path",
+        "text": "icon-end",
+        "when": {
+          "end": "true"
+        }
+      }
+    }
+  },
+  "specimen": "[data-specimen-start={start}][data-specimen-end={end}]",
+  "axes": {
+    "start": [
+      "false",
+      "true"
+    ],
+    "end": [
+      "false",
+      "true"
+    ]
+  },
+  "states": [
+    "rest"
+  ],
+  "parts": {
+    "badge-size/root": {
+      "selector": "{specimen} [data-slot=badge]",
+      "web": "[data-slot=badge]",
+      "target": {
+        "tag": "span"
+      },
+      "sources": [
+        "radius"
+      ]
+    },
+    "badge-size/icon-start": {
+      "selector": "{specimen} [data-slot=badge] > svg[data-icon=inline-start]",
+      "when": {
+        "start": "true"
+      },
+      "web": "[data-slot=badge] > [data-icon=inline-start]",
+      "target": {
+        "tag": "svg"
+      },
+      "keep": {
+        "width": "the badge sizes every svg inside it, the bare one too",
+        "height": "the badge sizes every svg inside it, the bare one too",
+        "inline-size": "the badge sizes every svg inside it, the bare one too",
+        "block-size": "the badge sizes every svg inside it, the bare one too"
+      }
+    },
+    "badge-size/icon-end": {
+      "selector": "{specimen} [data-slot=badge] > svg[data-icon=inline-end]",
+      "when": {
+        "end": "true"
+      },
+      "web": "[data-slot=badge] > [data-icon=inline-end]",
+      "target": {
+        "tag": "svg"
+      },
+      "keep": {
+        "width": "the badge sizes every svg inside it, the bare one too",
+        "height": "the badge sizes every svg inside it, the bare one too",
+        "inline-size": "the badge sizes every svg inside it, the bare one too",
+        "block-size": "the badge sizes every svg inside it, the bare one too"
+      }
+    }
+  },
+  "on": {
+    "start": {
+      "true": ":has([data-icon=inline-start])"
+    },
+    "end": {
+      "true": ":has([data-icon=inline-end])"
+    }
+  },
+  "excluded": {
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
+    "caret-color": "follows the text colour, as currentColor",
+    "-webkit-text-fill-color": "follows the text colour, as currentColor",
+    "-webkit-text-stroke-color": "follows the text colour, as currentColor",
+    "column-rule-color": "follows the text colour, as currentColor",
+    "row-rule-color": "follows the text colour, as currentColor",
+    "text-decoration-color": "follows the text colour, as currentColor",
+    "text-emphasis-color": "follows the text colour, as currentColor",
+    "background-color": "the colour or look of the variant and state: badge holds it",
+    "box-shadow": "the colour or look of the variant and state: badge holds it",
+    "color": "the colour or look of the variant and state: badge holds it",
+    "outline-color": "the colour or look of the variant and state: badge holds it",
+    "outline-style": "the colour or look of the variant and state: badge holds it",
+    "outline-width": "the colour or look of the variant and state: badge holds it",
+    "text-decoration-line": "the colour or look of the variant and state: badge holds it",
+    "text-underline-offset": "the colour or look of the variant and state: badge holds it",
+    "border-top-color": "the colour or look of the variant and state: badge holds it",
+    "border-right-color": "the colour or look of the variant and state: badge holds it",
+    "border-bottom-color": "the colour or look of the variant and state: badge holds it",
+    "border-left-color": "the colour or look of the variant and state: badge holds it",
+    "border-block-start-color": "the colour or look of the variant and state: badge holds it",
+    "border-block-end-color": "the colour or look of the variant and state: badge holds it",
+    "border-inline-start-color": "the colour or look of the variant and state: badge holds it",
+    "border-inline-end-color": "the colour or look of the variant and state: badge holds it",
+    "transition-duration": "the same with and without an icon: badge holds it",
+    "transition-timing-function": "the same with and without an icon: badge holds it",
+    "font-family": "the page's font, which the theme chooses",
+    "stroke": "the icon's artwork, drawn by each renderer in the text colour",
+    "fill": "the icon's artwork, drawn by each renderer in the text colour"
+  },
+  "webOnly": {
+    "align-items": "layout inside the part, which each renderer builds itself",
+    "justify-content": "layout inside the part, which each renderer builds itself",
+    "display": "box type in the document, which the other renderers have no use for",
+    "flex-shrink": "keeps the box from shrinking in a flex row; the other renderers give it a fixed size",
+    "text-wrap-mode": "a single line, which the other renderers draw as such",
+    "overflow-x": "cuts the content off at the border; the other renderers draw a label that fits",
+    "overflow-y": "cuts the content off at the border; the other renderers draw a label that fits",
+    "overflow-block": "says again what overflow-x and overflow-y say",
+    "overflow-inline": "says again what overflow-x and overflow-y say"
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing"
+}
