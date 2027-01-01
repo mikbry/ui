@@ -67,8 +67,10 @@
 //!
 //! No WGPU type, shader, buffer, bind group, device, queue, or surface appears
 //! anywhere in this crate, and its dependency tree contains no WGPU crate. GPU
-//! packing, screen-space y-down conversion, and ordered render lanes are #66's
-//! responsibility.
+//! packing and ordered render lanes are #66's responsibility. Where a glyph or
+//! a path is placed on the screen is plain data of this crate (`placed`), and
+//! so is the quad of a placed glyph, with its flip to y-down screen pixels:
+//! whichever backend draws it reads the same numbers.
 //!
 //! ## Two distinct caches
 //!
@@ -103,6 +105,7 @@ pub mod gradient;
 pub mod outline;
 pub mod paint;
 pub mod path;
+pub mod placed;
 pub mod sfnt_bridge;
 pub mod slug;
 pub mod stroke;
@@ -117,6 +120,10 @@ pub use gradient::{normalize_stops, Gradient, GradientKind, Stop};
 pub use outline::glyph_outline_to_path;
 pub use paint::Paint;
 pub use path::{Affine2, Bounds, FillRule, PathCommand, Vec2, VectorPath};
+pub use placed::{
+    GlyphQuad, GradientUnits, PathPaint, PlacedGradientPath, PlacedSlugGlyph, PlacedStroke,
+    PlacedVectorPath,
+};
 pub use sfnt_bridge::{extract_slug_glyph, TextExtractionError};
 pub use slug::{
     encode_slug_glyph, BandRange, GlyphBounds, SlugBlobCache, SlugConfig, SlugCurve,
