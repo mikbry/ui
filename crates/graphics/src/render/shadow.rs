@@ -17,11 +17,9 @@
 use super::buffer_init::BufferInit as _;
 use bytemuck::{Pod, Zeroable};
 
+use crate::scene_rules::BLUR_EXTENT_PER_RADIUS;
 use crate::tessellation::clamp_corner_radii;
 use crate::types::{ActiveTransform, Point, Primitive, Rect, Shadow};
-
-/// The painter's linear falloff width per unit of `Shadow::blur_radius`.
-pub(crate) const BLUR_EXTENT_PER_RADIUS: f32 = 0.7;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]

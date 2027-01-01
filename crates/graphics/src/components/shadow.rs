@@ -23,7 +23,7 @@ use crate::types::{Scene, Shadow};
 /// Feeding the CSS numbers straight through starts the ramp at the edge, so
 /// the shadow reads too dark right next to the card and too wide.
 pub(crate) fn painter_falloff(css_blur: f32, css_spread: f32) -> (f32, f32) {
-    use crate::render::shadow::BLUR_EXTENT_PER_RADIUS;
+    use crate::scene_rules::BLUR_EXTENT_PER_RADIUS;
     let ramp = css_blur.max(0.0) / 2.0 * (2.0 * std::f32::consts::PI).sqrt();
     (ramp / BLUR_EXTENT_PER_RADIUS, css_spread - ramp / 2.0)
 }

@@ -483,7 +483,7 @@ fn place_picture(
 /// matching every pre-#261-follow-up hinted key's own implicit assumption.
 ///
 /// `primitives` is the *same* flat, ordered stream
-/// `crate::render::apply_transform_primitive` walks at render time —
+/// `crate::scene_rules::apply_transform_primitive` walks at render time —
 /// [`Primitive::PushTransform`]/[`Primitive::PopTransform`] markers included
 /// — so this rewrite tracks its own
 /// [`ActiveTransform`](crate::types::ActiveTransform) stack over that same
@@ -564,7 +564,7 @@ pub(crate) fn expand_slug_text_in(
         hidden.see(primitive, transform_stack.last());
         match primitive {
             Primitive::PushTransform(_) | Primitive::PopTransform => {
-                crate::render::apply_transform_primitive(primitive, &mut transform_stack);
+                crate::scene_rules::apply_transform_primitive(primitive, &mut transform_stack);
                 out.push(primitive.clone());
             }
             Primitive::Text(text) => {
@@ -674,7 +674,7 @@ fn active_node_scale(transform_stack: &[crate::types::ActiveTransform]) -> f32 {
     // the resulting blob identical to this same glyph
     // un-transformed, maximizing the chance of a cache hit
     // against an unrelated un-transformed instance.
-    if raw_node_scale.abs() < crate::render::MIN_VISIBLE_SCALE_PX_PER_UNIT {
+    if raw_node_scale.abs() < crate::scene_rules::MIN_VISIBLE_SCALE_PX_PER_UNIT {
         1.0
     } else {
         raw_node_scale
@@ -2171,7 +2171,7 @@ mod tests {
     /// #267 review follow-up: an ancestor `PushTransform` scale collapsed to
     /// (or near) zero — `set_scale(node, 0.0)` is an explicit, supported
     /// case `render::scene_slug_glyphs` skips drawing outright, below
-    /// `render::MIN_VISIBLE_SCALE_PX_PER_UNIT`. Below that same threshold,
+    /// `scene_rules::MIN_VISIBLE_SCALE_PX_PER_UNIT`. Below that same threshold,
     /// this function clamps `node_scale` to `1.0` before it reaches the hint
     /// key — not because a literal `0.0` would otherwise be unsafe (a
     /// `scale_px_per_unit` of exactly `0.0` hints identically to the raw,
@@ -2210,7 +2210,7 @@ mod tests {
             })
             .collect();
 
-        // `3e-4` sits *above* `render::MIN_VISIBLE_SCALE_PX_PER_UNIT` (1e-4)
+        // `3e-4` sits *above* `scene_rules::MIN_VISIBLE_SCALE_PX_PER_UNIT` (1e-4)
         // — this function's own clamp leaves it alone, and
         // `render::scene_slug_glyphs` actually draws it — yet
         // `size_px_q26_6 = round(13.0 * 3e-4 * 64.0) = round(0.2496) = 0`

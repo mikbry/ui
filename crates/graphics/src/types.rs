@@ -359,7 +359,7 @@ pub enum Primitive {
     /// [`Primitive::PopClip`]. Carries the selection's own *unsnapped*
     /// logical `highlight` rect — not a pre-computed sub-rect — so every
     /// pass reads the same four edges and the renderer's own snap
-    /// (`render::snap_to_pixel_center`) can't disagree with itself between
+    /// (`scene_rules::snap_to_pixel_center`) can't disagree with itself between
     /// passes. Superseded `Primitive::PushClipExact`'s whole-field
     /// "round every edge to nearest" approach: that conflated two
     /// unrelated relationships — a `TextField` nested inside a
@@ -409,7 +409,7 @@ pub enum Primitive {
     /// what actually places it. Carries no geometry to tessellate on its
     /// own, same shape as [`Primitive::PushClip`] — see
     /// [`crate::render_command::RenderLane::Transform`] and
-    /// `render::apply_transform_primitive` for how the ordered render path
+    /// `scene_rules::apply_transform_primitive` for how the ordered render path
     /// turns this into the active [`ActiveTransform`] a drawable lane reads.
     ///
     /// Emitted only when a node's own [`mikui_runtime::Transform`] is not
@@ -574,7 +574,7 @@ impl Affine2 {
 /// being drawn (#267) — the per-node-local [`NodeTransform`] a
 /// [`Primitive::PushTransform`] carries, composed with every ancestor scope
 /// still open, the same role `crate::render::ActiveClip` plays for
-/// nested clip scopes. `render::apply_transform_primitive` pushes/pops a
+/// nested clip scopes. `scene_rules::apply_transform_primitive` pushes/pops a
 /// stack of these as the ordered render path visits
 /// [`Primitive::PushTransform`]/[`Primitive::PopTransform`] markers.
 #[derive(Debug, Clone, Copy, PartialEq)]
