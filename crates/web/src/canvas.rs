@@ -585,6 +585,9 @@ struct CanvasApp {
     /// Set while [`CanvasHandle::debug_texts`] draws a frame to read.
     keep_paint: bool,
     hit_tests: Vec<HitTestEntry>,
+    /// The Table rows of the last walk, and those under the pointer.
+    row_areas: Vec<mikui_graphics::RowArea>,
+    hovered_rows: Vec<NodeId>,
     links: links::CanvasLinks,
     sliders: sliders::CanvasSliders,
     files: file_input::CanvasFiles,
@@ -1334,6 +1337,9 @@ impl CanvasApp {
                         })
             });
         self.interaction.hovered_node = hovered_node;
+        self.hovered_rows = self.rows_hovered();
+        self.registry.set_hovered_rows(self.hovered_rows.clone());
+        self.registry.set_host_expanded(self.dropdowns.open_on());
         if self
             .dismissed_tooltip
             .is_some_and(|id| hovered_node != Some(id) && self.interaction.focused_node != Some(id))
@@ -1554,15 +1560,21 @@ impl CanvasApp {
             }
         }
         self.hit_tests = output.hit_tests;
+        self.row_areas = output.row_areas;
         if view_input::needs_hit_projection(self.core.tree(), &self.input_views) {
             view_input::project_hits(
                 self.core.tree(),
                 &output.layouts,
                 &mut self.hit_tests,
+                &mut self.row_areas,
                 &output.scroll_viewports,
                 Rect::new(Point::new(0.0, 0.0), viewport),
                 &self.theme,
             );
+        }
+        // A scroll or a new layout can bring another row under a still pointer.
+        if remaining > 0 && self.rows_hovered() != self.hovered_rows {
+            return self.layout_scene(remaining - 1);
         }
         // #445 follow-up (codex review): must run against *this* walk's
         // fresh `hit_tests`, not the previous frame's — unlike the native
@@ -1833,6 +1845,30 @@ impl CanvasApp {
     /// decision is [`css_cursor_write`] (a plain function so it's
     /// testable without a real `<canvas>`); this runs on every
     /// `rebuild_and_render`, not just on a real pointer move.
+    /// The Table rows under the pointer, by the last walk.
+    fn rows_hovered(&self) -> Vec<NodeId> {
+        let Some(point) = self
+            .pointer
+            .is_cursor_present()
+            .then(|| self.pointer.cursor_logical(self.device_pixel_ratio))
+            .flatten()
+        else {
+            return Vec::new();
+        };
+        if self.row_areas.is_empty()
+            || self.over_bar()
+            || self.dropdowns.contains(point)
+            || self.confirm_dialog.is_open()
+            || !self.overlay.permits_position(point)
+        {
+            return Vec::new();
+        }
+        let mut rows =
+            mikui_graphics::rows_under(self.core.tree(), &self.row_areas, &self.hit_tests, point);
+        rows.retain(|&row| self.overlay_node_allowed(row) && self.overlay_hit_allowed(row, point));
+        rows
+    }
+
     fn update_cursor_icon(&mut self) {
         let cursor = self.pointer.cursor_logical(self.device_pixel_ratio);
         let hit = cursor.and_then(|point| hit_test(&self.hit_tests, point));
@@ -9045,6 +9081,8 @@ pub async fn mount_with_render_mode(
         confirm_dialog: ConfirmDialogController::new(),
         confirm_dialog_pointer_id: None,
         dropdowns: dropdowns::Dropdowns::default(),
+        row_areas: Vec::new(),
+        hovered_rows: Vec::new(),
         context_long_press: None,
         context_touch_pointer: None,
         comboboxes: combobox::Comboboxes::default(),
@@ -13024,6 +13062,52 @@ mod tests {
         scroll_offsets: &HashMap<NodeId, f32>,
     ) -> mikui_graphics::WalkOutput {
         walk_output_for_with_focus(core, scroll_offsets, None)
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_projected_ancestor_of_a_table_does_not_cover_its_rows() {
+        use mikui_core::components::view_input::PreservePointerFocus;
+        use mikui_core::components::{Mikui, Table, TableCell, TableRow, View};
+        use mikui_runtime::view_geometry::ElementAttributes;
+
+        let table = Table::new().row(TableRow::new().cell(TableCell::text("a")));
+        let mut app = Mikui::new().child(View::new().child(table));
+        let tree = app.tree_mut();
+        let around = tree.get(tree.root()).unwrap().children[0];
+        // A View that takes a hit entry after the walk.
+        tree.set_presentation(around, PreservePointerFocus);
+        tree.set_presentation(
+            around,
+            ElementAttributes(vec![("aria-disabled", "true".into())]),
+        );
+        let mut out = walk_output_for_with_focus(&app, &HashMap::new(), None);
+        view_input::project_hits(
+            app.tree(),
+            &out.layouts,
+            &mut out.hit_tests,
+            &mut out.row_areas,
+            &out.scroll_viewports,
+            Rect::new(Point::new(0.0, 0.0), Size::new(800.0, 600.0)),
+            &WgpuTheme::default(),
+        );
+        let row = out
+            .layouts
+            .iter()
+            .find(|layout| {
+                matches!(
+                    app.tree().get(layout.node).unwrap().kind,
+                    NodeKind::TableRow(_)
+                )
+            })
+            .unwrap();
+        assert!(out.hit_tests.iter().any(|hit| hit.node == around), "setup");
+        let under = mikui_graphics::rows_under(
+            app.tree(),
+            &out.row_areas,
+            &out.hit_tests,
+            row.rect.center(),
+        );
+        assert_eq!(under, [row.node]);
     }
 
     /// Same as [`walk_output_for`], but also threading a real

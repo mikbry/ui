@@ -611,3 +611,18 @@ fn a_checkbox_does_not_raise_its_row() {
         assert!(off.abs() < 0.6, "{off}");
     }
 }
+
+#[wasm_bindgen_test]
+fn a_row_that_holds_an_open_trigger_has_the_open_ground() {
+    let table = Table::new().row(TableRow::new().cell(TableCell::new().child(Button::new("Menu"))));
+    let mounted = Mounted::new(Mikui::new().child(table), "ltr");
+    let row = mounted.one("tr");
+    row.set_attribute("style", "transition: none").unwrap();
+    let closed = computed(&row, "background-color");
+    let button = mounted.one("button");
+    button.set_attribute("aria-expanded", "true").unwrap();
+    let open = computed(&row, "background-color");
+    assert_ne!(open, closed);
+    button.set_attribute("aria-expanded", "false").unwrap();
+    assert_eq!(computed(&row, "background-color"), closed);
+}

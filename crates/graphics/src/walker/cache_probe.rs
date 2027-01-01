@@ -186,6 +186,7 @@ fn translation_diagnostic_geometry_input_and_invalidation() {
                 caret_rect: None,
                 scene: Scene::new(options.viewport),
                 hit_tests: Vec::new(),
+                row_areas: Vec::new(),
                 layouts: Vec::new(),
                 scroll_offsets: HashMap::new(),
                 scroll_content_lens: HashMap::new(),

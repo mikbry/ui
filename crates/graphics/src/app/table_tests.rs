@@ -793,3 +793,6 @@ fn a_caption_is_painted_muted_and_a_class_on_it_wins() {
     let (colour, _, destructive) = painted("text-destructive");
     assert_eq!(colour, destructive);
 }
+
+#[path = "table_hover_tests.rs"]
+mod hover;

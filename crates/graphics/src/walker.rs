@@ -122,7 +122,7 @@ use mikui_runtime::{
 };
 use mikui_style::element::{Inheritable, Paragraph};
 use mikui_style::measured::shadcn_nova::table_row::{
-    FOOTER_BORDER_COLOR, FOOTER_FILL, ROW_BORDER_COLOR,
+    row_fill, FOOTER_BORDER_COLOR, FOOTER_FILL, ROW_BORDER_COLOR, ROW_TRANSITION,
 };
 use mikui_text::{
     FontId, FontRegistryRevision, HintingMode, LayoutSpec, TextSystem, VariationSettings,
@@ -194,9 +194,11 @@ mod input_group_tests;
 #[cfg(test)]
 mod popover_body_paint_tests;
 pub(crate) mod preformatted;
+mod row_areas;
 #[cfg(test)]
 mod scroll_x_tests;
 pub(crate) mod select_list;
+pub use row_areas::{rows_under, RowArea};
 pub(crate) mod selection;
 mod shimmer;
 pub use preformatted::{viewport as preformatted_text_viewport, TextViewport};
@@ -558,6 +560,8 @@ pub struct WalkOptions<'a> {
 pub struct WalkOutput {
     pub scene: Scene,
     pub hit_tests: Vec<HitTestEntry>,
+    /// Where the Table rows are, which are not hit: see [`rows_under`].
+    pub row_areas: Vec<RowArea>,
     pub layouts: Vec<NodeLayout>,
     /// Every `ScrollArea` currently in the tree's offset actually used
     /// this walk, already clamped to `[0, content_len - viewport_len]`
@@ -909,6 +913,7 @@ pub struct WalkCache {
     last_device_pixel_ratio: f32,
     last_highlighted_node: Option<NodeId>,
     last_hovered_node: Option<NodeId>,
+    last_hovered_rows: Vec<NodeId>,
     /// The triggers of the popovers that were open.
     last_popovers: Vec<NodeId>,
     /// A walk of this app has captured a snapshot, so every entry it makes
@@ -983,17 +988,32 @@ impl WalkCache {
         self.last_hovered_node = hovered;
     }
 
-    /// A popover's state is outside the tree: evict what holds a trigger
-    /// that opened or closed.
+    /// As [`Self::evict_hovered`], for the rows under the pointer.
+    fn evict_rows(&mut self, tree: &AppTree, hovered: &[NodeId]) {
+        if self.last_hovered_rows == hovered {
+            return;
+        }
+        let before = std::mem::replace(&mut self.last_hovered_rows, hovered.to_vec());
+        for &row in before.iter().chain(hovered) {
+            if before.contains(&row) != hovered.contains(&row) {
+                self.evict_path(tree, row);
+            }
+        }
+    }
+
+    /// A popover's state is outside the tree, and so is a menu the host
+    /// holds: evict what holds a trigger that opened or closed.
     fn evict_popovers(
         &mut self,
         tree: &AppTree,
         popovers: Option<&mikui_core::components::popover::Popovers>,
+        host: Option<NodeId>,
     ) {
         let open: Vec<_> = popovers
             .into_iter()
             .flat_map(|owner| owner.panels())
             .map(|parts| parts.trigger)
+            .chain(host)
             .collect();
         if self.last_popovers == open {
             return;
@@ -4605,7 +4625,8 @@ fn walk_app_tree_inner_with_snapshot(
         );
         cache.prune_removed(tree);
         cache.evict_hovered(tree, options.hovered_node);
-        cache.evict_popovers(tree, popovers);
+        cache.evict_rows(tree, &registry.hovered_rows.borrow());
+        cache.evict_popovers(tree, popovers, registry.host_expanded.get());
         #[cfg(test)]
         if let Some(tape) = &mut cache.copy_probe {
             tape.retain(cache.entries.keys().copied().collect());
@@ -5161,6 +5182,7 @@ fn walk_app_tree_inner_with_snapshot(
     if let Some(selection) = selection {
         selection.take_texts(&mut hit_tests);
     }
+    let row_areas = row_areas::take(&mut hit_tests);
 
     if let Some(snapshot) = snapshot {
         let mut captured = WalkSnapshot {
@@ -5194,6 +5216,7 @@ fn walk_app_tree_inner_with_snapshot(
         WalkOutput {
             scene,
             hit_tests,
+            row_areas,
             layouts,
             scroll_offsets: scrolled.offsets,
             select_lists: stats.select_lists,
@@ -7128,12 +7151,63 @@ pub(crate) fn resolve_card_colors(
     (CardStyle { fill, ..style }, foreground)
 }
 
-/// The ground a row has of itself: its class, or else its selection.
-fn table_row_role(tree: &AppTree, row: &mikui_runtime::Node) -> Option<ColorRole> {
-    row.resolved.background.or_else(|| {
-        mikui_core::components::checkbox::table_row_selected(tree, row.id)
-            .then_some(ColorRole::Muted)
+/// Whether something in `row` would have `aria-expanded="true"` in the DOM.
+fn table_row_open(
+    tree: &AppTree,
+    popovers: Option<&mikui_core::components::popover::Popovers>,
+    host: Option<NodeId>,
+    row: NodeId,
+) -> bool {
+    let Some(node) = tree.get(row) else {
+        return false;
+    };
+    node.children.iter().any(|&child| {
+        host == Some(child)
+            || button_open(tree, popovers, child)
+            || tree.get(child).is_some_and(list_open)
+            || table_row_open(tree, popovers, host, child)
     })
+}
+
+/// Whether `node` is a Select or a Combobox with its list open.
+fn list_open(node: &mikui_runtime::Node) -> bool {
+    use mikui_core::components::{combobox, select};
+    let NodeKind::Custom { type_name, props } = &node.kind else {
+        return false;
+    };
+    if type_name == "select" {
+        select::is_list(props) && props["open"] == true
+    } else {
+        type_name == combobox::TYPE_NAME
+            && combobox::Snapshot::from_props(props).is_some_and(|state| state.model.is_open())
+    }
+}
+
+/// The ground of a row in this frame. Its state wins over its class, and a
+/// change between them moves.
+fn table_row_fill(
+    tree: &AppTree,
+    ctx: &WgpuRenderCtx<'_>,
+    popovers: Option<&mikui_core::components::popover::Popovers>,
+    row: &mikui_runtime::Node,
+) -> Color {
+    let selected = mikui_core::components::checkbox::table_row_selected(tree, row.id);
+    let open = table_row_open(tree, popovers, ctx.registry.host_expanded.get(), row.id);
+    let hover = ctx.registry.hovered_rows.borrow().contains(&row.id);
+    let target = if selected || open || hover {
+        preformatted::color(row_fill(selected, open, hover), ctx.theme)
+    } else {
+        row.resolved
+            .background
+            .map_or(Color::TRANSPARENT, |role| color_role_fill(role, ctx.theme))
+    };
+    // Hover evicts the row; the rest is its subtree's or a popover's.
+    let channel =
+        crate::transitions::Channel::new(tree, row.id, "ground", "background-color").replayable();
+    ctx.registry
+        .transitions
+        .borrow_mut()
+        .color(channel, target, &ROW_TRANSITION)
 }
 
 /// The ground a footer has where no class gives it one.
@@ -7150,6 +7224,7 @@ fn table_footer_fill(section: &mikui_runtime::Node, theme: &WgpuTheme) -> Option
 fn table_row_ground(
     tree: &AppTree,
     ctx: &WgpuRenderCtx<'_>,
+    popovers: Option<&mikui_core::components::popover::Popovers>,
     row: NodeId,
     mut ground: Color,
 ) -> Color {
@@ -7163,13 +7238,14 @@ fn table_row_ground(
         at = node.parent.and_then(|id| tree.get(id));
     }
     for node in chain.into_iter().rev() {
-        let role = match node.kind {
-            NodeKind::TableRow(_) => table_row_role(tree, node),
-            _ => node.resolved.background,
+        let fill = match node.kind {
+            NodeKind::TableRow(_) => Some(table_row_fill(tree, ctx, popovers, node)),
+            _ => node
+                .resolved
+                .background
+                .map(|role| color_role_fill(role, ctx.theme))
+                .or_else(|| table_footer_fill(node, ctx.theme)),
         };
-        let fill = role
-            .map(|role| color_role_fill(role, ctx.theme))
-            .or_else(|| table_footer_fill(node, ctx.theme));
         if let Some(fill) = fill {
             ground = composite_over(fill, ground, ctx.blend_space);
         }
@@ -7243,7 +7319,7 @@ fn render_table(
             let fill = crate::theme::stroke_for_blend_space(
                 preformatted::color(paint, ctx.theme),
                 Color::TRANSPARENT,
-                table_row_ground(tree, ctx, on, ctx.current_background),
+                table_row_ground(tree, ctx, layout.popovers, on, ctx.current_background),
                 ctx.blend_space,
             );
             ctx.scene.primitives.push(Primitive::Quad(Quad {
@@ -7275,9 +7351,9 @@ fn render_table_row(
 ) -> Result<(), MikuiError> {
     let style = &node.resolved;
 
-    let background = table_row_role(tree, node);
-    if let Some(role) = background {
-        let fill = color_role_fill(role, ctx.theme);
+    ctx.hits.push(row_areas::entry(node.id, rect));
+    let fill = table_row_fill(tree, ctx, layout.popovers, node);
+    if fill.a > 0.0 {
         ctx.scene.primitives.push(Primitive::Quad(Quad {
             rect,
             fill,
@@ -7291,8 +7367,7 @@ fn render_table_row(
         ctx.current_foreground = color_role_foreground(role, ctx.theme);
     }
     let saved_background = ctx.current_background;
-    if let Some(role) = background {
-        let fill = color_role_fill(role, ctx.theme);
+    if fill.a > 0.0 {
         ctx.current_background = composite_over(fill, ctx.current_background, ctx.blend_space);
     }
 

@@ -69,6 +69,8 @@ impl WgpuApp {
 
         // Results of the previous tree's last layout.
         self.hit_tests.clear();
+        self.row_areas.clear();
+        self.hovered_rows.clear();
         self.layouts.clear();
         self.scroll_areas.clear();
         self.scroll_content_lens.clear();

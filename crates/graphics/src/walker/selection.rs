@@ -508,7 +508,8 @@ impl TextSelectionFrame {
                 self.texts.push((hit.clone(), kept));
                 false
             } else {
-                kept += 1;
+                // A row's area is not one of the hits that stay.
+                kept += usize::from(!super::row_areas::is_entry(hit));
                 true
             }
         });

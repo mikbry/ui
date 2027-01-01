@@ -480,6 +480,11 @@ pub struct WgpuApp {
     /// renderer or action closure).
     #[cfg(not(target_arch = "wasm32"))]
     hit_tests: Vec<HitTestEntry>,
+    /// The Table rows of the last walk, and those under the pointer.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    row_areas: Vec<crate::walker::RowArea>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    hovered_rows: Vec<mikui_runtime::NodeId>,
     #[cfg(not(target_arch = "wasm32"))]
     menubars: menubar::Menubars,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1214,6 +1219,8 @@ impl WgpuApp {
             headless: false,
             #[cfg(not(target_arch = "wasm32"))]
             hit_tests: Vec::new(),
+            row_areas: Vec::new(),
+            hovered_rows: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             menubars: menubar::Menubars::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2390,8 +2397,13 @@ impl WgpuApp {
                 (None, None) => 1.0,
             };
             let scale = self.effective_scale_factor_for(os_scale) as f32;
+            #[cfg(not(target_arch = "wasm32"))]
+            let context_trigger = self.open_context_trigger();
             if let Some(registry) = self.registry.as_mut() {
+                #[cfg(not(target_arch = "wasm32"))]
+                registry.set_host_expanded(context_trigger);
                 registry.set_device_pixel_ratio(scale);
+                registry.set_hovered_rows(self.hovered_rows.clone());
             }
             let registry = self.registry.as_ref().expect("checked Some above");
             let ring = self
@@ -2680,6 +2692,7 @@ impl WgpuApp {
                 *snapshot = pass_snapshot;
             }
             self.hit_tests = output.hit_tests;
+            self.row_areas = output.row_areas;
             self.hover_cards
                 .reconcile(core.borrow_mut().tree_mut(), &self.hit_tests);
             self.layouts = output.layouts;
@@ -4378,12 +4391,40 @@ impl WgpuApp {
                 || mikui_core::components::overlay::routed(core_ref.tree(), id)
                 || node.resolved.hover.is_some()
         });
-        if filtered_hover == self.interaction.hovered_node {
+        let rows = self.rows_hovered(scale);
+        if filtered_hover == self.interaction.hovered_node && rows == self.hovered_rows {
             return false;
         }
+        self.hovered_rows = rows;
         self.interaction.hovered_node = filtered_hover;
         self.tree_repaint = true;
         true
+    }
+
+    /// The Table rows under the pointer, where [`Self::page_hover`] would
+    /// hover at all.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn rows_hovered(&self, scale: f64) -> Vec<NodeId> {
+        if self.row_areas.is_empty()
+            || !self.pointer.is_cursor_present()
+            || self.over_toast()
+            || self.dragging_text()
+            || self.on_scroll_bar(scale)
+        {
+            return Vec::new();
+        }
+        let (Some(point), Some(core)) = (self.pointer.cursor_logical(scale), &self.core) else {
+            return Vec::new();
+        };
+        if self.over_combobox_popup(point) {
+            return Vec::new();
+        }
+        crate::walker::rows_under(
+            core.borrow().tree(),
+            &self.row_areas,
+            &self.hit_tests,
+            point,
+        )
     }
 
     /// Recompute [`WgpuApp::armed_node`] from [`crate::pointer::PointerState::armed`]
