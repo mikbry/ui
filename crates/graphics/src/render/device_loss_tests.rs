@@ -289,7 +289,7 @@ fn a_host_texture_handle_is_not_given_out_again() {
         new.gpu.image_textures.resolve(
             &new.gpu.device,
             &new.gpu.queue,
-            &crate::types::ImageSource::Host(handle),
+            &crate::scene::ImageSource::Host(handle),
         )
     };
     assert!(resolve(first).is_none() && resolve(lost).is_none());

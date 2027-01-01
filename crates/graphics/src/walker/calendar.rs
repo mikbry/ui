@@ -1,5 +1,6 @@
 //! Additional paint for a Calendar's ordinary retained buttons.
-use crate::types::{Color, CornerRadii, Point, Quad, Rect, Size, Text, TextAlign};
+use crate::scene::{Quad, Text};
+use crate::types::{Color, CornerRadii, Point, Rect, Size, TextAlign};
 use crate::{Scene, TextStyle};
 use mikui_core::components::calendar;
 use mikui_runtime::{AppTree, Node, NodeId};

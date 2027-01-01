@@ -59,8 +59,9 @@ use std::sync::{Arc, OnceLock};
 use super::buffer_init::BufferInit as _;
 use bytemuck::{Pod, Zeroable};
 
+use crate::scene::Backdrop;
 use crate::tessellation::{clamp_corner_radii, rounded_rect_boundary, CORNER_ARC_SEGMENTS};
-use crate::types::{Affine2, Backdrop, CornerRadii, Point, Rect, Size};
+use crate::types::{Affine2, CornerRadii, Point, Rect, Size};
 
 /// Half-width of the discrete Gaussian kernel on each axis — must match
 /// `backdrop.wgsl`'s `TAPS` constant exactly (`2*TAPS+1` taps per axis).
@@ -1165,8 +1166,8 @@ mod tests {
         fn dark_glass_panel_excludes_its_halo_from_the_blurred_backdrop() {
             use crate::components::{glass_panel, glass_panel_with_exterior_halo};
             use crate::render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
+            use crate::scene::{ActiveTransform, NodeTransform, Primitive, Quad, Scene};
             use crate::theme::{GlassMode, GlassStyle, WgpuTheme};
-            use crate::types::{ActiveTransform, NodeTransform, Primitive, Quad, Scene};
             use mikui_text::BitmapTextSystem;
 
             let size = 128;

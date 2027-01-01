@@ -960,7 +960,7 @@ fn public_host_snapshot_adjacent_halos_preserve_order_and_transform() {
     // Scale a halo panel about the origin. Both coverage and shadow must
     // follow the affine, while sampling stays in full-frame screen space.
     let mut transformed = Scene::new(scene.viewport);
-    transformed.push_transform(crate::types::NodeTransform {
+    transformed.push_transform(crate::scene::NodeTransform {
         pivot: Point::new(0.0, 0.0),
         rotation: 0.0,
         scale: 2.0,

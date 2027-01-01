@@ -6,7 +6,7 @@
 //! [`super::shadow::emit_shadow`]). The style resolves through [`CardStyle`].
 //!
 //! Sprint 8 Wave 2 (#141): under the `slug` feature, the rounded rect + border
-//! draws as a single [`crate::types::PlacedVectorPath`] (fill + stroke) on the
+//! draws as a single [`crate::scene::PlacedVectorPath`] (fill + stroke) on the
 //! Slug coverage lane instead of being tessellated to triangles — smooth,
 //! per-fragment-AA corners via `mikui_wgpu`'s cubic-Bézier contour.
 //! With the feature off, `card` pushes the same `Quad`, whose corner radius
@@ -14,11 +14,12 @@
 //! (#212) rather than ignoring it outright — rounded, but with hard
 //! (non-anti-aliased) faceted edges instead of the vector lane's true curve.
 
+use crate::scene::{Scene, Shadow};
 use crate::theme::CardStyle;
-use crate::types::{CornerRadii, Rect, Scene, Shadow};
+use crate::types::{CornerRadii, Rect};
 
 #[cfg(any(test, not(feature = "slug")))]
-use crate::types::{Quad, Stroke};
+use crate::scene::{Quad, Stroke};
 
 use super::shadow::{emit_shadow, painter_falloff};
 
@@ -28,7 +29,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[cfg(feature = "slug")]
-use crate::types::PlacedVectorPath;
+use crate::scene::PlacedVectorPath;
 #[cfg(feature = "slug")]
 use mikui_vector::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 
@@ -172,7 +173,7 @@ fn border_vector(scene: &mut Scene, rect: Rect, style: &CardStyle) {
 /// patterns. A theme hands out a small, fixed set of card sizes/radii, so
 /// after warm-up every `card()` call hits this map and only bumps an `Arc`
 /// refcount — no `Vec<PathCommand>` allocation on the steady-state hot path,
-/// matching [`crate::types::PlacedVectorPath::path`]'s `Arc`-sharing contract.
+/// matching [`crate::scene::PlacedVectorPath::path`]'s `Arc`-sharing contract.
 /// `(width_bits, height_bits, radius_bits)` cache key -> path.
 #[cfg(feature = "slug")]
 type RoundedRectCache = Mutex<HashMap<(u32, u32, u32), Arc<VectorPath>>>;
@@ -461,8 +462,9 @@ mod tests {
         assert!((spread + width / 2.0).abs() < 1e-5);
         assert_eq!(painter_falloff(0.0, -1.0), (0.0, -1.0));
     }
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Point, Primitive, Size};
+    use crate::types::{Point, Size};
 
     #[cfg(not(feature = "slug"))]
     #[test]

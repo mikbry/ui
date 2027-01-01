@@ -75,7 +75,7 @@ fn assert_selected_row_visible(app: &WgpuApp, id: NodeId) {
         .primitives
         .iter()
         .find_map(|primitive| match primitive {
-            crate::types::Primitive::Quad(quad) if quad.fill == app.theme().tokens.accent => {
+            crate::scene::Primitive::Quad(quad) if quad.fill == app.theme().tokens.accent => {
                 Some(quad.rect)
             }
             _ => None,
@@ -436,7 +436,7 @@ fn menu_row_geometry_blocks_disabled_and_selects_the_release_row() {
 
 #[test]
 fn cached_menu_paints_live_highlight_and_keyboard_focus() {
-    use crate::types::Primitive;
+    use crate::scene::Primitive;
     let (mut app, id, _) = fixture();
     app.update_frame();
     // `ring/50` mixed over the page as CSS mixes it, solved for the linear

@@ -3,8 +3,9 @@ use std::collections::HashMap;
 
 use mikui_core::components::{Mikui, Separator, SeparatorOrientation, Text, View};
 use mikui_graphics::bridge::WgpuRendererRegistry;
+use mikui_graphics::scene::Primitive;
 use mikui_graphics::theme::WgpuTheme;
-use mikui_graphics::types::{Primitive, Size};
+use mikui_graphics::types::Size;
 use mikui_graphics::walker::{walk_app_tree, WalkOptions};
 use mikui_graphics::BlendSpace;
 use mikui_text::BitmapTextSystem;

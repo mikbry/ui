@@ -21,10 +21,9 @@
 use super::image::{build_image_pipeline, image_vertex_buffer, ImageTextures};
 use super::offscreen::OffscreenRenderer;
 use crate::components::image as place_image;
+use crate::scene::{ActiveTransform, ImageSource as WgpuImageSource, Scene};
 use crate::theme::ImageStyle;
-use crate::types::{
-    ActiveTransform, Affine2, ImageSource as WgpuImageSource, Point, Rect, Scene, Size,
-};
+use crate::types::{Affine2, Point, Rect, Size};
 use mikui_runtime::ImageFit;
 
 const W: u32 = 64;
@@ -175,7 +174,7 @@ fn render_one_with_transform(
         source,
         ImageStyle { corner_radius },
     );
-    let crate::types::Primitive::Image(placed) = &scene.primitives[0] else {
+    let crate::scene::Primitive::Image(placed) = &scene.primitives[0] else {
         panic!("place_image must push exactly one Primitive::Image");
     };
 
@@ -273,7 +272,7 @@ fn encoded_png_source_renders_the_same_color_as_the_equivalent_host_texture() {
         ImageFit::Cover,
         0.0,
         WgpuImageSource::Encoded {
-            encoding: crate::types::ImageEncoding::Png,
+            encoding: crate::scene::ImageEncoding::Png,
             bytes: std::sync::Arc::from(bytes.as_slice()),
             cache_key: 1,
         },

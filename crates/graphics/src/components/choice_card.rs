@@ -3,8 +3,9 @@
 
 use super::rounded_chrome::emit_whole_pixel_chrome;
 use super::{button::emit_ring, BlendSpace};
+use crate::scene::{Quad, Scene, Stroke};
 use crate::theme::{css_neutral_fill, srgb_over, WgpuTheme};
-use crate::types::{Color, CornerRadii, Quad, Rect, Scene, Stroke};
+use crate::types::{Color, CornerRadii, Rect};
 use mikui_runtime::{AppTree, FieldSlot, Node, NodeId, NodeKind};
 use mikui_style::element::Radius;
 use mikui_style::measured::shadcn_nova::choice_card as measured;

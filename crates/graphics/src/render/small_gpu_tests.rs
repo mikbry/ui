@@ -10,10 +10,8 @@ use super::offscreen::{OffscreenError, OffscreenRenderer};
 use super::shared::ApplicationGpu;
 use super::shared_state_tests::{fonts, read, rect, scene, Window};
 use super::ApplicationRenderer;
-use crate::types::{
-    Color, CornerRadii, ImageEncoding, ImageSource, PlacedImage, Primitive, Quad, Rect, Scene,
-    Scrim,
-};
+use crate::scene::{ImageEncoding, ImageSource, PlacedImage, Primitive, Quad, Scene, Scrim};
+use crate::types::{Color, CornerRadii, Rect};
 
 fn backend() -> wgpu::Backends {
     if cfg!(target_os = "macos") {

@@ -1,6 +1,7 @@
 //! Independent pre-port Quad/Text oracle for the standard Badge atom.
 use super::*;
-use crate::types::{Color, Primitive};
+use crate::scene::Primitive;
+use crate::types::Color;
 
 const VARIANTS: [BadgeVariant; 6] = [
     BadgeVariant::Default,

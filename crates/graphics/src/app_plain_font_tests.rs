@@ -1,6 +1,7 @@
 use super::*;
 use crate as backend;
-use crate::types::{FontWeight, Primitive, Rect};
+use crate::scene::Primitive;
+use crate::types::{FontWeight, Rect};
 use mikui_text::{HintingMode, TextRenderClass};
 use mikui_vector::{SlugBlobCache, SlugConfig};
 
@@ -227,10 +228,7 @@ fn explicit_selection_restores_layout_focus_and_scaled_hits_in_both_text_lanes()
 
 #[test]
 fn missing_and_bitmap_faces_reject_configuration_without_mutating_defaults() {
-    use crate::{
-        bridge::WgpuRendererRegistry,
-        types::{Scene, Size},
-    };
+    use crate::{bridge::WgpuRendererRegistry, scene::Scene, types::Size};
     use mikui_core::components::{Mikui, Text};
     use mikui_text::FontIdAllocator;
     let mut app = WgpuApp::with_app_tree(

@@ -4,8 +4,9 @@ use mikui_runtime::view_geometry::GroupOpacity;
 use mikui_runtime::{AppTree, NodeId};
 
 use crate::components::{composite_over, BlendSpace};
+use crate::scene::{Primitive, Quad};
 use crate::theme::css_neutral_fill;
-use crate::types::{Color, CornerRadii, Primitive, Quad, Rect};
+use crate::types::{Color, CornerRadii, Rect};
 
 /// What CSS `opacity` on a group shows of `color`, which lies over `under` in
 /// the group, over an opaque `backdrop`. The result is opaque, so a target that

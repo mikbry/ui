@@ -13,7 +13,7 @@ fn text_and_shapes_fade_to_the_css_blend() {
             for own in [1., 0.5] {
                 let linear = srgb_to_linear(ink / 255.);
                 let under = srgb_to_linear(ground / 255.);
-                let mut scene = crate::types::Scene::new(Size::new(20., 20.));
+                let mut scene = crate::scene::Scene::new(Size::new(20., 20.));
                 scene.push_transform(NodeTransform {
                     pivot: at.origin,
                     rotation: 0.,

@@ -5,7 +5,7 @@
 use super::embedded::{EmbeddedBackdropTarget, EmbeddedColorSpace, EmbeddedRenderer};
 use super::offscreen::OffscreenRenderer;
 use super::*;
-use crate::types::{ImageSource, PlacedImage};
+use crate::scene::{ImageSource, PlacedImage};
 use crate::{Backdrop, Color, CornerRadii, Point, Quad, Size, Text};
 use mikui_text::{BitmapTextSystem, TextSystem};
 

@@ -7,8 +7,9 @@ use crate::platform::{KeyCode, PhysicalKey};
 use crate::{
     dropdowns::Dropdowns,
     pointer::hit_test,
+    scene::Scene,
     scroll::WheelDelta,
-    types::{CornerRadii, Point, Rect, Scene},
+    types::{CornerRadii, Point, Rect},
     walker::{menubar as panel, trigger_visible, HitTestEntry, NodeLayout},
 };
 use mikui_core::components::context_menu as menu;

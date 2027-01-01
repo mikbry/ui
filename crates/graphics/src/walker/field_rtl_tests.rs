@@ -17,8 +17,9 @@ use super::{
     walk_app_tree_cached_with_capabilities, FieldPaint, WalkCache, WalkOptions, WalkOutput,
 };
 use crate::components::word_range_at;
+use crate::scene::{Primitive, Text};
 use crate::theme::WgpuTheme;
-use crate::types::{Primitive, Rect, Size, Text};
+use crate::types::{Rect, Size};
 use crate::{
     text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit_for_viewport, BlendSpace,
     Scene, WgpuRendererRegistry,
@@ -284,7 +285,7 @@ fn a_selection_and_a_double_click_take_the_right_characters() {
         .primitives
         .iter()
         .filter_map(|primitive| match primitive {
-            Primitive::PushSelectionPass(rect, crate::types::SelectionPass::Selected) => {
+            Primitive::PushSelectionPass(rect, crate::scene::SelectionPass::Selected) => {
                 Some(*rect)
             }
             _ => None,

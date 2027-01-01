@@ -13,9 +13,10 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::components::{text_field_editable, textarea_composing};
 use crate::editor_line::EditorLine;
+use crate::scene::{Primitive, Scene, SelectionPass};
 use crate::text_edit::TextEditState;
 use crate::theme::WgpuTheme;
-use crate::types::{Point, Primitive, Rect, Scene, SelectionPass, Size};
+use crate::types::{Point, Rect, Size};
 
 const JAPANESE: &str = "日本語のテキスト";
 const HINDI: &str = "हिन्दी भाषा";

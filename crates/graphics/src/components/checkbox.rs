@@ -7,8 +7,9 @@
 //! immediate-mode "no state of its own" contract [`super::toggle::toggle`]
 //! already has.
 
+use crate::scene::{Quad, Scene, Stroke};
 use crate::theme::CheckboxStyle;
-use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke};
+use crate::types::{CornerRadii, Point, Rect, Size};
 
 /// Return value of [`checkbox`]. `hit_rect` is the rect the caller should
 /// push into their `PanelLayout<T>` (expanded by `style.hit_padding`,
@@ -131,8 +132,9 @@ pub fn checkbox_check_mark(scene: &mut Scene, rect: Rect, color: crate::Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Primitive, Size};
+    use crate::types::Size;
 
     fn scene() -> Scene {
         Scene::new(Size::new(200.0, 80.0))

@@ -1567,7 +1567,8 @@ mod tests {
 
     #[test]
     fn ax_focus_moves_the_painted_ring_in_the_first_candidate_reporting_focus() {
-        use crate::types::{Color, Primitive};
+        use crate::scene::Primitive;
+        use crate::types::Color;
 
         let (app, [first, second]) = buttons();
         let (_, baseline) = WgpuApp::update_owner_frame(&app, || {}, || {});
@@ -1693,7 +1694,8 @@ mod tests {
     #[test]
     fn ax_button_focus_ends_text_field_focus_before_paint_and_publication() {
         use crate::platform::Ime;
-        use crate::types::{Color, Primitive};
+        use crate::scene::Primitive;
+        use crate::types::Color;
 
         let mut tree = AppTree::new();
         let field = tree

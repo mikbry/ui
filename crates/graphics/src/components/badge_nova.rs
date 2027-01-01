@@ -5,12 +5,10 @@ use mikui_runtime::{ButtonDetails, ButtonIconPosition, Direction, Node};
 use serde_json::Value;
 
 use crate::bridge::WgpuRenderCtx;
+use crate::scene::{Quad, Scene, Stroke, Text};
 use crate::tessellation::snap_box;
 use crate::theme::recipe_color;
-use crate::types::{
-    Color, CornerRadii, FontWeight, Point, Quad, Rect, Scene, Size, Stroke, Text, TextAlign,
-    TextStyle,
-};
+use crate::types::{Color, CornerRadii, FontWeight, Point, Rect, Size, TextAlign, TextStyle};
 use crate::walker::button_motion::{self, Paints};
 use crate::walker::{icon, HitTestEntry};
 use mikui_style::badge::{badge, BadgePalette, BadgeState};

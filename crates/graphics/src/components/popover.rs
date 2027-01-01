@@ -21,8 +21,9 @@
 
 use mikui_core::overlay::{place_anchored, Anchor, Side};
 
+use crate::scene::Scene;
 use crate::theme::PanelStyle;
-use crate::types::{Point, Rect, Scene, Size};
+use crate::types::{Point, Rect, Size};
 
 use super::panel;
 
@@ -81,8 +82,8 @@ pub fn popover(scene: &mut Scene, rect: Rect, style: PanelStyle) -> Rect {
 mod tests {
     use super::*;
     use crate::input_router::InputRouter;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::Primitive;
     use mikui_core::overlay::{DismissOn, PopoverState};
     use mikui_runtime::NodeId;
 

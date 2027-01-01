@@ -4,7 +4,8 @@ use mikui_core::{components::Spinner, error::MikuiError};
 use mikui_runtime::{IconDocument, Node};
 
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
-use crate::types::{Color, NodeTransform, Point, Rect, Scene, Size};
+use crate::scene::{NodeTransform, Scene};
+use crate::types::{Color, Point, Rect, Size};
 
 pub(crate) struct SpinnerRenderer;
 
@@ -128,7 +129,7 @@ fn glyph_radii(glyph: &IconDocument, side: f32) -> (f32, f32) {
 
 #[cfg(feature = "slug")]
 fn arc(scene: &mut Scene, center: Point, unit: f32, color: Color) {
-    use crate::types::PlacedVectorPath;
+    use crate::scene::PlacedVectorPath;
     use mikui_vector::{Bounds, FillRule, LineCap, PathCommand, Stroke, Vec2, VectorPath};
     use std::sync::{Arc, LazyLock};
 
@@ -166,7 +167,8 @@ fn arc(scene: &mut Scene, center: Point, unit: f32, color: Color) {
 
 #[cfg(not(feature = "slug"))]
 fn arc(scene: &mut Scene, center: Point, unit: f32, color: Color) {
-    use crate::types::{CornerRadii, Quad};
+    use crate::scene::Quad;
+    use crate::types::CornerRadii;
     // Overlapping round samples trace the same open stroke on the bitmap lane.
     for i in 0..=48 {
         let (sin, cos) = (SWEEP * i as f32 / 48.0).sin_cos();
@@ -186,7 +188,7 @@ fn arc(scene: &mut Scene, center: Point, unit: f32, color: Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Primitive;
+    use crate::scene::Primitive;
 
     /// Where the drawn arc starts and ends from its center, y down, and its
     /// stroke width, at one pixel for each unit of the glyph.

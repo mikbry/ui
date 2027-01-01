@@ -5,8 +5,8 @@ use super::*;
 use crate::components::shadow::{emit_shadow, painter_falloff};
 use crate::components::{composite_over, BlendSpace};
 use crate::fade::Fade;
+use crate::scene::Primitive;
 use crate::transitions::{Channel, ListMove, Placed};
-use crate::types::Primitive;
 use mikui_core::components::overlay::{Bounds, Layer};
 use mikui_core::components::select::{self, position::ListSide, ListMetrics, ListState};
 use mikui_runtime::view_geometry::ElementAttributes;
@@ -322,7 +322,7 @@ pub(super) fn frame(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, visible: Rect, see_
             });
         } else {
             let (blur_radius, spread) = painter_falloff(shadow.blur, shadow.spread);
-            let shadow = crate::types::Shadow {
+            let shadow = crate::scene::Shadow {
                 rect,
                 blur_radius,
                 spread,

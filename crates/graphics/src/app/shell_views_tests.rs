@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use super::*;
-use crate::types::Primitive;
+use crate::scene::Primitive;
 use mikui_core::application::Window;
 use mikui_core::components::{Field, Text, TextField};
 use mikui_core::platform::{

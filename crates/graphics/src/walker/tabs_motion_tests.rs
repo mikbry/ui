@@ -15,9 +15,10 @@ use super::{
     preformatted, walk_app_tree, walk_app_tree_cached, WalkCache, WalkOptions, WalkOutput,
 };
 use crate::bridge::WgpuRendererRegistry;
+use crate::scene::{Primitive, Quad, Shadow};
 use crate::theme::WgpuTheme;
 use crate::transitions::tests::preference;
-use crate::types::{Color, Primitive, Quad, Rect, Shadow, Size};
+use crate::types::{Color, Rect, Size};
 use crate::BlendSpace;
 
 #[derive(Clone, Copy, Default)]

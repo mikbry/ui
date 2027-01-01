@@ -2,7 +2,7 @@
 //! MIKUI_COUNTER_CHIP_GPU_BACKEND=metal for an explicit macOS host fallback.
 use super::*;
 use crate::render::{build_ui_pipeline, gui_vertices};
-use crate::types::Primitive;
+use crate::scene::Primitive;
 use crate::{EmbeddedColorSpace, EmbeddedRenderer, OffscreenRenderer};
 use mikui_text::BitmapTextSystem;
 use wgpu::util::DeviceExt;
@@ -221,7 +221,7 @@ fn embedded(host: &OffscreenRenderer, renderer: &mut EmbeddedRenderer, scene: &S
 
 #[test]
 fn counter_chip_gpu_preserves_payload_scissor_mask_opacity_and_paint_order() {
-    use crate::types::NodeTransform;
+    use crate::scene::NodeTransform;
     let host = harness();
     let mut renderer =
         EmbeddedRenderer::new(host.device(), host.format(), EmbeddedColorSpace::Linear);

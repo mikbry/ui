@@ -1,11 +1,11 @@
 //! Independent legacy scene/vertex oracle for only input-box and toast-row chrome.
 use super::{label, text_field, text_field_editable, toast_stack};
+use crate::scene::{NodeTransform, Primitive, Quad, Scene, SelectionPass, Stroke};
 use crate::text_edit::TextEditState;
 use crate::theme::{InputStyle, ToastVariant, WgpuTheme};
 use crate::toast_stack::{ToastId, ToastStack, ToastTarget};
 use crate::types::{
-    Color, CornerRadii, Insets, NodeTransform, PanelLayout, Point, Primitive, Quad, Rect, Scene,
-    SelectionPass, Size, Stroke, TextAlign, TextStyle,
+    Color, CornerRadii, Insets, PanelLayout, Point, Rect, Size, TextAlign, TextStyle,
 };
 use mikui_text::{BitmapTextSystem, FontId};
 

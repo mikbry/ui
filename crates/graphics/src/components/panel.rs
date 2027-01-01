@@ -5,10 +5,9 @@
 //! composed from. `titled_panel` layers a leading title row on top and returns
 //! the remaining content rect below it for continued layout.
 
+use crate::scene::{Backdrop, Primitive, Quad, Scene, Shadow};
 use crate::theme::{GlassMode, GlassStyle, PanelStyle};
-use crate::types::{
-    Backdrop, Color, CornerRadii, Point, Primitive, Quad, Rect, Scene, Shadow, Size, TextStyle,
-};
+use crate::types::{Color, CornerRadii, Point, Rect, Size, TextStyle};
 
 use super::label;
 use super::shadow::emit_shadow;

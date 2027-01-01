@@ -134,8 +134,8 @@ fn frame_total_counts_references_once_and_excludes_uploads_and_idle_capacity() {
     assert_eq!(memory.ui_gpu_mem_bytes(), 980 + 24 + 48 + 4096);
 }
 
-fn bitmap_text(content: &str) -> crate::types::Text {
-    crate::types::Text {
+fn bitmap_text(content: &str) -> crate::scene::Text {
+    crate::scene::Text {
         rect: Rect::new(Point::new(4.0, 4.0), Size::new(56.0, 32.0)),
         content: content.into(),
         style: crate::WgpuTheme::dark().text_style(crate::TextVariant::Body),
@@ -165,7 +165,7 @@ fn bitmap_snapshot_bounds_include_all_text_and_markers() {
 
 #[test]
 fn bitmap_key_preserves_float_bits_and_rejects_nan() {
-    use crate::types::{NodeTransform, Stroke};
+    use crate::scene::{NodeTransform, Stroke};
 
     let viewport = Size::new(0.0, 64.0);
     assert!(!viewport.bitmap_key_eq(&Size::new(-0.0, 64.0)));
@@ -212,7 +212,7 @@ mod resources {
     use super::*;
     use crate::render::image::{upload_rgba8_srgb, DECODED_TEXTURE_CACHE_CAP};
     use crate::render::offscreen::OffscreenRenderer;
-    use crate::types::{ImageEncoding, ImageSource, PlacedImage};
+    use crate::scene::{ImageEncoding, ImageSource, PlacedImage};
     use mikui_text::{
         BitmapTextSystem, FontId, FontQuery, GlyphCacheKey, GlyphImage, LayoutRun, LayoutSpec,
         TextError,
@@ -277,7 +277,7 @@ mod resources {
             stroke: None,
         });
         scene.pop_clip();
-        scene.push_transform(crate::types::NodeTransform {
+        scene.push_transform(crate::scene::NodeTransform {
             pivot: rect.origin,
             rotation: 0.0,
             scale: 1.0,

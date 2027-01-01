@@ -4,8 +4,8 @@
 #![cfg(feature = "gpu-tests")]
 
 use mikui_graphics::components::{progress_bar, slider};
+use mikui_graphics::scene::NodeTransform;
 use mikui_graphics::theme::WgpuTheme;
-use mikui_graphics::types::NodeTransform;
 use mikui_graphics::{
     Color, CornerRadii, EmbeddedColorSpace, EmbeddedRenderer, OffscreenRenderer, Point, Primitive,
     Quad, Rect, Scene, Size, Stroke,

@@ -23,8 +23,9 @@
 use mikui_core::components::{Badge, Button, Mikui};
 use mikui_core::headless::ButtonVariant as CoreButtonVariant;
 use mikui_core::prelude::BadgeVariant as CoreBadgeVariant;
+use mikui_graphics::scene::{Primitive, Quad, Text};
 use mikui_graphics::theme::{BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, WgpuTheme};
-use mikui_graphics::types::{Point, Primitive, Quad, Rect, Text};
+use mikui_graphics::types::{Point, Rect};
 use mikui_graphics::walker::WgpuLeafMeasure;
 use mikui_graphics::{
     tessellate_primitives, walk_app_tree, BlendSpace, Size, WalkOptions, WgpuRendererRegistry,

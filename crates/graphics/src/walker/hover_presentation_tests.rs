@@ -12,8 +12,9 @@ use mikui_text::BitmapTextSystem;
 
 use super::{walk_app_tree, walk_app_tree_cached, WalkCache, WalkOptions, WalkOutput};
 use crate::bridge::WgpuRendererRegistry;
+use crate::scene::Primitive;
 use crate::theme::WgpuTheme;
-use crate::types::{Primitive, Size};
+use crate::types::Size;
 use crate::BlendSpace;
 
 fn options<'a>(

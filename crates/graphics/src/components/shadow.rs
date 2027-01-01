@@ -12,7 +12,7 @@
 //! distinct compositing-seam bug (round 8) that motivated dropping layering
 //! altogether in favor of one continuous per-pixel calculation.
 
-use crate::types::{Scene, Shadow};
+use crate::scene::{Scene, Shadow};
 
 /// Maps a CSS `box-shadow` blur and spread onto the shadow painter's falloff
 /// (#1270). CSS blurs with a Gaussian of standard deviation `blur / 2`
@@ -40,7 +40,8 @@ pub(crate) fn emit_shadow(scene: &mut Scene, shadow: Shadow) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Color, CornerRadii, Point, Primitive, Rect, Size};
+    use crate::scene::Primitive;
+    use crate::types::{Color, CornerRadii, Point, Rect, Size};
 
     #[test]
     fn emit_shadow_pushes_exactly_one_shadow_primitive_unchanged() {

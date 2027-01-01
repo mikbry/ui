@@ -11,8 +11,9 @@ use mikui_text::BitmapTextSystem;
 
 use super::{walk_app_tree, walk_app_tree_cached, WalkCache, WalkOptions, WalkOutput};
 use crate::bridge::WgpuRendererRegistry;
+use crate::scene::Primitive;
 use crate::theme::WgpuTheme;
-use crate::types::{CornerRadii, Primitive, Rect, Size};
+use crate::types::{CornerRadii, Rect, Size};
 use crate::BlendSpace;
 
 /// One grey pixel.

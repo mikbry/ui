@@ -39,8 +39,9 @@
 
 use mikui_core::overlay::{self, Anchor};
 
+use crate::scene::{Quad, Scene, Stroke, Text};
 use crate::theme::WgpuTheme;
-use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, Text, TextStyle};
+use crate::types::{CornerRadii, Point, Rect, Size, TextStyle};
 
 #[cfg(test)]
 #[path = "tooltip_chrome_tests.rs"]
@@ -176,7 +177,7 @@ pub fn tooltip(scene: &mut Scene, rect: Rect, content: impl Into<String>, theme:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Primitive;
+    use crate::scene::Primitive;
 
     fn scene() -> Scene {
         Scene::new(Size::new(400.0, 300.0))

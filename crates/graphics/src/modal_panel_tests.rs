@@ -23,8 +23,9 @@ use mikui_text::{
 use crate::{
     balance::counter::LAYOUTS,
     bridge::WgpuRendererRegistry,
+    scene::Primitive,
     theme::WgpuTheme,
-    types::{Point, Primitive, Rect, Size, TextAlign},
+    types::{Point, Rect, Size, TextAlign},
     walker::{
         debug_text_lines, walk_app_tree, walk_app_tree_cached, walk_app_tree_windowed_with_focus,
         WalkCache, WalkOptions, WalkOutput,

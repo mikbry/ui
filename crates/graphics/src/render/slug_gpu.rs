@@ -539,11 +539,12 @@ fn overlapping_ui_and_slug_respect_command_order_both_ways() {
 /// lanes (`SlugGlyphs`, `VectorPath`) in both scene orders.
 #[test]
 fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
-    use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
-    use crate::types::{Color, Primitive, Scene, Size};
+    use crate::scene::command::{build_render_commands, classify_primitive, RenderCommand};
+    use crate::scene::{Primitive, Scene};
+    use crate::types::{Color, Size};
     use mikui_vector::{Bounds, FillRule, PathCommand, VectorPath};
 
-    let square_path = || crate::types::PlacedVectorPath {
+    let square_path = || crate::scene::PlacedVectorPath {
         path: Arc::new(VectorPath::new(
             vec![
                 PathCommand::MoveTo(Vec2::new(0.0, 0.0)),

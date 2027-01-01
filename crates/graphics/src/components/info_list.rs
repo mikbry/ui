@@ -5,8 +5,9 @@
 //! code; new panels should compose [`titled_panel`](super::titled_panel) +
 //! [`label`](super::label) directly.
 
+use crate::scene::Scene;
 use crate::theme::WgpuTheme;
-use crate::types::{Point, Rect, Scene, Size};
+use crate::types::{Point, Rect, Size};
 
 use super::{label, panel};
 
@@ -52,7 +53,7 @@ pub fn info_list(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Primitive;
+    use crate::scene::Primitive;
 
     #[test]
     fn info_list_delegates_chrome_and_shadow_to_panel_before_text() {

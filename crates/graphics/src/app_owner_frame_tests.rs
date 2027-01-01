@@ -56,7 +56,7 @@ fn owner_update_invalidates_before_change_and_captures_final_hover_pass() {
         .scene
         .primitives
         .iter()
-        .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == "After")));
+        .any(|p| matches!(p, crate::scene::Primitive::Text(t) if t.content == "After")));
     assert!(!core.borrow().tree().is_dirty());
 }
 

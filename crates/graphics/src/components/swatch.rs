@@ -7,8 +7,9 @@
 //! With `slug`, fill and inset border use Card's rounded path geometry.
 //! Bitmap builds retain the original quad.
 
+use crate::scene::{Quad, Scene, Stroke};
 use crate::theme::SwatchStyle;
-use crate::types::{Color, CornerRadii, Quad, Rect, Scene, Stroke};
+use crate::types::{Color, CornerRadii, Rect};
 
 use super::rounded_chrome::emit_rounded_chrome;
 
@@ -35,8 +36,9 @@ pub fn swatch(scene: &mut Scene, rect: Rect, fill: Color, style: SwatchStyle) {
 #[cfg(all(test, not(feature = "slug")))]
 mod tests {
     use super::*;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Point, Primitive, Size};
+    use crate::types::{Point, Size};
 
     #[test]
     fn swatch_draws_colored_quad() {

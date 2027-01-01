@@ -12,8 +12,9 @@ use mikui_text::BitmapTextSystem;
 use super::translucent;
 use crate::bridge::WgpuRendererRegistry;
 use crate::components::BlendSpace;
+use crate::scene::Primitive;
 use crate::theme::{srgb_over, WgpuTheme};
-use crate::types::{Color, Primitive, Rect, Size};
+use crate::types::{Color, Rect, Size};
 use crate::walker::{preformatted, walk_app_tree, WalkOptions, WalkOutput};
 
 struct Card {

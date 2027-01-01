@@ -1,7 +1,7 @@
 #![cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 
 use mikui_core::components::{Mikui, Skeleton};
-use mikui_graphics::{types::Primitive, WgpuApp, WgpuRendererRegistry};
+use mikui_graphics::{scene::Primitive, WgpuApp, WgpuRendererRegistry};
 use mikui_runtime::set_reduced_motion;
 
 // The only test of this process, which changes its motion preference.

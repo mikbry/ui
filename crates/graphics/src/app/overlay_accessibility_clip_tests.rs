@@ -2,7 +2,7 @@
 //! element was painted, under a transform or not (#1339).
 
 use super::*;
-use crate::types::ActiveTransform;
+use crate::scene::ActiveTransform;
 
 /// Every clip of the frame on screen, inside the clips open when it was pushed.
 fn painted_clips(app: &App) -> Vec<Rect> {

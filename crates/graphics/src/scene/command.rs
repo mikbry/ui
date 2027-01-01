@@ -27,7 +27,7 @@
 
 use std::ops::Range;
 
-use crate::types::Primitive;
+use crate::scene::Primitive;
 
 /// Which GPU pipeline / lane a primitive is drawn through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,8 +277,9 @@ pub fn build_render_commands(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::{Quad, Text};
     use crate::theme::WgpuTheme;
-    use crate::types::{Color, CornerRadii, Point, Quad, Rect, Size, Text};
+    use crate::types::{Color, CornerRadii, Point, Rect, Size};
 
     fn quad() -> Primitive {
         Primitive::Quad(Quad {
@@ -376,7 +377,7 @@ mod tests {
     }
 
     fn backdrop() -> Primitive {
-        Primitive::Backdrop(crate::types::Backdrop {
+        Primitive::Backdrop(crate::scene::Backdrop {
             rect: Rect::new(Point::new(0.0, 0.0), Size::new(40.0, 40.0)),
             corner_radii: CornerRadii::all(8.0),
             blur_radius: 24.0,
@@ -390,7 +391,7 @@ mod tests {
     }
 
     fn shadow() -> Primitive {
-        Primitive::Shadow(crate::types::Shadow {
+        Primitive::Shadow(crate::scene::Shadow {
             rect: Rect::new(Point::new(0.0, 0.0), Size::new(40.0, 40.0)),
             blur_radius: 8.0,
             spread: 2.0,
@@ -473,7 +474,7 @@ mod tests {
     }
 
     fn push_layer() -> Primitive {
-        Primitive::PushLayer(crate::types::DisabledLayerMarker {
+        Primitive::PushLayer(crate::scene::DisabledLayerMarker {
             rect: Rect::new(Point::new(0.0, 0.0), Size::new(64.0, 32.0)),
             opacity: 0.5,
         })
@@ -605,7 +606,7 @@ mod tests {
 
     #[cfg(feature = "slug")]
     fn vector_path() -> Primitive {
-        use crate::types::PlacedVectorPath;
+        use crate::scene::PlacedVectorPath;
         use mikui_vector::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
         use std::sync::Arc;
 

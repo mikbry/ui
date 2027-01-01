@@ -7,11 +7,12 @@ use mikui_style::measured::shadcn_nova::card::{COVER_RADIUS, ROOT_SHADOWS};
 
 use super::{preformatted, resolve_card_colors, WgpuRenderCtx};
 use crate::components::card_border;
+use crate::scene::{Primitive, Scene};
 use crate::theme::{
     card_shadow_for_blend_space, elevation_shadow_color, stroke_for_blend_space, CardStyle,
     ShadowStyle,
 };
-use crate::types::{Color, CornerRadii, Primitive, Rect, Scene};
+use crate::types::{Color, CornerRadii, Rect};
 
 /// A popover's body keeps the shadow the Card had before its ring.
 const POPOVER_SHADOW: [ShadowStyle; 2] = [shadow_layer(3.0, 0.0), shadow_layer(2.0, -1.0)];

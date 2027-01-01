@@ -162,7 +162,7 @@ pub(super) fn emit_scrim(
         return;
     }
     let color = Color::rgba(0.0, 0.0, 0.0, alpha);
-    scene.push(Primitive::Scrim(crate::types::Scrim {
+    scene.push(Primitive::Scrim(crate::scene::Scrim {
         rect,
         color,
         sigma,
@@ -200,7 +200,7 @@ fn paint_panel_frame(
         let (blur_radius, spread) = painter_falloff(shadow.blur, shadow.spread);
         emit_shadow(
             ctx.scene,
-            crate::types::Shadow {
+            crate::scene::Shadow {
                 rect,
                 blur_radius,
                 spread,
@@ -330,7 +330,7 @@ pub(super) fn paint(
                 let (blur_radius, spread) = painter_falloff(shadow.blur, shadow.spread);
                 emit_shadow(
                     ctx.scene,
-                    crate::types::Shadow {
+                    crate::scene::Shadow {
                         rect,
                         blur_radius,
                         spread,

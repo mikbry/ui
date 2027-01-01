@@ -17,9 +17,10 @@
 use super::buffer_init::BufferInit as _;
 use bytemuck::{Pod, Zeroable};
 
+use crate::scene::{ActiveTransform, Primitive, Shadow};
 use crate::scene_rules::BLUR_EXTENT_PER_RADIUS;
 use crate::tessellation::clamp_corner_radii;
-use crate::types::{ActiveTransform, Point, Primitive, Rect, Shadow};
+use crate::types::{Point, Rect};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -632,7 +633,7 @@ mod tests {
         let s = shadow(rect, 0.0, 0.0, CornerRadii::all(0.0));
         let primitives = vec![
             Primitive::Shadow(s),
-            Primitive::Quad(crate::types::Quad {
+            Primitive::Quad(crate::scene::Quad {
                 rect,
                 fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
                 corner_radii: CornerRadii::all(0.0),

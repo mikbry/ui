@@ -316,7 +316,7 @@ fn native_focus_roves_and_tab_traverses_each_bar_once() {
     assert_eq!(app.focused_node, Some(ids[1]));
     let first = trigger(&app, ids[1], 0);
     assert!(app.scene.primitives.iter().any(|primitive| {
-        matches!(primitive, crate::types::Primitive::Quad(quad)
+        matches!(primitive, crate::scene::Primitive::Quad(quad)
             if quad.stroke.is_some_and(|stroke| stroke.color == app.theme.tokens.primary_ring)
                 && rect_contains(quad.rect, first))
     }));
@@ -1046,7 +1046,7 @@ fn only_the_native_owner_supplies_menubar_layout_and_hits() {
             .scene
             .primitives
             .iter()
-            .any(|p| matches!(p, crate::types::Primitive::Text(_))));
+            .any(|p| matches!(p, crate::scene::Primitive::Text(_))));
         assert_eq!(
             out.layouts
                 .iter()

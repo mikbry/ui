@@ -7,11 +7,12 @@ use mikui_runtime::NodeKind;
 use mikui_style::measured::shadcn_nova::card::ROOT_SHADOWS;
 
 use super::*;
+use crate::scene::Primitive;
 #[cfg(not(feature = "slug"))]
 use crate::types::Point;
 #[cfg(not(feature = "slug"))]
 use crate::types::Rect;
-use crate::types::{Primitive, Size};
+use crate::types::Size;
 
 #[test]
 fn a_clip_that_meets_only_a_cards_ring_keeps_it() {

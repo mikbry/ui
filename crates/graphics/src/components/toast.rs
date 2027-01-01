@@ -9,12 +9,10 @@
 //! when the count is non-zero); a wrapper would just be guessing at a host's
 //! anchor point for free.
 
+use crate::scene::{Quad, Scene, Shadow, Stroke, Text};
 use crate::theme::WgpuTheme;
 use crate::toast_stack::{Toast, ToastId, ToastStack, ToastTarget};
-use crate::types::{
-    CornerRadii, HitRegion, PanelLayout, Point, Quad, Rect, Scene, Shadow, Size, Stroke, Text,
-    TextAlign, TextStyle,
-};
+use crate::types::{CornerRadii, HitRegion, PanelLayout, Point, Rect, Size, TextAlign, TextStyle};
 
 use super::shadow::emit_shadow;
 use super::{label, titled_panel};
@@ -263,8 +261,9 @@ pub fn toast_history(scene: &mut Scene, rect: Rect, stack: &ToastStack, theme: &
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Primitive;
     use crate::theme::ToastVariant;
-    use crate::types::{PanelLayout, Point, Primitive, Size};
+    use crate::types::{PanelLayout, Point, Size};
 
     fn scene_and_region() -> (Scene, Rect) {
         (

@@ -9,8 +9,9 @@ use mikui_runtime::{NodeId, NodeKind};
 
 use super::*;
 use crate::platform::{KeyCode, PhysicalKey};
+use crate::scene::Primitive;
 use crate::transitions::tests::preference;
-use crate::types::{Point, Primitive, Size};
+use crate::types::{Point, Size};
 use crate::WgpuRendererRegistry;
 
 struct Page {

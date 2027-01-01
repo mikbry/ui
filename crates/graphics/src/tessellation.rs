@@ -13,9 +13,10 @@ use mikui_text::{
     TextSystem, VariationSettings, GLYPH_CELL_HEIGHT_PX, REFERENCE_FONT_SIZE_PX,
 };
 
+use crate::scene::{ActiveTransform, Icon, Primitive, Quad, Scene, Shadow, Text};
 use crate::types::{
-    ActiveTransform, Color, CornerRadii, FontFaceId, FontWeight, GuiTriangle, Icon, Point,
-    Primitive, Quad, QuadAA, Rect, Scene, Shadow, Size, Text, TextAlign, TextStyle,
+    Color, CornerRadii, FontFaceId, FontWeight, GuiTriangle, Point, QuadAA, Rect, Size, TextAlign,
+    TextStyle,
 };
 
 /// Number of straight-line segments approximating each 90° corner arc of a
@@ -328,21 +329,21 @@ pub(crate) fn tessellate_primitives_with_scale(
                 highlight.height_end(),
             );
             let own = match pass {
-                crate::types::SelectionPass::PlainLeft => ClipEdges { x1: sl, ..ancestor },
-                crate::types::SelectionPass::PlainRight => ClipEdges { x0: sr, ..ancestor },
-                crate::types::SelectionPass::Top => ClipEdges {
+                crate::scene::SelectionPass::PlainLeft => ClipEdges { x1: sl, ..ancestor },
+                crate::scene::SelectionPass::PlainRight => ClipEdges { x0: sr, ..ancestor },
+                crate::scene::SelectionPass::Top => ClipEdges {
                     x0: sl,
                     x1: sr,
                     y1: st,
                     ..ancestor
                 },
-                crate::types::SelectionPass::Bottom => ClipEdges {
+                crate::scene::SelectionPass::Bottom => ClipEdges {
                     x0: sl,
                     x1: sr,
                     y0: sb,
                     ..ancestor
                 },
-                crate::types::SelectionPass::Selected => ClipEdges {
+                crate::scene::SelectionPass::Selected => ClipEdges {
                     x0: sl,
                     x1: sr,
                     y0: st,
@@ -1232,8 +1233,9 @@ fn push_rect(triangles: &mut Vec<GuiTriangle>, rect: Rect, color: Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::{Scene, Stroke, Text};
     use crate::theme::WgpuTheme;
-    use crate::types::{Scene, Size, Stroke, Text};
+    use crate::types::Size;
 
     #[test]
     fn a_ring_of_a_moving_width_stays_off_the_box_it_surrounds() {
@@ -1298,7 +1300,7 @@ mod tests {
     #[test]
     fn clip_markers_tessellate_to_no_triangles() {
         // #336: `PushClip`/`PopClip` carry no geometry of their own — only
-        // the ordered render path (`render_command::RenderLane::Clip`)
+        // the ordered render path (`scene::command::RenderLane::Clip`)
         // consumes them, to drive the GPU scissor rect, not the
         // tessellator.
         let system = BitmapTextSystem::new();
@@ -1503,7 +1505,7 @@ mod tests {
         // criterion holds, but this proves the primitive itself is also a
         // no-op here even when it IS present in the scene.
         let mut scene = Scene::new(Size::new(240.0, 80.0));
-        scene.backdrop(crate::types::Backdrop {
+        scene.backdrop(crate::scene::Backdrop {
             rect: Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 60.0)),
             corner_radii: CornerRadii::all(12.0),
             blur_radius: 24.0,
@@ -2159,7 +2161,7 @@ mod tests {
                 false,
             );
             let Some(highlight) = scene.primitives.iter().find_map(|p| match p {
-                Primitive::PushSelectionPass(r, crate::types::SelectionPass::Selected) => Some(*r),
+                Primitive::PushSelectionPass(r, crate::scene::SelectionPass::Selected) => Some(*r),
                 _ => None,
             }) else {
                 panic!("origin_x {origin_x}: field must produce a real highlight");
@@ -2257,7 +2259,7 @@ mod tests {
                 false,
             );
             let Some(highlight) = scene.primitives.iter().find_map(|p| match p {
-                Primitive::PushSelectionPass(r, crate::types::SelectionPass::Selected) => Some(*r),
+                Primitive::PushSelectionPass(r, crate::scene::SelectionPass::Selected) => Some(*r),
                 _ => None,
             }) else {
                 continue;
@@ -2316,7 +2318,7 @@ mod tests {
     fn transform_scope_at_scale_zero_collapses_every_point_to_the_pivot() {
         let pivot = crate::Point::new(40.0, 40.0);
         let mut scene = Scene::new(Size::new(100.0, 100.0));
-        scene.push_transform(crate::types::NodeTransform {
+        scene.push_transform(crate::scene::NodeTransform {
             pivot,
             rotation: 0.0,
             scale: 0.0,
@@ -2353,7 +2355,7 @@ mod tests {
     #[test]
     fn transform_scope_at_scale_two_bakes_the_affine_into_points_exactly() {
         let pivot = crate::Point::new(5.0, 5.0);
-        let node_transform = crate::types::NodeTransform {
+        let node_transform = crate::scene::NodeTransform {
             pivot,
             rotation: 0.0,
             scale: 2.0,
@@ -2410,7 +2412,7 @@ mod tests {
         let clip_rect = Rect::new(Point::new(0.0, 0.0), Size::new(3.0, 3.0));
         let mut scene = Scene::new(Size::new(100.0, 100.0));
         scene.push_clip(clip_rect);
-        scene.push_transform(crate::types::NodeTransform {
+        scene.push_transform(crate::scene::NodeTransform {
             pivot: Point::new(0.0, 0.0),
             rotation: 0.0,
             scale: 10.0,
@@ -2454,7 +2456,7 @@ mod tests {
             .transform_rect_bounds(local_clip);
 
         let mut scene = Scene::new(Size::new(100.0, 100.0));
-        scene.push_transform(crate::types::NodeTransform {
+        scene.push_transform(crate::scene::NodeTransform {
             pivot: Point::new(0.0, 0.0),
             rotation: 0.0,
             scale,
@@ -2487,13 +2489,13 @@ mod tests {
 
     #[test]
     fn nested_transform_scopes_compose_their_affine_and_opacity() {
-        let outer = crate::types::NodeTransform {
+        let outer = crate::scene::NodeTransform {
             pivot: Point::new(0.0, 0.0),
             rotation: 0.0,
             scale: 2.0,
             opacity: 1.0,
         };
-        let inner = crate::types::NodeTransform {
+        let inner = crate::scene::NodeTransform {
             pivot: Point::new(0.0, 0.0),
             rotation: 0.0,
             scale: 3.0,
@@ -2543,7 +2545,7 @@ mod tests {
         let stroke_color = Color::rgba(0.0, 0.0, 0.0, 1.0);
 
         let mut scene = Scene::new(Size::new(100.0, 100.0));
-        scene.push_transform(crate::types::NodeTransform {
+        scene.push_transform(crate::scene::NodeTransform {
             pivot: Point::new(0.0, 0.0),
             rotation: 0.0,
             scale: 1.0,

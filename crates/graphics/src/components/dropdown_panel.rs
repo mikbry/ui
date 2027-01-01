@@ -186,7 +186,7 @@ fn paint_mark(scene: &mut Scene, center: Point, points: &[(f32, f32)], color: Co
         let dy = y1 - y0;
         let length = dx.hypot(dy) + STROKE;
         let pivot = Point::new(center.x + (x0 + x1) / 2.0, center.y + (y0 + y1) / 2.0);
-        scene.push_transform(crate::types::NodeTransform {
+        scene.push_transform(crate::scene::NodeTransform {
             pivot,
             rotation: dy.atan2(dx),
             scale: 1.0,

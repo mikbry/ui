@@ -35,8 +35,9 @@ use mikui_core::error::MikuiError;
 use mikui_runtime::{AppTree, Node, NodeId};
 use mikui_text::TextSystem;
 
+use crate::scene::Scene;
 use crate::theme::WgpuTheme;
-use crate::types::{Color, Insets, Scene, Size};
+use crate::types::{Color, Insets, Size};
 use crate::walker::HitTestEntry;
 
 /// Per-render outcome returned by a [`WgpuRenderable`]. The walker uses
@@ -322,7 +323,7 @@ pub struct WgpuRendererRegistry {
     /// Filled only between the two `debug_*_field_paint` calls.
     field_paint: std::cell::RefCell<Option<Vec<(NodeId, crate::walker::FieldPaint)>>>,
     /// Filled only between the two `debug_*_turns` calls.
-    turns: std::cell::RefCell<Option<Vec<(crate::types::NodeTransform, crate::types::Rect)>>>,
+    turns: std::cell::RefCell<Option<Vec<(crate::scene::NodeTransform, crate::types::Rect)>>>,
     #[cfg(native_shell)]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     visible_viewport: Option<crate::types::Rect>,
@@ -630,13 +631,13 @@ impl WgpuRendererRegistry {
     /// Each turning transform pushed, with the rect of what it turns, in paint
     /// order; recording stops.
     #[doc(hidden)]
-    pub fn debug_take_turns(&self) -> Vec<(crate::types::NodeTransform, crate::types::Rect)> {
+    pub fn debug_take_turns(&self) -> Vec<(crate::scene::NodeTransform, crate::types::Rect)> {
         self.turns.borrow_mut().take().unwrap_or_default()
     }
 
     pub(crate) fn note_turn(
         &self,
-        transform: crate::types::NodeTransform,
+        transform: crate::scene::NodeTransform,
         turned: crate::types::Rect,
     ) {
         if let Some(list) = self.turns.borrow_mut().as_mut() {
@@ -748,11 +749,12 @@ pub mod builtins {
         TooltipPlacement, DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, SEGMENTED_SELECT_HEIGHT_PX,
         SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_WIDTH_PX, TEXTAREA_WIDTH_PX, TOOLTIP_GAP_PX,
     };
+    use crate::scene::{Quad, Stroke};
     use crate::theme::{
         BadgeSize, BadgeVariant, ButtonSize, CheckboxStyle, InputStyle, RadioGroupStyle,
         SegmentedStyle, SliderStyle,
     };
-    use crate::types::{CornerRadii, Insets, PanelLayout, Point, Quad, Rect, Size, Stroke};
+    use crate::types::{CornerRadii, Insets, PanelLayout, Point, Rect, Size};
     use crate::walker::HitTestEntry;
     use crate::widgets::emit_focus_ring;
     use mikui_runtime::ButtonVariant;
@@ -1727,7 +1729,7 @@ pub mod builtins {
                     .filter(|_| !disabled);
             crate::components::underline::label(
                 ctx,
-                crate::types::Text {
+                crate::scene::Text {
                     rect: Rect::new(
                         Point::new(rect.origin.x, rect.origin.y + (height - label_height) * 0.5),
                         Size::new(
@@ -1983,7 +1985,7 @@ pub mod builtins {
                 // A browser paints a box on whole device pixels.
                 let ratio = ctx.registry.device_pixel_ratio;
                 let rect = crate::tessellation::snap_box(rect, ratio, ratio).unwrap_or(rect);
-                ctx.scene.quad(crate::types::Quad {
+                ctx.scene.quad(crate::scene::Quad {
                     rect,
                     // #1240: the translucent `--border`, solved for this target.
                     fill: crate::theme::stroke_for_blend_space(
@@ -2095,8 +2097,8 @@ pub mod builtins {
     /// The part of `rect` the renderer shows if painted next: under the
     /// transforms open in `scene`, inside each open clip as it stood when
     /// pushed. A rotation gives the bounding box.
-    fn shown_part(scene: &crate::types::Scene, rect: Rect) -> Rect {
-        use crate::types::{ActiveTransform, Primitive};
+    fn shown_part(scene: &crate::scene::Scene, rect: Rect) -> Rect {
+        use crate::scene::{ActiveTransform, Primitive};
 
         let viewport = Rect::new(Point::new(0., 0.), scene.viewport);
         let mut transforms = vec![ActiveTransform::IDENTITY];
@@ -3009,11 +3011,11 @@ pub mod builtins {
                         })
                     });
                 if let Some((width, ink)) = ring {
-                    ctx.scene.quad(crate::types::Quad {
+                    ctx.scene.quad(crate::scene::Quad {
                         rect: trigger_rect.expand(width),
                         fill: crate::types::Color::TRANSPARENT,
                         corner_radii: CornerRadii::all(recipe.radius + width),
-                        stroke: Some(crate::types::Stroke {
+                        stroke: Some(crate::scene::Stroke {
                             color: crate::components::halo_color(
                                 ink.multiply_alpha(if disabled {
                                     recipe.disabled_opacity
@@ -3584,8 +3586,9 @@ pub mod builtins {
 mod tests {
     use super::*;
     use crate::components::BlendSpace;
+    use crate::scene::{Primitive, Scene};
     use crate::theme::WgpuTheme;
-    use crate::types::{Primitive, Scene, Size};
+    use crate::types::Size;
     use mikui_runtime::{AppTree, NodeId};
     use mikui_text::BitmapTextSystem;
 
@@ -4134,17 +4137,17 @@ mod tests {
         // under `slug`.
         assert!(matches!(
             scene.primitives[0],
-            crate::types::Primitive::Quad(_)
+            crate::scene::Primitive::Quad(_)
         ));
         #[cfg(not(feature = "slug"))]
         assert!(matches!(
             scene.primitives[1],
-            crate::types::Primitive::Quad(_)
+            crate::scene::Primitive::Quad(_)
         ));
         #[cfg(feature = "slug")]
         assert!(matches!(
             scene.primitives[1],
-            crate::types::Primitive::VectorPath(_)
+            crate::scene::Primitive::VectorPath(_)
         ));
         assert_eq!(
             cursor_y,
@@ -4237,7 +4240,7 @@ mod tests {
 
         assert!(
             labeled_scene.primitives.iter().any(
-                |p| matches!(p, crate::types::Primitive::Text(t) if t.content == "Airplane Mode")
+                |p| matches!(p, crate::scene::Primitive::Text(t) if t.content == "Airplane Mode")
             ),
             "a non-empty label prop must be painted"
         );
@@ -4421,10 +4424,10 @@ mod tests {
         );
         assert!(
             scene.primitives.iter().any(|p| match p {
-                crate::types::Primitive::Quad(_) => true,
+                crate::scene::Primitive::Quad(_) => true,
                 #[cfg(feature = "slug")]
-                crate::types::Primitive::VectorPath(_)
-                | crate::types::Primitive::VectorPathWithBorder { .. } => true,
+                crate::scene::Primitive::VectorPath(_)
+                | crate::scene::Primitive::VectorPathWithBorder { .. } => true,
                 _ => false,
             }),
             "segmented_select must paint the track and highlight chrome"
@@ -4434,7 +4437,7 @@ mod tests {
                 scene
                     .primitives
                     .iter()
-                    .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == label)),
+                    .any(|p| matches!(p, crate::scene::Primitive::Text(t) if t.content == label)),
                 "every option label must be painted, missing {label:?}"
             );
         }
@@ -4582,7 +4585,7 @@ mod tests {
                 scene
                     .primitives
                     .iter()
-                    .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == label)),
+                    .any(|p| matches!(p, crate::scene::Primitive::Text(t) if t.content == label)),
                 "every option label must be painted, missing {label:?}"
             );
         }
@@ -4765,7 +4768,7 @@ mod tests {
             scene
                 .primitives
                 .iter()
-                .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == "hello")),
+                .any(|p| matches!(p, crate::scene::Primitive::Text(t) if t.content == "hello")),
             "the value must be painted"
         );
     }
@@ -4801,7 +4804,7 @@ mod tests {
             scene
                 .primitives
                 .iter()
-                .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == "Type here")),
+                .any(|p| matches!(p, crate::scene::Primitive::Text(t) if t.content == "Type here")),
             "an empty textarea must paint its placeholder"
         );
 
@@ -4826,7 +4829,7 @@ mod tests {
             !scene
                 .primitives
                 .iter()
-                .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == "Type here")),
+                .any(|p| matches!(p, crate::scene::Primitive::Text(t) if t.content == "Type here")),
             "a non-empty textarea must not show its placeholder"
         );
     }
@@ -4967,7 +4970,7 @@ mod tests {
         let unfocused_quads = unfocused_scene
             .primitives
             .iter()
-            .filter(|p| matches!(p, crate::types::Primitive::Quad(_)))
+            .filter(|p| matches!(p, crate::scene::Primitive::Quad(_)))
             .count();
         assert_eq!(unfocused_quads, 1, "box only — no caret while unfocused");
 
@@ -4988,7 +4991,7 @@ mod tests {
         let focused_quads = focused_scene
             .primitives
             .iter()
-            .filter(|p| matches!(p, crate::types::Primitive::Quad(_)))
+            .filter(|p| matches!(p, crate::scene::Primitive::Quad(_)))
             .count();
         assert_eq!(focused_quads, 2, "box + caret while focused");
     }

@@ -11,7 +11,8 @@ use mikui_wgpu::{PreparedSlug, SlugAdapter};
 use super::offscreen::OffscreenRenderer;
 use crate::{
     render::embedded::{EmbeddedColorSpace, EmbeddedRenderer},
-    types::{Color, CornerRadii, PlacedVectorPath as ScenePath, Point, Rect, Scene, Size},
+    scene::{PlacedVectorPath as ScenePath, Scene},
+    types::{Color, CornerRadii, Point, Rect, Size},
 };
 use mikui_text::BitmapTextSystem;
 

@@ -1,7 +1,7 @@
 //! #250 bounded feasibility at the real host entry point. No shipping policy.
 use super::*;
+use crate::scene::NodeTransform;
 use crate::theme::TextVariant;
-use crate::types::NodeTransform;
 
 #[path = "host_4k_qualification.rs"]
 mod host_4k_qualification;

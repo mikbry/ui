@@ -18,9 +18,10 @@
 use mikui_runtime::view_geometry::Frameless;
 use mikui_runtime::{AppTree, Direction, NodeId};
 
+use crate::scene::Scene;
 use crate::scroll::ScrollState;
 use crate::theme::ScrollbarStyle;
-use crate::types::{Insets, Point, Rect, Scene, Size};
+use crate::types::{Insets, Point, Rect, Size};
 use crate::walker::SCROLLBAR_TRACK_WIDTH_PX;
 
 use super::scrollbar;
@@ -492,8 +493,9 @@ pub fn scroll_area(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Primitive, Size as TypesSize};
+    use crate::types::Size as TypesSize;
 
     fn viewport() -> Rect {
         Rect::new(Point::new(0.0, 0.0), Size::new(300.0, 400.0))

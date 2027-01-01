@@ -24,10 +24,11 @@
 //! glyphs; a known, narrow gap (not addressed here) rather than the
 //! systemic flat-approximation one.
 use crate::editor_line::EditorLine;
+use crate::scene::{Quad, Scene, Stroke};
 use crate::tessellation::map_align;
 use crate::text_edit::TextEditState;
 use crate::theme::InputStyle;
-use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
+use crate::types::{CornerRadii, Point, Rect, Size, TextAlign, TextStyle};
 use mikui_core::headless::word_range;
 use mikui_text::bidi::BaseDirection;
 use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
@@ -410,7 +411,7 @@ pub(crate) fn text_field_with_edges(
     // computed from *logical* advance-cell/cluster-index math rather
     // than from a glyph's *actual rendered ink position*. This paints the
     // label up to five times, each pass clipped to one of
-    // [`crate::types::SelectionPass`]'s five disjoint, ancestor-covering
+    // [`crate::scene::SelectionPass`]'s five disjoint, ancestor-covering
     // slices (`Scene::push_selection_pass`/`pop_clip`, #336; now honored
     // by the CPU tessellator's own clip stack too, see
     // `tessellation::tessellate_primitives`'s doc) — plain left of the
@@ -442,7 +443,7 @@ pub(crate) fn text_field_with_edges(
     // them, and the others are painted for each.
     match (highlights.first(), highlights.last()) {
         (Some(&first), Some(&last)) => {
-            use crate::types::SelectionPass;
+            use crate::scene::SelectionPass;
 
             scene.push_selection_pass(first, SelectionPass::PlainLeft);
             paint(scene, text_style);
@@ -545,8 +546,9 @@ pub(crate) fn text_field_with_edges(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::{Primitive, Text};
     use crate::theme::WgpuTheme;
-    use crate::types::{Point, Primitive, Size, Text};
+    use crate::types::{Point, Size};
     use mikui_text::BitmapTextSystem;
 
     #[test]
@@ -723,7 +725,7 @@ mod tests {
             .primitives
             .iter()
             .find_map(|p| match p {
-                Primitive::PushSelectionPass(r, crate::types::SelectionPass::Selected) => Some(*r),
+                Primitive::PushSelectionPass(r, crate::scene::SelectionPass::Selected) => Some(*r),
                 _ => None,
             })
             .expect("a PushSelectionPass(Selected) carrying the real highlight rect must exist");
@@ -773,7 +775,7 @@ mod tests {
             .position(|p| {
                 matches!(
                     p,
-                    Primitive::PushSelectionPass(_, crate::types::SelectionPass::Selected)
+                    Primitive::PushSelectionPass(_, crate::scene::SelectionPass::Selected)
                 )
             })
             .expect("a PushSelectionPass(Selected) carrying the real highlight rect must exist");
@@ -1045,7 +1047,7 @@ mod tests {
         // logical highlight rect lives on the `Selected` pass's own
         // `PushSelectionPass` primitive instead.
         let highlight_rect = scene.primitives.iter().find_map(|p| match p {
-            Primitive::PushSelectionPass(r, crate::types::SelectionPass::Selected) => Some(*r),
+            Primitive::PushSelectionPass(r, crate::scene::SelectionPass::Selected) => Some(*r),
             _ => None,
         });
         // Keeps the `PushClip`/`PopClip` markers bracketing the selected
@@ -1166,7 +1168,7 @@ mod tests {
             .primitives
             .iter()
             .find_map(|p| match p {
-                Primitive::PushSelectionPass(r, crate::types::SelectionPass::Selected) => Some(*r),
+                Primitive::PushSelectionPass(r, crate::scene::SelectionPass::Selected) => Some(*r),
                 _ => None,
             })
             .expect("a PushSelectionPass(Selected) carrying the real highlight rect must exist");
@@ -1297,7 +1299,7 @@ mod tests {
             // `SelectionPass` tag tells them apart, so the stack tracks
             // that instead of comparing rects. `None` marks an ordinary
             // `PushClip` scope (not a selection pass at all).
-            let mut clip_stack: Vec<Option<crate::types::SelectionPass>> = Vec::new();
+            let mut clip_stack: Vec<Option<crate::scene::SelectionPass>> = Vec::new();
             for primitive in &expanded {
                 match primitive {
                     Primitive::PushClip(_) => clip_stack.push(None),
@@ -1306,7 +1308,7 @@ mod tests {
                         clip_stack.pop();
                     }
                     Primitive::SlugGlyph(g) => {
-                        if clip_stack.last() == Some(&Some(crate::types::SelectionPass::Selected)) {
+                        if clip_stack.last() == Some(&Some(crate::scene::SelectionPass::Selected)) {
                             saw_selected = true;
                             assert_eq!(
                                 g.color,
@@ -2097,7 +2099,7 @@ mod tests {
                     // visible) — skip that pair rather than treat it as a
                     // failure.
                     let Some(highlight) = scene.primitives.iter().find_map(|p| match p {
-                        Primitive::PushSelectionPass(r, crate::types::SelectionPass::Selected) => {
+                        Primitive::PushSelectionPass(r, crate::scene::SelectionPass::Selected) => {
                             Some(*r)
                         }
                         _ => None,
@@ -2254,7 +2256,7 @@ mod tests {
                         .find_map(|p| match p {
                             Primitive::PushSelectionPass(
                                 r,
-                                crate::types::SelectionPass::Selected,
+                                crate::scene::SelectionPass::Selected,
                             ) => Some(*r),
                             _ => None,
                         })

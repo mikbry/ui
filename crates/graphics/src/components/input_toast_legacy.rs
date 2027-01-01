@@ -1,7 +1,8 @@
 //! Frozen pre-port paint oracle. Does not call the production chrome helper.
 use super::*;
 use crate::components::text_field::glyph_offsets;
-use crate::types::{HitRegion, Shadow, Text};
+use crate::scene::{Shadow, Text};
+use crate::types::HitRegion;
 use mikui_text::TextSystem;
 const FULL_HEIGHT: f32 = 56.0;
 const MINIMISED_HEIGHT: f32 = 28.0;
@@ -69,7 +70,7 @@ pub fn text_field_editable(
 
     match highlight_rect.filter(|r| r.size.width > 0.0 && r.size.height > 0.0) {
         Some(highlight_rect) => {
-            use crate::types::SelectionPass;
+            use crate::scene::SelectionPass;
 
             scene.push_selection_pass(highlight_rect, SelectionPass::PlainLeft);
             label(scene, text_rect, text, text_style);

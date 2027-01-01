@@ -1,6 +1,6 @@
 use super::*;
 use crate as backend;
-use crate::types::Primitive;
+use crate::scene::Primitive;
 #[path = "../examples/contrast/fixture.rs"]
 mod fixture;
 

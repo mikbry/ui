@@ -1,9 +1,7 @@
 use crate::{
     bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable},
-    types::{
-        Color, CornerRadii, FontWeight, Insets, Point, Quad, Rect, Size, Stroke, TextAlign,
-        TextStyle,
-    },
+    scene::{Quad, Stroke},
+    types::{Color, CornerRadii, FontWeight, Insets, Point, Rect, Size, TextAlign, TextStyle},
     walker::HitTestEntry,
 };
 use mikui_core::{components::toggle_group, error::MikuiError};

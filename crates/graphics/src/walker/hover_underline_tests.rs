@@ -13,8 +13,9 @@ use mikui_text::{BitmapTextSystem, LayoutSpec, TextSystem};
 
 use super::{walk_app_tree, WalkOptions, WalkOutput};
 use crate::bridge::WgpuRendererRegistry;
+use crate::scene::{Primitive, Quad, Text};
 use crate::theme::WgpuTheme;
-use crate::types::{Primitive, Quad, Rect, Size, Text};
+use crate::types::{Rect, Size};
 use crate::BlendSpace;
 
 const LABEL: &str = "Accessibility settings and keyboard shortcuts for every part";

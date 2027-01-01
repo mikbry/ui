@@ -471,7 +471,7 @@ fn losing_the_key_window_cancels_an_appkit_divider_drag() {
 #[test]
 fn divider_is_the_raw_token_on_srgb_direct_and_solved_on_linear() {
     use crate::components::BlendSpace;
-    use crate::types::Primitive;
+    use crate::scene::Primitive;
 
     let theme = WgpuTheme::dark();
     let token = theme.tokens.border;

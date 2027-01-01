@@ -26,8 +26,9 @@ use mikui_text::TextSystem;
 use crate::bridge::WgpuRendererRegistry;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::components::BlendSpace;
+use crate::scene::Scene;
 use crate::theme::WgpuTheme;
-use crate::types::{Scene, Size};
+use crate::types::Size;
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_core::components::text_field::fire_action_reports;
 #[cfg(not(target_arch = "wasm32"))]
@@ -10805,7 +10806,7 @@ mod tests {
             .scene()
             .primitives
             .iter()
-            .any(|p| matches!(p, crate::types::Primitive::Quad(q) if q.rect.size.width <= 1.5));
+            .any(|p| matches!(p, crate::scene::Primitive::Quad(q) if q.rect.size.width <= 1.5));
         assert!(
             has_caret_quad,
             "update_frame (no live winit window) must paint a steady \
@@ -10926,7 +10927,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn raw_scene_survives_resize() {
-        use crate::types::{Color, CornerRadii, Point, Primitive, Quad, Rect};
+        use crate::scene::{Primitive, Quad};
+        use crate::types::{Color, CornerRadii, Point, Rect};
 
         // with_scene mode (core is None): the user's primitives must
         // outlive a resize — only the viewport updates in place (#93).
@@ -10969,7 +10971,7 @@ mod tests {
             .scene()
             .primitives
             .iter()
-            .any(|p| matches!(p, crate::types::Primitive::Text(_)));
+            .any(|p| matches!(p, crate::scene::Primitive::Text(_)));
         assert!(has_text, "resize must rebuild the tree-projected scene");
         assert_eq!(
             app.scene().viewport,
@@ -11093,7 +11095,7 @@ mod tests {
             .scene()
             .primitives
             .iter()
-            .any(|p| matches!(p, crate::types::Primitive::Text(_)));
+            .any(|p| matches!(p, crate::scene::Primitive::Text(_)));
         assert!(
             has_text,
             "the scene already reflects the tree at the new surface size — no stale frame"
@@ -11575,7 +11577,7 @@ mod tests {
             assert!(node.resolved.hover.is_none());
         }
         let fills = |app: &WgpuApp| -> Vec<_> {
-            use crate::types::Primitive;
+            use crate::scene::Primitive;
             app.scene()
                 .primitives
                 .iter()
@@ -11651,7 +11653,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn hover_enter_rebuilds_the_scene_with_the_override_fill() {
-        use crate::types::Primitive;
+        use crate::scene::Primitive;
         use mikui_core::components::{Button, Mikui as CoreMikui};
 
         let core = CoreMikui::new().child(Button::new("Save").class("hover:bg-card"));
@@ -12885,7 +12887,8 @@ mod tests {
     #[test]
     fn chart_pointer_keyboard_and_signed_geometry_share_the_retained_plot() {
         use crate::platform::{KeyCode, PhysicalKey};
-        use crate::types::{Color, Point, Primitive};
+        use crate::scene::Primitive;
+        use crate::types::{Color, Point};
         use mikui_core::components::{Chart, Mikui as CoreMikui};
         use mikui_core::headless::{ChartData, ChartKind, ChartSeries};
 
@@ -14078,7 +14081,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn press_rebuilds_the_scene_with_the_active_fill() {
-        use crate::types::Primitive;
+        use crate::scene::Primitive;
         use mikui_core::components::{Button, Mikui as CoreMikui};
 
         let core = CoreMikui::new().child(Button::new("Save"));
@@ -15797,7 +15800,7 @@ mod tests {
             .scene()
             .primitives
             .iter()
-            .any(|p| matches!(p, crate::types::Primitive::Text(_)));
+            .any(|p| matches!(p, crate::scene::Primitive::Text(_)));
         assert!(has_text, "walker should emit at least one text primitive");
     }
 
@@ -15875,7 +15878,7 @@ mod tests {
 
         let slug_glyph_count = expanded
             .iter()
-            .filter(|p| matches!(p, crate::types::Primitive::SlugGlyph(_)))
+            .filter(|p| matches!(p, crate::scene::Primitive::SlugGlyph(_)))
             .count();
         // A leftover `Primitive::Text` whose content is pure whitespace is
         // expected and harmless: a space has no visible outline in Abel (or
@@ -15887,7 +15890,7 @@ mod tests {
         let leftover_visible_text: Vec<&str> = expanded
             .iter()
             .filter_map(|p| match p {
-                crate::types::Primitive::Text(t) if !t.content.trim().is_empty() => {
+                crate::scene::Primitive::Text(t) if !t.content.trim().is_empty() => {
                     Some(t.content.as_str())
                 }
                 _ => None,
@@ -15971,7 +15974,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn update_frame_omits_layer_markers_with_no_live_window() {
-        use crate::types::Primitive;
+        use crate::scene::Primitive;
         use mikui_core::components::{Button, Mikui as CoreMikui};
 
         let core = CoreMikui::new().child(Button::new("Disabled").on_press(|| {}).disabled(true));
@@ -17282,7 +17285,7 @@ mod tests {
                 .primitives
                 .iter()
                 .find_map(|p| match p {
-                    crate::types::Primitive::Quad(q) => Some(q.fill),
+                    crate::scene::Primitive::Quad(q) => Some(q.fill),
                     _ => None,
                 })
                 .expect("the Button must paint at least one Quad")
@@ -18110,7 +18113,7 @@ mod tests {
             .primitives
             .iter()
             .filter_map(|p| match p {
-                crate::types::Primitive::Quad(q)
+                crate::scene::Primitive::Quad(q)
                     if q.fill == WgpuTheme::default().radio_group().indicator_fill =>
                 {
                     Some(q)
@@ -18168,7 +18171,7 @@ mod tests {
             .primitives
             .iter()
             .find_map(|p| match p {
-                crate::types::Primitive::Quad(q) => Some(q),
+                crate::scene::Primitive::Quad(q) => Some(q),
                 _ => None,
             })
             .expect("the checkbox must paint its box quad first");
@@ -19109,7 +19112,7 @@ mod tests {
         app.rebuild_scene_from_tree();
         let painted = |app: &WgpuApp, expected: &str| {
             app.scene.primitives.iter().any(|primitive| {
-            matches!(primitive, crate::types::Primitive::Text(text) if text.content == expected)
+            matches!(primitive, crate::scene::Primitive::Text(text) if text.content == expected)
         })
         };
         assert!(painted(&app, "aにz"));
@@ -19146,7 +19149,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn text_field_ime_paints_the_selected_clause_inside_the_full_underline() {
-        use crate::types::{Primitive, SelectionPass};
+        use crate::scene::{Primitive, SelectionPass};
 
         let (mut app, _) = text_field_ime_app();
         assert!(app.apply_text_field_ime(Ime::Preedit("n\r\n日本g".into(), Some((3, 9)))));

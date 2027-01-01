@@ -3,10 +3,8 @@ use super::{HitTestEntry, NodeLayout, WgpuLeafMeasure};
 use crate::bridge::WgpuRenderCtx;
 use crate::components::ScrollAreaViewport;
 use crate::input_router::{from_core_rect, to_core_rect};
-use crate::types::{
-    ActiveTransform, Affine2, CornerRadii, Insets, NodeTransform, Point, Rect, Size, Text,
-    TextStyle,
-};
+use crate::scene::{ActiveTransform, NodeTransform, Text};
+use crate::types::{Affine2, CornerRadii, Insets, Point, Rect, Size, TextStyle};
 use mikui_core::{components::hover_card, geometry};
 use mikui_runtime::{AppTree, NodeId};
 use std::collections::HashMap;

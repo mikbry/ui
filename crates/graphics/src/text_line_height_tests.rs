@@ -9,9 +9,10 @@ use mikui_vector::{SlugBlobCache, SlugConfig};
 
 use crate::{
     bridge::WgpuRendererRegistry,
+    scene::Primitive,
     slug_text::expand_slug_text,
     theme::WgpuTheme,
-    types::{Primitive, Size},
+    types::Size,
     walker::{walk_app_tree, WalkOptions, WalkOutput},
     BlendSpace,
 };

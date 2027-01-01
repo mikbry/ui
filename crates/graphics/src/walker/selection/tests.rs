@@ -11,9 +11,10 @@ use mikui_text::{
 
 use super::*;
 use crate::components::BlendSpace;
+use crate::scene::Text as PrimitiveText;
 use crate::tessellation::tessellate_primitives;
 use crate::theme::WgpuTheme;
-use crate::types::{GuiTriangle, Text as PrimitiveText};
+use crate::types::GuiTriangle;
 use crate::walker::{
     walk_app_tree_windowed_with_snapshot, WalkCache, WalkOptions, WalkOutput, WalkPaint, WalkStats,
 };

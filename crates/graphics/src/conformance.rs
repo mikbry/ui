@@ -686,7 +686,7 @@ mod tests {
             let app = Mikui::new().child(button.disabled(disabled));
             let painted = crate::walker::test_walk_themed(&app, theme).scene;
             let border = painted.primitives.iter().find_map(|p| match p {
-                crate::types::Primitive::Quad(quad) => quad.stroke.map(|s| to_rgba(s.color)),
+                crate::scene::Primitive::Quad(quad) => quad.stroke.map(|s| to_rgba(s.color)),
                 _ => None,
             });
             let measure = headless_measure(&theme, &text);

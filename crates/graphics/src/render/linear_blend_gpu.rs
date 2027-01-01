@@ -23,8 +23,9 @@ use wgpu::util::DeviceExt;
 
 use super::offscreen::OffscreenRenderer;
 use super::{build_ui_pipeline, gui_vertices, GuiTriangle, INTERMEDIATE_FORMAT};
+use crate::scene::{NodeTransform, Scene, Shadow};
 use crate::tessellation::tessellate_scene;
-use crate::types::{Color, CornerRadii, NodeTransform, Point, Rect, Scene, Shadow, Size};
+use crate::types::{Color, CornerRadii, Point, Rect, Size};
 
 const W: u32 = 32;
 const H: u32 = 32;

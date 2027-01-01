@@ -789,7 +789,7 @@ fn a_textarea_made_read_only_while_composing_takes_the_text() {
 
 /// The underlines that the desktop walk painted.
 fn underlines(app: &WgpuApp) -> usize {
-    use crate::types::Primitive;
+    use crate::scene::Primitive;
 
     let color = app.theme.input(true).caret_color;
     app.scene()
@@ -816,7 +816,7 @@ fn a_textareas_marked_text_is_underlined_until_it_is_committed() {
 
 #[test]
 fn a_textareas_candidate_window_follows_the_painted_caret_of_a_scrolled_line() {
-    use crate::types::Primitive;
+    use crate::scene::Primitive;
     use mikui_core::components::{ScrollArea, View};
 
     let core = Mikui::new().child(
@@ -1294,7 +1294,7 @@ fn a_preedit_with_no_range_hides_the_caret_of_a_field() {
 
 /// The carets that the desktop walk painted: the thin upright quads.
 fn carets(app: &WgpuApp) -> usize {
-    use crate::types::Primitive;
+    use crate::scene::Primitive;
 
     let color = app.theme.input(true).caret_color;
     app.scene()

@@ -1,8 +1,9 @@
 //! Shared measurement and paint for single keycaps and keyboard chords.
 
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
+use crate::scene::Quad;
 use crate::theme::WgpuTheme;
-use crate::types::{CornerRadii, FontWeight, Point, Quad, Rect, Size, TextAlign, TextStyle};
+use crate::types::{CornerRadii, FontWeight, Point, Rect, Size, TextAlign, TextStyle};
 use mikui_core::{components::kbd, error::MikuiError};
 use mikui_runtime::Node;
 use mikui_text::{FontId, TextSystem};

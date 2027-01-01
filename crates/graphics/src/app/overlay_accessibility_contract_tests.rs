@@ -742,7 +742,7 @@ fn a_hidden_select_or_context_menu_publishes_no_parts() {
 fn on_screen(app: &App) -> (Vec<Rect>, Vec<(String, Rect)>) {
     let app = app.borrow();
     let viewport = Rect::new(Point::new(0., 0.), app.scene().viewport);
-    let mut transforms = vec![crate::types::ActiveTransform::IDENTITY];
+    let mut transforms = vec![crate::scene::ActiveTransform::IDENTITY];
     let mut clips = vec![viewport];
     let (mut quads, mut texts) = (Vec::new(), Vec::new());
     for primitive in &app.scene().primitives {

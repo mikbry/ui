@@ -2,8 +2,9 @@
 //! is outside the control, and the border that goes with it.
 
 use crate::components::{BlendSpace, WgpuResizable};
+use crate::scene::{Primitive, Quad, Scene};
 use crate::theme::WgpuTheme;
-use crate::types::{Color, Primitive, Quad, Rect, Scene, Size};
+use crate::types::{Color, Rect, Size};
 use crate::{
     walk_app_tree, walk_app_tree_cached, WalkCache, WalkOptions, WalkStats, WgpuRendererRegistry,
 };
@@ -749,7 +750,7 @@ fn the_chat_menu_takes_a_ring_border_in_dark_too() {
 fn a_clipped_fill_meets_its_border_without_a_gap() {
     let fill_of = |rect: Rect, alpha: f32| {
         let mut scene = Scene::new(Size::new(200.0, 100.0));
-        let border = crate::types::Stroke {
+        let border = crate::scene::Stroke {
             color: WgpuTheme::light().tokens.primary_ring.with_alpha(alpha),
             width: 1.0,
         };

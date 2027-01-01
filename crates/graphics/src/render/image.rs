@@ -16,7 +16,7 @@ use std::{borrow::Cow, collections::HashMap};
 use super::buffer_init::BufferInit as _;
 use bytemuck::{Pod, Zeroable};
 
-use crate::types::{ActiveTransform, ImageEncoding, ImageSource, PlacedImage};
+use crate::scene::{ActiveTransform, ImageEncoding, ImageSource, PlacedImage};
 
 /// Cap on distinct decoded-bytes cache entries, mirroring
 /// `components::card`'s `ROUNDED_RECT_CACHE_CAP` — a steady-state UI has a

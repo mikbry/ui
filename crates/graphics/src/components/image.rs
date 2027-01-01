@@ -7,8 +7,9 @@
 //! `image.wgsl`), which has no seam to begin with — there is no triangulated
 //! fallback to seam-check against.
 
+use crate::scene::{ImageSource, PlacedImage, Scene};
 use crate::theme::ImageStyle;
-use crate::types::{CornerRadii, ImageSource, PlacedImage, Rect, Scene, Size};
+use crate::types::{CornerRadii, Rect, Size};
 use mikui_runtime::ImageFit;
 
 /// Compute the `(uv_min, uv_max)` UV rect that reproduces `fit`ting a
@@ -73,7 +74,7 @@ pub fn fit_uv(dest: Size, natural: Size, fit: ImageFit) -> ([f32; 2], [f32; 2]) 
 /// Push a placed `Image` primitive: `rect` is the laid-out box, `natural`
 /// the image's own intrinsic size (`ImageProps::width`/`height`), `source`
 /// already resolved to what this crate's renderer needs (see
-/// [`crate::types::ImageSource`]).
+/// [`crate::scene::ImageSource`]).
 pub fn image(
     scene: &mut Scene,
     rect: Rect,
@@ -192,7 +193,7 @@ mod tests {
             .primitives
             .iter()
             .find_map(|p| match p {
-                crate::types::Primitive::Image(placed) => Some(placed),
+                crate::scene::Primitive::Image(placed) => Some(placed),
                 _ => None,
             })
             .expect("image() must push a Primitive::Image");

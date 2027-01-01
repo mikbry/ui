@@ -1,8 +1,9 @@
 //! Generic shadcn-aligned `Alert` atom (#582) — a bordered callout box with
 //! a title and description. Two variants (`Default`, `Destructive`).
 
+use crate::scene::{Quad, Scene, Stroke, Text};
 use crate::theme::WgpuTheme;
-use crate::types::{Color, CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, Text, TextStyle};
+use crate::types::{Color, CornerRadii, Point, Rect, Size, TextStyle};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AlertVariant {
@@ -115,7 +116,8 @@ pub fn alert(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Primitive, Size as SceneSize};
+    use crate::scene::Primitive;
+    use crate::types::Size as SceneSize;
 
     fn scene() -> Scene {
         Scene::new(SceneSize::new(400.0, 200.0))

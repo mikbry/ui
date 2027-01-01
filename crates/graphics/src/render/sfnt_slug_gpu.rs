@@ -23,9 +23,10 @@ use mikui_vector::{SlugBlobCache, SlugConfig};
 use mikui_wgpu::SlugAdapter;
 
 use super::offscreen::{OffscreenRenderer, BYTES_PER_PIXEL};
-use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
+use crate::scene::command::{build_render_commands, classify_primitive, RenderCommand};
+use crate::scene::{Scene, Text};
 use crate::slug_text::place_slug_run;
-use crate::types::{Color, FontFaceId, Point, Rect, Scene, Size, Text, TextAlign, TextStyle};
+use crate::types::{Color, FontFaceId, Point, Rect, Size, TextAlign, TextStyle};
 
 const ABEL: &[u8] = include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf");
 

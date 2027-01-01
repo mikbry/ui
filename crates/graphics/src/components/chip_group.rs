@@ -5,8 +5,9 @@
 //! `PanelLayout<T>` keyed by `to_target(index)`. Returns the emitted chip
 //! rects (matching index → option order) for the caller's own layout / tests.
 
+use crate::scene::Scene;
 use crate::theme::{ButtonSize, ButtonState, ButtonVariant, WgpuTheme};
-use crate::types::{HitRegion, PanelLayout, Point, Rect, Scene, Size};
+use crate::types::{HitRegion, PanelLayout, Point, Rect, Size};
 
 use super::button_with;
 
@@ -132,7 +133,7 @@ mod tests {
             scene
                 .primitives
                 .iter()
-                .filter(|p| matches!(p, crate::types::Primitive::VectorPath(_)))
+                .filter(|p| matches!(p, crate::scene::Primitive::VectorPath(_)))
                 .count(),
             6
         );
@@ -141,7 +142,7 @@ mod tests {
             scene
                 .primitives
                 .iter()
-                .filter(|p| matches!(p, crate::types::Primitive::Quad(_)))
+                .filter(|p| matches!(p, crate::scene::Primitive::Quad(_)))
                 .count(),
             3
         );

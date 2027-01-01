@@ -12,7 +12,8 @@ use mikui_text::BitmapTextSystem;
 use super::offscreen::OffscreenRenderer;
 use super::*;
 use crate::components::BlendSpace;
-use crate::types::{Color, CornerRadii, Point, Primitive, Quad, Scrim, Size, Text, TextStyle};
+use crate::scene::{Primitive, Quad, Scrim, Text};
+use crate::types::{Color, CornerRadii, Point, Size, TextStyle};
 use crate::{EmbeddedColorSpace, EmbeddedRenderer, Scene, WgpuTheme};
 
 const W: u32 = 128;
@@ -628,7 +629,7 @@ fn disabled_layers_and_scrims_keep_scene_order() {
     let layer = |x: f32| {
         let rect = Rect::new(Point::new(x, 20.0), Size::new(40.0, 40.0));
         vec![
-            Primitive::PushLayer(crate::types::DisabledLayerMarker { rect, opacity: 0.5 }),
+            Primitive::PushLayer(crate::scene::DisabledLayerMarker { rect, opacity: 0.5 }),
             Primitive::Quad(Quad {
                 rect,
                 fill: Color::from_srgb(1.0, 0.0, 0.0),

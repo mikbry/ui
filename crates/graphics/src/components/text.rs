@@ -8,8 +8,9 @@
 //! symmetry with miklabs/ui's `Text` component; callers who want a raw
 //! [`TextStyle`] can use [`label`] directly.
 
+use crate::scene::{Scene, Text};
 use crate::theme::{TextVariant, WgpuTheme};
-use crate::types::{Rect, Scene, Text, TextStyle};
+use crate::types::{Rect, TextStyle};
 
 /// Rounded label at `rect` with the given text style. Thin wrapper around
 /// `Scene::text` to match the shadcn `Label` widget shape.
@@ -42,7 +43,8 @@ pub fn text(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Point, Primitive, Size};
+    use crate::scene::Primitive;
+    use crate::types::{Point, Size};
 
     #[test]
     fn label_emits_a_single_text_primitive() {

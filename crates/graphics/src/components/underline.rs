@@ -9,11 +9,12 @@ use mikui_text::{FontId, LayoutRun, LayoutSpec};
 
 use crate::bridge::WgpuRenderCtx;
 #[cfg(feature = "slug")]
+use crate::scene::Primitive;
+use crate::scene::{Quad, Scene, Text};
+#[cfg(feature = "slug")]
 use crate::slug_text::Baselines;
 use crate::tessellation::map_align;
-#[cfg(feature = "slug")]
-use crate::types::Primitive;
-use crate::types::{Color, CornerRadii, Point, Quad, Rect, Scene, Size, Text};
+use crate::types::{Color, CornerRadii, Point, Rect, Size};
 
 /// The underline `node` shows because the pointer is over it. A renderer
 /// whose own disabled state is not a tree scope filters on that as well.
@@ -194,7 +195,7 @@ mod tests {
             #[cfg(feature = "slug")]
             &Baselines::read(std::iter::empty(), &[], &BitmapTextSystem::new(), 1.),
         );
-        let [crate::types::Primitive::Quad(line)] = scene.primitives.as_slice() else {
+        let [crate::scene::Primitive::Quad(line)] = scene.primitives.as_slice() else {
             panic!("one line: {:?}", scene.primitives);
         };
         assert_eq!(line.rect.size.width, width);

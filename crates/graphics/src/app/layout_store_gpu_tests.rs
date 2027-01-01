@@ -9,7 +9,8 @@ use mikui_runtime::NodeKind;
 use mikui_text::{CompositeTextSystem, LayoutStore};
 
 use super::*;
-use crate::types::{Backdrop, Color, CornerRadii, NodeTransform, Point, Primitive, Quad, Rect};
+use crate::scene::{Backdrop, NodeTransform, Primitive, Quad};
+use crate::types::{Color, CornerRadii, Point, Rect};
 use crate::DebugFrame;
 
 /// Logical pixels. The width is a multiple of 64, as the readback asks.
@@ -395,7 +396,7 @@ fn a_text_that_fades_in_shows_all_of_its_characters() {
     let mut frame = DebugFrame::new(WIDTH, HEIGHT).expect("these tests need a GPU");
     let mut draw = |alpha: f32, keep_hidden: bool| {
         text.style.color.a = alpha;
-        let mut scene = crate::types::Scene::new(Size::new(WIDTH as f32, HEIGHT as f32));
+        let mut scene = crate::scene::Scene::new(Size::new(WIDTH as f32, HEIGHT as f32));
         // Only the second character is in the clip.
         scene.push_clip(Rect::new(Point::new(145.0, 90.0), Size::new(60.0, 70.0)));
         scene.push(Primitive::Text(text.clone()));

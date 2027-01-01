@@ -1,4 +1,4 @@
-use crate::types::{Quad, Scene};
+use crate::scene::{Quad, Scene};
 
 /// Bounded toast-row / input-box port. Keep the authored Quad when its
 /// compositing or coordinate context has not been qualified for this port.
@@ -14,7 +14,7 @@ pub(super) fn emit_input_toast_chrome(scene: &mut Scene, quad: Quad) {
 
 #[cfg(feature = "slug")]
 fn input_toast_supported(scene: &Scene, quad: Quad) -> bool {
-    use crate::types::Primitive;
+    use crate::scene::Primitive;
 
     let rect = quad.rect;
     let Some(stroke) = quad.stroke else {
@@ -127,7 +127,7 @@ pub(super) fn emit_rounded_chrome(scene: &mut Scene, quad: Quad) {
     #[cfg(feature = "slug")]
     {
         use super::card::{rounded_rect_border_path, rounded_rect_path};
-        use crate::types::{PlacedVectorPath, Primitive};
+        use crate::scene::{PlacedVectorPath, Primitive};
 
         let rect = quad.rect;
         let width = rect.size.width;

@@ -51,14 +51,15 @@
 //! [`emit_focus_ring`] call (a focus ring is a plain decorative outline, not
 //! part of the `Quad`-vs-`VectorPath` chrome-fidelity contract #213 guards).
 
+use crate::scene::{Quad, Scene, Stroke};
 use crate::theme::{ButtonSize, ButtonState, ButtonStyle, ButtonVariant, WgpuTheme};
 use crate::types::{
-    linear_to_srgb, srgb_to_linear, Color, CornerRadii, Insets, Point, Quad, Rect, Scene, Size,
-    Stroke, TextAlign, TextStyle,
+    linear_to_srgb, srgb_to_linear, Color, CornerRadii, Insets, Point, Rect, Size, TextAlign,
+    TextStyle,
 };
 
 #[cfg(feature = "slug")]
-use crate::types::PlacedVectorPath;
+use crate::scene::PlacedVectorPath;
 #[cfg(feature = "slug")]
 use mikui_vector::{Bounds, FillRule, PathCommand, Stroke as PathStroke, Vec2, VectorPath};
 
@@ -960,7 +961,8 @@ fn rounded_rect_path(size: Size, radius: f32) -> VectorPath {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Primitive, Size};
+    use crate::scene::Primitive;
+    use crate::types::Size;
 
     #[cfg(not(feature = "slug"))]
     fn first_fill(scene: &Scene) -> Option<Color> {

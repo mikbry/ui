@@ -12,12 +12,10 @@ use mikui_text::{
 };
 use mikui_vector::{SlugBlobCache, SlugConfig};
 
+use crate::scene::{ImageSource, Primitive, Text};
 use crate::slug_text::expand_slug_text;
 use crate::tessellation::tessellate_primitives;
-use crate::types::{
-    Color, FontFaceId, FontWeight, ImageSource, Point, Primitive, Rect, Size, Text, TextAlign,
-    TextStyle,
-};
+use crate::types::{Color, FontFaceId, FontWeight, Point, Rect, Size, TextAlign, TextStyle};
 
 /// A glyph with an empty outline, one without an outline, one without a
 /// picture, and a character that no font has.

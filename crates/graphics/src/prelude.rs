@@ -20,8 +20,9 @@ pub use crate::components;
 #[cfg(any(native_shell, target_arch = "wasm32"))]
 pub use crate::high_level::Mikui;
 pub use crate::renderer::WgpuRenderer;
+pub use crate::scene::Scene;
 pub use crate::theme::{
     BadgeSize, BadgeVariant, ButtonSize, ButtonState, ButtonVariant, PanelStyle, TextVariant,
     ToastVariant, WgpuTheme,
 };
-pub use crate::types::{Axis, Color, HitRegion, PanelLayout, Point, Rect, Scene, Size, TextStyle};
+pub use crate::types::{Axis, Color, HitRegion, PanelLayout, Point, Rect, Size, TextStyle};

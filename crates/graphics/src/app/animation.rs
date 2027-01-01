@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 use mikui_runtime::animation::reduced_motion;
 
 use crate::fade::Fade;
+use crate::scene::{ActiveTransform, Primitive, Scene};
 use crate::scene_rules::{apply_transform_primitive, transform_clip_radii, transform_clip_rect};
 use crate::tessellation::clamp_corner_radii;
-use crate::types::{ActiveTransform, CornerRadii, Point, Primitive, Rect, Scene, Size};
+use crate::types::{CornerRadii, Point, Rect, Size};
 
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
@@ -602,7 +603,7 @@ mod tests {
 
     #[test]
     fn spinner_keeps_possible_antialias_coverage_after_transform() {
-        use crate::types::NodeTransform;
+        use crate::scene::NodeTransform;
         let mut scene = Scene::new(Size::new(64.0, 64.0));
         let transform = NodeTransform {
             pivot: Point::new(32.0, 32.0),
@@ -653,7 +654,7 @@ mod tests {
 
     #[test]
     fn spinner_slots_respect_nested_transforms_and_clip_scopes() {
-        use crate::types::NodeTransform;
+        use crate::scene::NodeTransform;
         let transform = |x, y| NodeTransform {
             pivot: Point::new(x, y),
             rotation: 0.0,
@@ -792,7 +793,7 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn spinner_glyph_is_painted_in_its_box_and_turns_about_the_middle() {
-        use crate::types::ActiveTransform;
+        use crate::scene::ActiveTransform;
         use mikui_vector::PathCommand;
 
         let spinner = Spinner::new()
@@ -1059,7 +1060,8 @@ mod tests {
 
     mod fade {
         use super::*;
-        use crate::types::{linear_to_srgb, srgb_to_linear, Color, Quad};
+        use crate::scene::Quad;
+        use crate::types::{linear_to_srgb, srgb_to_linear, Color};
         use mikui_core::components::{ScrollArea, Skeleton};
 
         fn app(view: View, theme: WgpuTheme) -> WgpuApp {

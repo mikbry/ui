@@ -14,10 +14,9 @@ use super::offscreen::OffscreenRenderer;
 use super::shared::ApplicationGpu;
 use super::*;
 #[cfg(feature = "slug")]
-use crate::types::Primitive;
-use crate::types::{
-    Color, ImageEncoding, ImageSource, PlacedImage, Point, Quad, Shadow, Size, Text,
-};
+use crate::scene::Primitive;
+use crate::scene::{ImageEncoding, ImageSource, PlacedImage, Quad, Shadow, Text};
+use crate::types::{Color, Point, Size};
 
 const SAMPLES: u32 = 4;
 const SURFACE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -268,7 +267,7 @@ pub(super) fn scene(width: u32, height: u32) -> Scene {
         content: "Shared".into(),
         style: crate::WgpuTheme::dark().body_style(),
     });
-    scene.backdrop(crate::types::Backdrop {
+    scene.backdrop(crate::scene::Backdrop {
         rect: rect(64.0, 48.0, 96.0, 48.0),
         corner_radii: CornerRadii::all(10.0),
         blur_radius: 6.0,
@@ -631,7 +630,7 @@ fn reduced_backdrop_pipelines_are_built_once() {
     let format = OPAQUE_INTERMEDIATE_FORMAT;
     let pipelines = application.scene_pipelines(format, 1);
     let before = objects(device);
-    let panel = crate::types::Backdrop {
+    let panel = crate::scene::Backdrop {
         rect: rect(32.0, 32.0, 160.0, 96.0),
         corner_radii: CornerRadii::all(8.0),
         blur_radius: 96.0,

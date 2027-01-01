@@ -7,7 +7,8 @@ use mikui_runtime::{Direction, Node};
 
 use super::{curve, fill, rect};
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
-use crate::types::{Color, CornerRadii, FontWeight, Point, Quad, Rect, Stroke, Text, TextAlign};
+use crate::scene::{Quad, Stroke, Text};
+use crate::types::{Color, CornerRadii, FontWeight, Point, Rect, TextAlign};
 use crate::walker::HitTestEntry;
 
 const TOOLTIP_WIDTH: f32 = 152.0;
