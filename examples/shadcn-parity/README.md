@@ -990,12 +990,18 @@ What the reference does:
   middle of the shadow's band (`ringOf` in `viewer-surface.mjs`), where that
   outline paints a contrasting line: it sees the colour of the page in light and
   near it in dark.
+- That outline also paints the box's border row, in its `outline-color`. It
+  shows on an invalid link, whose border is not already that grey.
 - Its width is `fit-content`, which the data holds as a result of layout: the
   generated rules do not say it.
 
 By hand in `styles.css`: that width, the font family, an application's palette,
 and the rules for reduced motion and forced colours. The icons are sized by the
 badge's own rule, so `keep` holds their width and height.
+
+`badge-cells.mjs` says how the canvas check differs from the Button's. A `span`
+has no hit rect on the canvas, so a ghost or link `span` keeps its rest look
+under the pointer, and those states are not compared there.
 
 ### Slider
 

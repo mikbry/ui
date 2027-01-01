@@ -2,6 +2,53 @@
   "page": "badge-specimens",
   "panels": true,
   "rendered": true,
+  "verify": {
+    "renderers": ["dom", "webgpu"],
+    "control": "{specimen} [data-slot=badge]",
+    "canvasCheck": "badge-cells.mjs",
+    "border": {
+      "component": "badge-size",
+      "part": "badge-size/root"
+    },
+    "family": "data-specimen-variant",
+    "node": "{variant} {linked} {invalid}",
+    "shapes": {
+      "badge/root": 0,
+      "badge/link": 0
+    },
+    "unhovered": [
+      {
+        "linked": "false",
+        "variant": "ghost"
+      },
+      {
+        "linked": "false",
+        "variant": "link"
+      }
+    ],
+    "unpressed": [
+      {
+        "linked": "false",
+        "variant": "ghost"
+      },
+      {
+        "linked": "false",
+        "variant": "link"
+      }
+    ],
+    "unhoveredReason": "a Badge that is no link has no hit rect there, so a ghost or link one keeps its rest look",
+    "points": {
+      "inside": [0, 0.5, 3.5, 0],
+      "the border": [0.5, 0, 0, 0.5],
+      "the background": [0.5, 0, 0, -8]
+    },
+    "canvasContent": {
+      "label": {
+        "reference": "{specimen} [data-slot=badge]::text",
+        "text": "Badge"
+      }
+    }
+  },
   "specimen": "[data-specimen-variant={variant}][data-specimen-linked={linked}][data-specimen-invalid={invalid}]",
   "axes": {
     "variant": [
@@ -160,7 +207,7 @@
     "overflow-block": "says again what overflow-x and overflow-y say",
     "overflow-inline": "says again what overflow-x and overflow-y say",
     "cursor": "the pointer shape belongs to the host element",
-    "outline-style": "the browser's own ring of a focused link, which the reference paints over its shadow ring; the other renderers cannot draw the browser's ring"
+    "outline-style": "the browser's own ring of a focused link, painted over its shadow ring: a keyword of the browser's, which the canvas draws as two strokes"
   },
   "unpainted": "a border without a width and an outline without a style draw nothing"
 }

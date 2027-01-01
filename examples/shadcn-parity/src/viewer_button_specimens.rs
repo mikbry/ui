@@ -319,7 +319,7 @@ fn mixed(mix: &'static str, variant_name: &'static str, variant: ButtonVariant) 
 
 /// One value of the address's query.
 #[cfg(target_arch = "wasm32")]
-fn query(name: &str) -> Option<String> {
+pub(super) fn query(name: &str) -> Option<String> {
     let query = web_sys::window()?.location().search().ok()?;
     query
         .trim_start_matches('?')

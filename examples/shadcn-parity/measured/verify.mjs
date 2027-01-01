@@ -13,7 +13,8 @@
 // checked, "control" what takes the pointer and the keyboard in the DOM, and
 // "skip" the axis values that are not on the page. verify-canvas.mjs says what
 // "webgpu" also needs, among it "unhovered": the axis values of the instances
-// the canvas cannot hover. "canvasCheck" names a module that replaces it.
+// the canvas cannot hover, and "unhoveredReason" why. A part with "when" (axis
+// values) is looked for on those instances only. "canvasCheck" names a module that replaces it.
 // "border" names the component and part whose cells hold the border's width,
 // for a module that needs it where its own cells hold none. "ours" lists what
 // ours has on purpose in place of the reference's: a part, "when" (axis values),
@@ -30,7 +31,8 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
-import { boxes, cellValues, drive, easing, expand, fill, layers, lost, pages, round } from './measure.mjs';
+import { boxes, cellValues, drive, easing, expand, fill, layers, lost, matches as applies, pages, round }
+  from './measure.mjs';
 
 import { PLACE, contentOf, targets } from './content.mjs';
 import { canvasPage } from './verify-canvas.mjs';
@@ -736,8 +738,11 @@ async function verifyCells(system, spec, data, page) {
         release: spec.release,
         away: spec.away?.find(({ when }) => Object.entries(when).every(([name, value]) => axis[name] === value))?.by,
         pointers: pointers.map(pointer => fill(pointer.web, { specimen })),
-        parts: parts.map(part => ({ selector: `${specimen} ${part.selector}`, pseudo: part.pseudo })),
       });
+      // A part with "when" is of some instances only.
+      const instance = instances.at(-1);
+      instance.own = parts.filter(part => applies(spec.parts[part.id].when, axis));
+      instance.parts = instance.own.map(part => ({ selector: `${specimen} ${part.selector}`, pseudo: part.pseudo }));
     }
     for (const instance of instances) {
       instance.bare = await evaluate(cdp, inPage(readBare, instance.parts));
@@ -759,12 +764,12 @@ async function verifyCells(system, spec, data, page) {
           compareContent({ component: data.component, cell: key }, spec,
             theirs.get(`${state} ${instance.pass} ${instance.specimen}`), ours);
         }
-        const present = parts.map((part, i) => !part.pseudo || !['none', 'normal'].includes(styles[i].style.content));
+        const present = instance.own.map((part, i) => !part.pseudo || !['none', 'normal'].includes(styles[i].style.content));
         const rects = [];
         for (const [i, target] of instance.parts.entries()) {
           rects.push(present[i] ? (await boxes(cdp, [{ selector: target.selector, pseudo: target.pseudo }]))[0] : null);
         }
-        parts.forEach((part, i) => {
+        instance.own.forEach((part, i) => {
           const here = { component: data.component, part: part.id, cell: key };
           // A ring ours has in this state: the part is compared, whole, with
           // the state whose ring it takes.
@@ -883,8 +888,9 @@ async function verifySpecimens(system, spec, data, list, beneath, sizes) {
     + `${cells('direct')} of them also drawn directly, in ${sum(t => t.reads)} reads with ${sum(t => t.pixels)} pixels`
     + `${spec.verify.content ? ` and ${sum(t => t.content)} elements of the content` : ''}; ${offPage}`);
   if (spec.verify.unhovered) {
-    console.log(`not compared in WebGPU: ${data.component} hovered where ${JSON.stringify(spec.verify.unhovered)}: `
-      + 'the canvas hovers nothing disabled');
+    console.log(`not compared in WebGPU: ${data.component} hovered where ${JSON.stringify(spec.verify.unhovered)}`
+      + `${spec.verify.unpressed ? ', and pressed where the same' : ''}: `
+      + `${spec.verify.unhoveredReason ?? 'the canvas hovers nothing disabled'}`);
   }
   console.log(`${data.component}: largest pixel difference from the reference, of 255: `
     + Object.entries(largest).map(([name, value]) => `${name} ${value}`).join(', '));

@@ -2,6 +2,43 @@
   "page": "badge-specimens",
   "panels": true,
   "rendered": true,
+  "verify": {
+    "renderers": ["dom", "webgpu"],
+    "control": "{specimen} [data-slot=badge]",
+    "canvasCheck": "badge-cells.mjs",
+    "family": "data-specimen-start",
+    "node": "{start} {end}",
+    "shapes": {
+      "badge-size/root": 0,
+      "badge-size/icon-start": "content",
+      "badge-size/icon-end": "content"
+    },
+    "points": {
+      "inside": [0, 0.5, 3.5, 0],
+      "the border": [0.5, 0, 0, 0.5],
+      "the background": [0.5, 0, 0, -8]
+    },
+    "canvasContent": {
+      "label": {
+        "reference": "{specimen} [data-slot=badge]::text",
+        "text": "Badge"
+      },
+      "icon-start": {
+        "reference": "{specimen} [data-slot=badge] > svg[data-icon=inline-start] > path",
+        "text": "icon-start",
+        "when": {
+          "start": "true"
+        }
+      },
+      "icon-end": {
+        "reference": "{specimen} [data-slot=badge] > svg[data-icon=inline-end] > path",
+        "text": "icon-end",
+        "when": {
+          "end": "true"
+        }
+      }
+    }
+  },
   "specimen": "[data-specimen-start={start}][data-specimen-end={end}]",
   "axes": {
     "start": [

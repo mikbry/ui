@@ -8170,6 +8170,27 @@ impl CanvasHandle {
     /// whether it is disabled or has the focus, and every shape painted on or
     /// around it.
     pub fn debug_painted_buttons(&self) -> Vec<serde_json::Value> {
+        self.debug_painted_controls(|kind| match kind {
+            NodeKind::Button(button) => Some(button.disabled),
+            _ => None,
+        })
+    }
+
+    /// Test/debug: each Badge, as [`Self::debug_painted_buttons`] reports a
+    /// Button.
+    #[doc(hidden)]
+    pub fn debug_painted_badges(&self) -> Vec<serde_json::Value> {
+        self.debug_painted_controls(|kind| match kind {
+            NodeKind::Custom { type_name, .. } if type_name == "badge" => Some(false),
+            _ => None,
+        })
+    }
+
+    /// Each node `disabled` answers for, which says whether it is disabled.
+    fn debug_painted_controls(
+        &self,
+        disabled: impl Fn(&NodeKind) -> Option<bool>,
+    ) -> Vec<serde_json::Value> {
         CanvasApp::update(&self.inner, |app| {
             let Some((scene, _)) = app.rebuild_scene() else {
                 return Vec::new();
@@ -8188,9 +8209,7 @@ impl CanvasHandle {
             tree.nodes()
                 .filter_map(|node| {
                     let layout = app.layouts.iter().find(|layout| layout.node == node.id)?;
-                    let NodeKind::Button(button) = &node.kind else {
-                        return None;
-                    };
+                    let disabled = disabled(&node.kind)?;
                     let hits: Vec<_> = app
                         .hit_tests
                         .iter()
@@ -8200,7 +8219,7 @@ impl CanvasHandle {
                     Some(serde_json::json!({
                         "box": json(layout.rect),
                         "hits": hits,
-                        "disabled": button.disabled,
+                        "disabled": disabled,
                         "focused": app.interaction.focused_node == Some(layout.node),
                         "shapes": painted_shapes(&scene.primitives, layout.rect, true),
                     }))
