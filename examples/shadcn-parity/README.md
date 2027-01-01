@@ -381,6 +381,9 @@ drawn lighter. At rest, the **ink** of each pair of texts that is equal in words
 and style is compared: for each pixel of its box, how far it lies on the line
 from the ground's colour to the text's, summed, in CSS px². More than 5 %
 apart is `wrong`, stated once for each example and scale as lighter or heavier.
+A text is measured on the surface it stands on: where the box about it would
+leave what is painted behind it, as that of a Badge, both panes are read in the
+same rows of that surface.
 It is read at 1x from the captures of the run and, in the light theme, at 2x
 (state `rest-2x`, one more load of each pane, no pictures and nothing compared
 but ink and edges). The limit stands between two controls in the reference's font: a text
