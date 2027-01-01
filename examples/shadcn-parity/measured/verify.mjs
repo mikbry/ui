@@ -733,8 +733,10 @@ async function verifyCells(system, spec, data, page) {
         continue;
       }
       // A part with a "when" is only on the specimens that have those values.
+      // Of a pseudo element only the host could be counted, which is there anyway:
+      // its "when" says on which specimens it was measured.
       const here = parts.filter(part => present(part.when, axis));
-      for (const part of parts.filter(part => !here.includes(part))) {
+      for (const part of parts.filter(part => !part.pseudo && !here.includes(part))) {
         const drawn = await evaluate(cdp, `document.querySelectorAll(${JSON.stringify(`${specimen} ${part.selector}`)}).length`);
         if (drawn) differ({ component: data.component, part: part.id, cell: `${at.cell},${Object.values(axis).join(' ')}` }, 'dom', 'elements', 0, drawn);
       }
