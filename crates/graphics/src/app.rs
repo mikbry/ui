@@ -455,6 +455,9 @@ pub struct WgpuApp {
     touch_pan: Option<touch_pan::FingerPan>,
     #[cfg(native_shell)]
     touch_tap: Option<touch_tap::FingerTap>,
+    /// The fingers that are on the window.
+    #[cfg(native_shell)]
+    fingers_down: Vec<(crate::platform::DeviceId, u64)>,
     #[cfg(not(target_arch = "wasm32"))]
     skipped_frames: skipped_frames::SkippedFrames,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1199,6 +1202,8 @@ impl WgpuApp {
             touch_pan: None,
             #[cfg(native_shell)]
             touch_tap: None,
+            #[cfg(native_shell)]
+            fingers_down: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             skipped_frames: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -4349,6 +4354,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn update_hovered_node(&mut self) -> bool {
         let scale = self.cursor_scale_factor();
+        let passive = self.update_passive_hover(scale);
         let raw_hover = self.page_hover(scale).or_else(|| {
             if self.on_scroll_bar(scale) {
                 return None;
@@ -4393,7 +4399,8 @@ impl WgpuApp {
         });
         let rows = self.rows_hovered(scale);
         if filtered_hover == self.interaction.hovered_node && rows == self.hovered_rows {
-            return false;
+            self.tree_repaint |= passive;
+            return passive;
         }
         self.hovered_rows = rows;
         self.interaction.hovered_node = filtered_hover;
@@ -4425,6 +4432,20 @@ impl WgpuApp {
             &self.hit_tests,
             point,
         )
+    }
+
+    /// The box hovered beside `hovered_node`, which takes no pointer.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_passive_hover(&self, scale: f64) -> bool {
+        let (Some(registry), Some(core)) = (&self.registry, &self.core) else {
+            return false;
+        };
+        let blocked = self.over_toast() || self.dragging_text() || self.on_scroll_bar(scale);
+        let cursor = self
+            .pointer
+            .present_cursor(scale)
+            .filter(|&at| !blocked && !self.under_popup(at));
+        registry.hover_passive(core.borrow().tree(), &self.hit_tests, cursor, |_| true)
     }
 
     /// Recompute [`WgpuApp::armed_node`] from [`crate::pointer::PointerState::armed`]
@@ -9857,6 +9878,9 @@ impl WgpuApp {
         {
             self.end_cleared_preedit(std::env::consts::OS);
         }
+        if let WindowEvent::Touch(touch) = &event {
+            self.note_finger(touch);
+        }
         if self.route_toast(&event) || self.route_resizable(&event) {
             self.forget_ended_finger(&event);
             return;
@@ -11326,6 +11350,102 @@ mod tests {
             "leaving the window must report a change"
         );
         assert_eq!(app.hovered_node, None);
+    }
+
+    /// A `ghost` Badge that is no link shows its hover, and the control
+    /// around it keeps the pointer.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_ghost_badge_hovers_and_leaves_the_pointer_to_what_lies_under_it() {
+        use mikui_core::components::{view_input::ViewInput, Mikui as CoreMikui, RadioCards, Text};
+        use mikui_style::element::{HoverFill, Paint, Surface};
+
+        // Each frame shows where a transition ends.
+        let _lock = crate::transitions::tests::preference();
+        mikui_runtime::animation::set_reduced_motion(true);
+
+        // The text is what a walk can take from its cache.
+        let chosen = std::rc::Rc::new(std::cell::Cell::new(None));
+        let choice = chosen.clone();
+        let cards = RadioCards::new("plan")
+            .option("Basic", "Some of it")
+            .option("Pro", "All of it")
+            .on_change(move |index| choice.set(Some(index)));
+        let mut core = CoreMikui::new().child(cards).child(Text::new("beside"));
+        let control = core
+            .tree()
+            .nodes()
+            .find_map(|node| {
+                let input = core.tree().binding::<ViewInput>(node.id)?;
+                input.interactive.get(1).copied()
+            })
+            .expect("a control");
+        core.tree_mut().set_presentation(
+            control,
+            Surface {
+                fill: Paint::Background,
+                radius: 0.0,
+                stroke: None,
+            },
+        );
+        core.tree_mut()
+            .set_presentation(control, HoverFill(Paint::Muted));
+        let badge = core
+            .tree_mut()
+            .push_custom(
+                control,
+                "badge",
+                serde_json::json!({"label": "New", "variant": "ghost", "nova": true}),
+                "",
+            )
+            .expect("a badge");
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        assert!(app.hit_tests.iter().all(|hit| hit.node != badge));
+        let rect = app
+            .layouts
+            .iter()
+            .find(|layout| layout.node == badge)
+            .expect("its place")
+            .rect;
+        let point = crate::types::Point::new(
+            rect.origin.x + rect.size.width / 2.0,
+            rect.origin.y + rect.size.height / 2.0,
+        );
+        let scale = app.cursor_scale_factor();
+        let move_to = |app: &mut WgpuApp, point: crate::types::Point| {
+            app.pointer
+                .update_cursor_raw(point.x as f64 * scale, point.y as f64 * scale);
+        };
+
+        // The control first, then from it onto the badge.
+        let beside = crate::types::Point::new(rect.origin.x - 200.0, point.y);
+        move_to(&mut app, beside);
+        assert!(app.update_hovered_node());
+        assert_eq!(app.hovered_node, Some(control));
+        assert!(app.update_frame());
+        let rest = app.scene().primitives.clone();
+
+        move_to(&mut app, point);
+        assert!(app.update_hovered_node(), "the badge owes a frame");
+        assert_eq!(app.hovered_node, Some(control));
+        assert!(app.update_frame());
+        assert_ne!(app.scene().primitives, rest);
+        assert!(crate::walker::LAST_WALK.get().reused > 0);
+
+        move_to(&mut app, beside);
+        assert!(app.update_hovered_node());
+        assert!(app.update_frame());
+        assert_eq!(app.scene().primitives, rest);
+
+        move_to(&mut app, point);
+        app.update_hovered_node();
+        app.handle_mouse_press(point, std::time::Instant::now());
+        assert_eq!(app.pointer.armed(), Some(control));
+        assert_eq!(chosen.get(), None);
+        app.handle_mouse_release(point);
+        assert_eq!(chosen.get(), Some(1), "the click chose the card");
+        mikui_runtime::animation::set_reduced_motion(false);
     }
 
     /// #382: `update_hovered_node`'s widened filter tracks pointer

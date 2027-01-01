@@ -776,7 +776,7 @@ pub(crate) fn emit_ring(
 }
 
 /// A stroke of `width` whose outer edge is `outset` outside `rect`.
-fn emit_outset(
+pub(crate) fn emit_outset(
     scene: &mut Scene,
     rect: Rect,
     radii: CornerRadii,

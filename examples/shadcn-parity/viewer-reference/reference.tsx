@@ -94,6 +94,7 @@ import spinnerRows from "../viewer-spinner-rows.json"
 import { switchExamples } from "./switch-examples"
 import { SwitchSpecimens } from "./switch-specimens"
 import { ButtonSpecimens } from "./button-specimens"
+import { BadgeSpecimens } from "./badge-specimens"
 import switchRows from "../viewer-switch-rows.json"
 import { sliderExamples } from "./slider-examples"
 import sliderRows from "../viewer-slider-rows.json"
@@ -365,6 +366,7 @@ const documented = new Map<string, ExampleRowsProps>([
 const previews: ReadonlyMap<string, ReactNode> = new Map([
   // Measured by ../measured, and listed nowhere.
   ["button-specimens", <ButtonSpecimens />],
+  ["badge-specimens", <BadgeSpecimens />],
   ["switch-specimens", <SwitchSpecimens />],
   ["card-specimens", <CardSpecimens />],
   ["card-placed", <CardPlaced />],

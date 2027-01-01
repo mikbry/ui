@@ -16,8 +16,12 @@ pub struct RowArea {
     after: usize,
 }
 
-/// A box of negative width, which no control has: it tells a row from a hit.
-const MARK: Rect = Rect::new(Point::new(0.0, 0.0), Size::new(-1.0, 0.0));
+/// An endless box, which no control has: it tells a row from a hit. A negative
+/// width is the mark of a passive hover, a negative height that of a text.
+const MARK: Rect = Rect::new(
+    Point::new(0.0, 0.0),
+    Size::new(f32::INFINITY, f32::INFINITY),
+);
 
 pub(super) fn entry(node: NodeId, rect: Rect) -> HitTestEntry {
     HitTestEntry {

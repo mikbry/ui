@@ -1,4 +1,4 @@
-// How the Switch, Select, Slider and Button move: our canvas against the
+// How the Switch, Select, Slider, Button and Badge move: our canvas against the
 // reference at the same times of the same motion.
 //
 //   node verify-motion.mjs [part[:i/n]...]
@@ -8,9 +8,10 @@
 // Needs Chrome and a build (build.sh). The reference's animations are paused and
 // set to each time. The canvas has a clock of its own for tests
 // (debug_set_motion_time). The Switch and the trigger are compared by what the
-// painter was given, as are the Button and the ring of the Slider's thumb, the
+// painter was given, as are the Button, the Badge and the ring of the Slider's thumb, the
 // list by pixels.
 import { setTimeout as delay } from 'node:timers/promises';
+import { underOutline } from './badge-cells.mjs';
 import { cut, roles } from './button-cells.mjs';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from './canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
@@ -505,15 +506,16 @@ async function sliderRing(theme, lang) {
   });
 }
 
-// ---- The Button, under the pointer, pressed, and with the keyboard focus.
+// ---- The Button and the Badge, under the pointer, pressed, and with the keyboard focus.
 
 // Runs in the reference page: what the Button `selector` shows.
 const readButton = `selector => {
   const style = getComputedStyle(document.querySelector(selector));
   const ring = [...style.boxShadow.matchAll(/([a-z]+\\([^)]*\\)) 0px 0px 0px ([\\d.]+)px/g)].find(m => Number(m[2]) > 0);
-  const [fill, border, label, ringColor] = (${parse})([style.backgroundColor, style.borderTopColor, style.color,
-    ring?.[1] ?? 'rgba(0, 0, 0, 0)']);
+  const [fill, border, label, ringColor, outline] = (${parse})([style.backgroundColor, style.borderTopColor, style.color,
+    ring?.[1] ?? 'rgba(0, 0, 0, 0)', style.outlineColor]);
   return { fill, border, label, ring: ringColor, spread: Number(ring?.[2] ?? 0),
+    ...(style.outlineStyle !== 'none' && { outline: { color: outline, width: parseFloat(style.outlineWidth), offset: parseFloat(style.outlineOffset) } }),
     borderWidth: Math.max(...['Top', 'Right', 'Bottom', 'Left'].map(side => parseFloat(style['border' + side + 'Width']))), shift: parseFloat(style.translate.split(' ')[1] ?? 0) };
 }`;
 
@@ -609,6 +611,22 @@ const KEYBOARD = [
   ...['default', 'destructive'].map(variant => ({ name: `invalid ${variant}`, ...look(variant, true), still: true, steps: ['focus', 'blur'] })),
 ];
 
+const badge = (variant, invalid = false) => ({
+  id: `${variant} true ${invalid}`,
+  selector: `[data-specimen-variant=${variant}][data-specimen-linked=true][data-specimen-invalid=${invalid}] [data-slot=badge]`,
+});
+const BADGES = ['default', 'outline', 'ghost', 'destructive'];
+// In dark, a destructive link looks under the pointer as it does at rest.
+const hovered = variant => variant === 'destructive' && { still: { dark: ['in', 'out'] } };
+const BADGE_POINTER = BADGES.map(variant => ({ name: variant, ...badge(variant), ...hovered(variant), steps: ['in', 'out'] }));
+const BADGE_KEYBOARD = [
+  // With the focus the pointer comes and goes.
+  ...BADGES.map(variant => ({ name: variant, ...badge(variant), ...hovered(variant), steps: ['focus', 'in', 'out', 'blur'] })),
+  { name: 'invalid default', ...badge('default', true), steps: ['focus', 'blur'] },
+];
+const badges = (theme, cases, options) =>
+  buttons(theme, 'en', VARIANT, cases, { control: BADGE, dom: true, ...options });
+
 // The page is one column; this holds the lowest specimen used.
 const TALL = 4400;
 // The Input Group and Button Group specimens alone end well above this, and
@@ -659,40 +677,80 @@ async function readMotions(cdp, cases, combined, found, body) {
   }
 }
 
+// What one control's comparison has of its own.
+const BUTTON = {
+  name: 'button',
+  specimens: 'button-specimens',
+  painted: 'debug_painted_buttons',
+  label: 'Button',
+  // Where the fill is opaque, the ring lies under the border too.
+  under: theirs => theirs.spread > 0 && theirs.fill[3] === 1,
+  border: (theirs, { under, ring, backdrop }) => over(theirs.border, under ? ring : backdrop),
+  // The shapes that reach past the box, without those that are no shadow ring.
+  rings: (at, { rings }) => rings,
+};
+const BADGE = {
+  name: 'badge',
+  specimens: 'badge-specimens',
+  painted: 'debug_painted_badges',
+  label: 'Badge',
+  // Only a link takes the keyboard.
+  first: 'default true false',
+  height: 1400,
+  under: () => false,
+  // Its border lies over its own fill.
+  border: (theirs, { inside }) => over(theirs.outline ? underOutline(theirs.outline.color, theirs.border) : theirs.border, inside),
+  // A focused link's last two shapes are the browser's outline. Its width and
+  // offset move in the reference, but what Chrome paints is where it ends from
+  // the first instant after the start, so the strokes are held against the end.
+  rings: (at, { theirs, settled, rings, box: [x, y, width, height] }) => {
+    same(`${at} ring and outline shapes`, (theirs.spread > 0 ? 1 : 0) + (theirs.outline ? 2 : 0), rings.length, 0);
+    if (!theirs.outline) return rings;
+    const { offset, width: line } = settled.outline ?? theirs.outline;
+    rings.slice(-2).forEach((stroke, i) => {
+      const out = offset + i * line;
+      same(`${at} outline ${i} box`, [x - out, y - out, width + 2 * out, height + 2 * out], stroke.rect, LENGTH);
+      same(`${at} outline ${i} width`, line, stroke.border?.width ?? 0, LENGTH);
+    });
+    return rings.slice(0, -2);
+  },
+};
+
 // With reduced motion, the canvas's first frame of each step is held against the
 // end of the reference's motion, which has no rule for it.
-async function buttons(theme, lang, family, cases, { reduced = false, combined = false, borderRow = false, direct = false } = {}) {
-  const query = `component=button-specimens&theme=${theme}&lang=${lang}`;
+async function buttons(theme, lang, family, cases, { control = BUTTON, reduced = false, combined = false, dom = combined,
+  borderRow = false, direct = false } = {}) {
+  const query = `component=${control.specimens}&theme=${theme}&lang=${lang}`;
   const found = [];
   let backdrop;
   await page(`${origin}/viewer-reference/index.html?${query}`, 800, async cdp => {
     [backdrop] = await evaluate(cdp, `(${parse})([getComputedStyle(document.body).backgroundColor])`);
-    await readMotions(cdp, cases, combined, (c, read) => found.push({ ...read, backdrop: c }), backdrop);
+    await readMotions(cdp, cases, dom, (c, read) => found.push({ ...read, backdrop: c }), backdrop);
   });
   // Our DOM, against what the reference showed.
-  if (combined) {
+  if (dom) {
     await page(`${origin}/mikui.html?${query}`, 800, async cdp => {
       let index = 0;
-      await readMotions(cdp, cases, combined, (under, { steps, edges }) => {
+      await readMotions(cdp, cases, dom, (under, { steps, edges }) => {
         const want = found[index];
         const c = cases[index++];
         c.steps.forEach((step, i) => times.forEach((ms, n) => {
-          const at = `button ${theme} ${lang} ${c.name} ${step} at ${ms} ms, DOM`;
+          const at = `${control.name} ${theme} ${lang} ${c.name} ${step} at ${ms} ms, DOM`;
           compareStyles(at, want.steps[i][n], steps[i][n], want.backdrop);
           compareEdges(at, want.edges[i][n], edges[i][n]);
         }));
       }, backdrop);
     });
   }
-  await canvasPage(`${query}&specimens=${family}${direct ? '&canvasRenderMode=direct' : ''}`, family === VARIANT || family === LINK ? TALL : SHORT, async (cdp, { api, time, running, linear }) => {
+  await canvasPage(`${query}&specimens=${family}${direct ? '&canvasRenderMode=direct' : ''}`, control.height ?? (family === VARIANT || family === LINK ? TALL : SHORT), async (cdp, { api, time, running, linear }) => {
     if (reduced) await media(cdp, true);
     const [ox, oy] = await evaluate(cdp, `(() => { const b = document.querySelector('canvas').getBoundingClientRect(); return [b.x, b.y]; })()`);
-    const all = () => api('return JSON.parse(api.debug_painted_buttons());');
+    const all = () => api(`return JSON.parse(api.${control.painted}());`);
     const focused = async () => (await all()).find(node => node.focused)?.props.id;
     const read = async id => {
       const node = (await all()).find(node => node.props.id === id);
       const [x, y, width, height] = node.box;
-      const label = (await api('return JSON.parse(api.debug_texts());')).find(text => text.text === 'Button'
+      const label = (await api('return JSON.parse(api.debug_texts());')).find(text => text.text === control.label
         && text.x >= x - 1 && text.x < x + width && text.y >= y - 2 && text.y < y + height);
       return { node, label };
     };
@@ -701,7 +759,7 @@ async function buttons(theme, lang, family, cases, { reduced = false, combined =
     for (const [index, c] of cases.entries()) {
       // The keyboard goes to the Button before this one, so that one Tab is the start.
       // An input stands before an Input Group's action, so it is never the first control.
-      if (c.steps[0] === 'focus' && (combined || c.id !== (await all())[0].props.id)) {
+      if (c.steps[0] === 'focus' && (combined || c.id !== (control.first ?? (await all())[0].props.id))) {
         // A canvas that had the focus already gives no control it: then a Tab does.
         for (let tabs = 0, enter = true, now; (now = await focused()) !== c.id; tabs++) {
           if (tabs > 100) throw new Error(`${c.id}: the keyboard does not reach it`);
@@ -723,25 +781,26 @@ async function buttons(theme, lang, family, cases, { reduced = false, combined =
         focus: async () => {
           if (combined || await focused()) await press(cdp, 'Tab', 9);
           else await evaluate(cdp, `document.querySelector('canvas').focus()`);
-          same(`button ${theme} ${lang} ${c.name}: has the focus`, 1, await focused() === c.id ? 1 : 0, 0);
+          same(`${control.name} ${theme} ${lang} ${c.name}: has the focus`, 1, await focused() === c.id ? 1 : 0, 0);
         },
         blur: () => press(cdp, 'Tab', 9),
       };
       for (const [i, step] of c.steps.entries()) {
         const want = found[index].steps[i];
         const under = combined ? found[index].backdrop : backdrop;
-        const at = `button ${theme} ${lang} ${c.name} ${step}${reduced ? ' with reduced motion' : ''}`;
+        const at = `${control.name} ${theme} ${lang} ${c.name} ${step}${reduced ? ' with reduced motion' : ''}`;
         // Else nothing would pass for a motion.
-        same(`${at}: the reference changes`, c.still ? 0 : 1, JSON.stringify(want[0]) === JSON.stringify(want.at(-1)) ? 0 : 1, 0);
+        const still = c.still === true || c.still?.[theme]?.includes(step);
+        same(`${at}: the reference changes`, still ? 0 : 1, JSON.stringify(want[0]) === JSON.stringify(want.at(-1)) ? 0 : 1, 0);
         await time(base);
         await act[step]();
         if (reduced) {
-          compareButton(at, want.at(-1), await read(c.id), rest, under, linear);
+          compareButton(control, at, want.at(-1), want.at(-1), await read(c.id), rest, under, linear);
           same(`${at}: nothing moves`, 0, await running() === false ? 0 : 1, 0);
         } else {
           for (const [n, ms] of times.entries()) {
             await time(base + ms);
-            compareButton(`${at} at ${ms} ms`, want[n], await read(c.id), rest, under, linear);
+            compareButton(control, `${at} at ${ms} ms`, want[n], want.at(-1), await read(c.id), rest, under, linear);
             // In dark, only as CSS blends: the linear blend over the neighbour's
             // translucent fill reads 3 of 255 low, at rest too.
             if (combined && step === 'focus' && (theme === 'light' || direct)) compareJoin(`${at} at ${ms} ms, canvas`,
@@ -765,8 +824,9 @@ async function buttons(theme, lang, family, cases, { reduced = false, combined =
 
 // What the two show together: the fill, the border over what lies under it, the
 // label, the ring, and how far a press moved them.
-function compareButton(at, theirs, { node, label }, rest, backdrop, linear) {
-  const { outer, inner, rings: [ring] } = roles({ ...node, shapes: node.shapes.map(cut) }, 0.05);
+function compareButton(control, at, theirs, settled, { node, label }, rest, backdrop, linear) {
+  const { outer, inner, rings } = roles({ ...node, shapes: node.shapes.map(cut) }, 0.05);
+  const [ring] = control.rings(at, { theirs, settled, rings, box: node.box });
   const surface = outer ?? inner;
   if (!surface || !label || !rest.label) return differences.push(`${at}: no surface or label`);
   const ink = (color, shape) => color ? [...color.slice(0, 3), color[3] * shape.opacity] : [0, 0, 0, 0];
@@ -775,12 +835,11 @@ function compareButton(at, theirs, { node, label }, rest, backdrop, linear) {
   const inside = over(ink(filled.fill, filled), backdrop, linear);
   const theirInside = over(theirs.fill, backdrop);
   same(`${at} fill`, bytes(theirInside), bytes(inside), COLOR);
-  // Under a border the reference has no background, and the ring only where the
-  // fill of that moment is opaque.
-  const under = theirs.spread > 0 && theirs.fill[3] === 1;
+  // Under a border a Button of the reference has no background.
+  const under = control.under(theirs);
   const theirRing = over(theirs.ring, backdrop);
   const ourRing = over(ink(ring?.border?.color, ring), backdrop, linear);
-  same(`${at} border colour`, bytes(over(theirs.border, under ? theirRing : backdrop)),
+  same(`${at} border colour`, bytes(control.border(theirs, { under, ring: theirRing, backdrop, inside: theirInside })),
     bytes(over(outer ? ink(outer.border?.color, outer) : [0, 0, 0, 0], !inner ? inside : under ? ourRing : backdrop, linear)), COLOR);
   same(`${at} label colour`, bytes(over(theirs.label, theirInside)),
     bytes(over([...label.color.slice(0, 3), label.color[3] * label.opacity], inside, linear)), COLOR);
@@ -848,6 +907,15 @@ const PARTS = {
   'button-group-rtl': slice => segments('light', 'ar', slice),
   'button-group-dark-direct': slice => segments('dark', 'en', slice, true),
   'input-group-rtl': slice => actions('light', 'ar', slice),
+  badge: () => badges('light', BADGE_POINTER),
+  'badge-dark': () => badges('dark', BADGE_POINTER),
+  'badge-focus': () => badges('light', BADGE_KEYBOARD),
+  'badge-focus-dark': () => badges('dark', BADGE_KEYBOARD),
+  // On the canvas alone: the reference has no rule for reduced motion.
+  'badge-still': async () => {
+    await badges('light', BADGE_POINTER, { reduced: true, dom: false });
+    await badges('light', BADGE_KEYBOARD, { reduced: true, dom: false });
+  },
   // Reduced motion, the keyboard again on a page of its own.
   'button-still': async () => {
     await buttons('light', 'en', VARIANT, POINTER.slice(0, 2), { reduced: true });

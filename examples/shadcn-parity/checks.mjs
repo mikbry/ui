@@ -56,6 +56,8 @@ export const MOTION_PARTS = {
   'motion-button': ['button', 'button-link', 'button-ring-dark'],
   'motion-button-dark': ['button-dark', 'button-still'],
   'motion-button-focus': ['button-focus', 'button-focus-dark'],
+  'motion-badge': ['badge', 'badge-dark', 'badge-still'],
+  'motion-badge-focus': ['badge-focus', 'badge-focus-dark'],
   ...sliced('input-group', 3),
   ...sliced('input-group-dark', 3),
   ...sliced('input-group-rtl', 3),
@@ -181,6 +183,8 @@ export const CHECKS = [
   motion('motion-button', 350),
   motion('motion-button-dark', 340),
   motion('motion-button-focus', 384),
+  motion('motion-badge', 120),
+  motion('motion-badge-focus', 120),
   // The slices of the two groups, expected in the same way.
   ...Object.keys(MOTION_PARTS).filter(name => /-group.*-\d$/.test(name)).map(name => motion(name, 220)),
   check('native-select', 34),

@@ -1,4 +1,4 @@
-//! The reference's `transition-all` on a Button. The CSS paints of its state
+//! The reference's `transition-all` on a Button or a Badge. The CSS paints of a state
 //! move, and each frame composites them as a settled one does.
 
 use mikui_runtime::{AppTree, NodeId};
@@ -11,29 +11,29 @@ use crate::types::Color;
 
 /// The CSS paints of a state, before anything is composited.
 #[derive(Clone, Copy)]
-pub(super) struct Paints {
-    pub(super) fill: Color,
-    pub(super) border: Color,
-    pub(super) label: Color,
+pub(crate) struct Paints {
+    pub(crate) fill: Color,
+    pub(crate) border: Color,
+    pub(crate) label: Color,
     /// The focus or invalid ring; transparent and 0 wide without one.
-    pub(super) ring: Color,
-    pub(super) ring_width: f32,
+    pub(crate) ring: Color,
+    pub(crate) ring_width: f32,
 }
 
 /// What a frame shows. A paint is `None` where it is still.
-pub(super) struct Moved {
-    pub(super) fill: Option<Color>,
-    pub(super) border: Option<Color>,
-    pub(super) label: Option<Color>,
+pub(crate) struct Moved {
+    pub(crate) fill: Option<Color>,
+    pub(crate) border: Option<Color>,
+    pub(crate) label: Option<Color>,
     /// Whether CSS has the fill opaque in this frame.
-    pub(super) opaque: bool,
+    pub(crate) opaque: bool,
     /// The raw border, while it or the ring under it moves.
-    pub(super) border_under_ring: Option<Color>,
-    pub(super) ring: Color,
-    pub(super) ring_width: f32,
+    pub(crate) border_under_ring: Option<Color>,
+    pub(crate) ring: Color,
+    pub(crate) ring_width: f32,
 }
 
-fn timing(link: bool) -> &'static Transition {
+pub(crate) fn timing(link: bool) -> &'static Transition {
     if link {
         &button_link::ROOT_TRANSITION
     } else {
@@ -48,14 +48,13 @@ fn channel(tree: &AppTree, node: NodeId, part: &'static str, property: &'static 
 }
 
 /// Ask for every paint.
-pub(super) fn paints(
+pub(crate) fn paints(
     motion: &mut Transitions,
     tree: &AppTree,
     node: NodeId,
-    link: bool,
+    timing: &Transition,
     wanted: Paints,
 ) -> Moved {
-    let timing = timing(link);
     let mut color = |part, property, target: Color| {
         let found = motion.color(channel(tree, node, part, property), target, timing);
         (found, (found != target).then_some(found))

@@ -95,7 +95,8 @@
 //! can read state that lives outside the tree entirely (scroll offset,
 //! the pointer, the toast queue, wall-clock-driven animation) — see
 //! `crate::bridge::WgpuRenderable` — so their output is not a pure function
-//! of `subtree_revision` and must never be treated as cacheable.
+//! of `subtree_revision` and must never be treated as cacheable. The one
+//! exception is the built-in measured Badge without a spinner.
 //!
 //! The cache key also requires the entry's final [`crate::types::Rect`] (as
 //! [`mikui_layout::compute_layout`] computed it this call) and inherited
@@ -150,7 +151,7 @@ use crate::types::{
 
 mod avatar;
 mod button_group;
-mod button_motion;
+pub(crate) mod button_motion;
 mod calendar;
 mod card_surface;
 mod context_surface;
@@ -900,7 +901,9 @@ struct CacheEntry {
 /// hover of a node inside it (the field card, the attachment card) is one of
 /// those ancestors. A paint must not read the hover of a node it does not
 /// contain, unless it is outside the cache (the automatic tooltip) or in a
-/// `Custom` subtree, which is never cached.
+/// `Custom` subtree, which is never cached, the built-in measured Badge
+/// apart. That Badge also reads the registry's passive hover, whose changes
+/// evict the same way, as those of `WalkOptions::focused_node` do.
 #[derive(Default)]
 pub struct WalkCache {
     entries: HashMap<NodeId, CacheEntry>,
@@ -914,6 +917,9 @@ pub struct WalkCache {
     last_highlighted_node: Option<NodeId>,
     last_hovered_node: Option<NodeId>,
     last_hovered_rows: Vec<NodeId>,
+    /// The box hovered without a hit, which may be another node than the above.
+    last_passive_node: Option<NodeId>,
+    last_focused_node: Option<NodeId>,
     /// The triggers of the popovers that were open.
     last_popovers: Vec<NodeId>,
     /// A walk of this app has captured a snapshot, so every entry it makes
@@ -976,19 +982,32 @@ impl WalkCache {
         }
     }
 
-    /// Evict what a hover change can repaint: the entries of the node that
-    /// lost the pointer, of the one that gained it, and of their ancestors.
-    fn evict_hovered(&mut self, tree: &AppTree, hovered: Option<NodeId>) {
-        if self.last_hovered_node == hovered {
-            return;
-        }
-        for start in [self.last_hovered_node, hovered].into_iter().flatten() {
-            self.evict_path(tree, start);
+    /// Evict what a change of hover or focus can repaint: the entries of the
+    /// node that lost it, of the one that gained it, and of their ancestors.
+    fn evict_pointed(
+        &mut self,
+        tree: &AppTree,
+        hovered: Option<NodeId>,
+        passive: Option<NodeId>,
+        focused: Option<NodeId>,
+    ) {
+        for (last, now) in [
+            (self.last_hovered_node, hovered),
+            (self.last_passive_node, passive),
+            (self.last_focused_node, focused),
+        ] {
+            if last != now {
+                for start in [last, now].into_iter().flatten() {
+                    self.evict_path(tree, start);
+                }
+            }
         }
         self.last_hovered_node = hovered;
+        self.last_passive_node = passive;
+        self.last_focused_node = focused;
     }
 
-    /// As [`Self::evict_hovered`], for the rows under the pointer.
+    /// As [`Self::evict_pointed`], for the rows under the pointer.
     fn evict_rows(&mut self, tree: &AppTree, hovered: &[NodeId]) {
         if self.last_hovered_rows == hovered {
             return;
@@ -1887,7 +1906,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 FontWeight::Medium,
             );
             return Measured::new(
-                (measured.size.width + badge::chrome_width(&details)).ceil(),
+                measured.size.width + badge::chrome_width(&details),
                 recipe.height as f32,
             );
         }
@@ -4624,7 +4643,8 @@ fn walk_app_tree_inner_with_snapshot(
             highlighted_node,
         );
         cache.prune_removed(tree);
-        cache.evict_hovered(tree, options.hovered_node);
+        let passive = registry.passive.borrow().hovered;
+        cache.evict_pointed(tree, options.hovered_node, passive, focused_node);
         cache.evict_rows(tree, &registry.hovered_rows.borrow());
         cache.evict_popovers(tree, popovers, registry.host_expanded.get());
         #[cfg(test)]
@@ -5170,6 +5190,8 @@ fn walk_app_tree_inner_with_snapshot(
         );
     }
 
+    registry.passive.borrow_mut().take(&mut hit_tests, &layouts);
+
     // A modal drops the hits of what it covers.
     let caret_rect = registry
         .editor
@@ -5365,7 +5387,8 @@ fn walk_children(
 /// no registry dispatch.
 ///
 /// On a miss, this calls through to [`walk_node`] and, provided the walk
-/// touched no `NodeKind::Custom` node anywhere inside it and asked for no
+/// touched no `NodeKind::Custom` node anywhere inside it (the built-in
+/// measured Badge apart) and asked for no
 /// transition value that is moving or not replayable, captures the
 /// newly-appended primitives/hits/layouts into a fresh cache entry so the
 /// *next* frame can hit.
@@ -5540,12 +5563,7 @@ fn walk_node(
     // A marked group over a flat backdrop takes the colours CSS gives it.
     // Fading each shape blends in the target's space and shows what lies under.
     let opacity = transform.opacity;
-    let grouped = opacity > 0.
-        && opacity < 1.
-        && ctx.current_background.a >= 1.
-        && tree
-            .presentation::<mikui_runtime::view_geometry::GroupOpacity>(node.id)
-            .is_some();
+    let grouped = crate::fade::dims_as_group(tree, node.id, opacity, ctx.current_background);
     let backdrop = ctx.current_background;
     let mut faded = transform;
     if grouped {
@@ -5964,16 +5982,27 @@ fn walk_node_dispatch(
             // Custom renderers may read state that lives outside the tree
             // (#229 — see the module docs): poison this subtree for caching
             // purposes regardless of what it does with its children below.
+            // The built-in measured Badge draws from what a cache entry is
+            // keyed and evicted for; a spinner has to be asked for each walk.
+            let replayed = type_name == "badge"
+                && props["nova"] == true
+                && ctx.registry.badge_replayed
+                && crate::components::badge_nova::details(props)
+                    .loading
+                    .is_none();
             #[cfg(not(test))]
             {
-                stats.saw_custom = true;
+                stats.saw_custom |= !replayed;
             }
             #[cfg(test)]
             {
                 // Only the closed diagnostic fixture installs the actual
                 // stateless SeparatorRenderer and enables this per-cache
                 // switch. Never infer production purity from a type name.
-                if !(stats.probe_separator && type_name == "separator" && node.children.is_empty())
+                if !(replayed
+                    || stats.probe_separator
+                        && type_name == "separator"
+                        && node.children.is_empty())
                 {
                     stats.saw_custom = true;
                 }
@@ -9743,7 +9772,13 @@ fn render_button(
             (wanted.ring, wanted.ring_width) = (ring, ring_width);
         }
         let mut motion = ctx.registry.transitions.borrow_mut();
-        let shown = button_motion::paints(&mut motion, ctx.tree, node.id, link, wanted);
+        let shown = button_motion::paints(
+            &mut motion,
+            ctx.tree,
+            node.id,
+            button_motion::timing(link),
+            wanted,
+        );
         shift = button_motion::press(&mut motion, ctx.tree, node.id, link, press);
         let (under, space) = (ctx.current_background, ctx.blend_space);
         let dim = |color: Color| {

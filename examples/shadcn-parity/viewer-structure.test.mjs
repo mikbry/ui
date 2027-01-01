@@ -251,6 +251,34 @@ test('a text moved by half a pixel has the same ink, and weight 500 has more tha
   }
 });
 
+// A Badge on a page that has the colour of its text, as "Default" in light.
+function badgeSide(top, textHeight, glyph = [255, 255, 255]) {
+  const width = 80, height = 40;
+  const data = Buffer.alloc(width * height * 3, 255);
+  const fill = (x0, y0, x1, y1, colour) => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) data.set(colour, (y * width + x) * 3);
+  };
+  fill(4, 8, 76, 28, [23, 23, 23]);
+  for (let x = 16; x < 64; x += 6) fill(x, 14, x + 3, 22, glyph);
+  const text = { text: 'Badge', x: 14, y: top, width: 52, height: textHeight, size: 12, weight: 500, color: [255, 255, 255, 1], ground: [23, 23, 23] };
+  const badge = { kind: 'badge', slot: 'badge', label: 'Badge', x: 4, y: 8, width: 72, height: 20, border: { width: 0, color: null } };
+  return {
+    read: { rows: [{ id: 'badge', x: 0, y: 0, width, height }], texts: [text], controls: [badge] },
+    picture: { image: { width, height, channels: 3, data }, origin: { x: 0, y: 0 } },
+  };
+}
+
+test('ink is measured on the surface of the text, in the same rows of both panes', () => {
+  // Line boxes of 16 and 15 px: about the reference's, the window takes a row of the page.
+  const reference = badgeSide(10.5, 16), pane = badgeSide(10.5, 15);
+  assert.deepEqual(inkOfPair(reference, pane, 1), { findings: [], words: [], notCompared: [] });
+});
+
+test('a text on such a surface that is lighter is still found', () => {
+  const found = inkOfPair(badgeSide(10.5, 16), badgeSide(10.5, 15, [185, 185, 185]), 1);
+  assert.deepEqual(found.words, ['text "Badge" at 1x is lighter: 70 % of the reference\'s ink']);
+});
+
 // ---- the edges of parts ----
 
 const edgesOfPair = (a, b, scale) => {

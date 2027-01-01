@@ -4,7 +4,7 @@
 // reported as not compared, never as equal.
 import { THRESHOLDS } from './viewer-diff.mjs';
 import { compareEdge, EDGE_SAME, edgeOf, ROUGH_SAME } from './viewer-edge.mjs';
-import { INK_LEAST, INK_SAME, inkOf } from './viewer-ink.mjs';
+import { INK_LEAST, INK_SAME, inkOf, inkRows } from './viewer-ink.mjs';
 import { apart, COLOUR_SAME, COLOUR_SMALL, colourWords, compareSurface } from './viewer-surface.mjs';
 import { centre, contains } from './viewer-pairing.mjs';
 import { describeFinding, NOBODY } from './viewer-verdicts.mjs';
@@ -882,19 +882,42 @@ const INK = 'ink';
 // A text that is joined from pieces has one style only where all of them have it.
 const oneStyle = t => (t.parts ?? []).every(p => p.size === t.size && p.weight === t.weight && String(p.color) === String(t.color));
 
+// The boxes of a read that paint something.
+const paintedBoxes = read => [...read.controls.filter(c => !c.bare), ...(read.unnamed ?? [])];
+const holdsText = (box, t) => box.x - 0.5 <= t.x && box.x + box.width + 0.5 >= t.x + t.width && box.y <= cy(t) && box.y + box.height >= cy(t);
+const smallestAround = (boxes, t) => boxes.filter(box => holdsText(box, t)).sort((a, b) => a.width * a.height - b.width * b.height)[0];
+
+/**
+ * The surface of each of two paired texts, as `inkRows` takes them; null where
+ * the reference's text stands on no painted box. The pane's is its box of that
+ * height around its text. Where it states none, as a canvas does of a card, it
+ * lies about the text as the reference's does.
+ */
+function surfacesOf([a, b], [had, has]) {
+  const box = smallestAround(had, a);
+  if (!box) return null;
+  // A canvas states no border: the reference's says what lies inside.
+  const [top, , bottom] = box.border && box.border !== 'unseen' && box.border !== 'ring' ? edgesOf(box.border).map(edge => edge.width) : [0, 0, 0];
+  const other = smallestAround(has.filter(own => Math.abs(own.height - box.height) <= 1), b);
+  const y = other ? other.y : box.y + cy(b) - cy(a);
+  return [[box.y, box.height], [y, other?.height ?? box.height]].map(([y, height]) => ({ y: y + top, height: height - top - bottom }));
+}
+
 /**
  * Of pairs of texts that are equal in words and style: those that the pane draws
  * lighter, and heavier, than the reference, each as one finding of the example.
  */
-function compareInk(pairs, { scale, images: [had, has] }, canvas, add, notCompared) {
+function compareInk(pairs, boxes, { scale, images: [had, has] }, canvas, add, notCompared) {
   const found = { lighter: [], heavier: [] };
   for (const [a, b] of pairs) {
     // The capture of the canvas does not have what the page draws over it.
     const over = canvas && !b.block?.startsWith('canvas ');
     const height = Math.max(a.height, b.height);
-    const expected = inkOf(had.image, scale, had.origin, a, a.ground, height);
+    const surfaces = surfacesOf([a, b], boxes);
+    const rows = surfaces && inkRows(scale, [had.origin, has.origin], [a, b], height, surfaces);
+    const expected = inkOf(had.image, scale, had.origin, a, a.ground, height, rows?.[0]);
     const actual = over ? { reason: 'the text is drawn by the page over the canvas' }
-      : inkOf(has.image, scale, has.origin, b, b.ground === undefined ? a.ground : b.ground, height);
+      : inkOf(has.image, scale, has.origin, b, b.ground === undefined ? a.ground : b.ground, height, rows?.[1]);
     const reason = expected.reason ?? actual.reason ?? (expected.ink < INK_LEAST ? 'too little of the text to measure' : null);
     if (reason) notCompared(`ink: ${reason}`);
     else if (Math.abs(actual.ink / expected.ink - 1) > INK_SAME) found[actual.ink < expected.ink ? 'lighter' : 'heavier'].push({ text: a.text, expected: expected.ink, actual: actual.ink });
@@ -1158,7 +1181,7 @@ export function compareStructure(reference, read, ink = null, shown = null) {
   }
   if (ink && !ink.only) compareRows(reference, pane, found.pairs, ink, add, notCompared);
   if (ink) {
-    compareInk(inked, ink, pane.canvas, add, notCompared);
+    compareInk(inked, [reference, pane].map(paintedBoxes), ink, pane.canvas, add, notCompared);
     compareEdges(edged, ink, pane.canvas, add, notCompared);
   }
   // At 2x the colours are those of 1x.
