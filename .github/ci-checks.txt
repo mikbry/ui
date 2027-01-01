@@ -261,6 +261,8 @@ run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::declared_transform_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::device
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --test scrollbars_canvas
+run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --test tabs_keys_canvas --test tabs_panel_focus_canvas --test view_focus_canvas
+run wasm32-browser-tests: crates/web/tests/run_view_focus.sh
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- switch_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- render::scroll_area::browser_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- long_press::tests
@@ -280,10 +282,10 @@ run shadcn-parity-measured: for spec in */*.spec.json; do
 run shadcn-parity-measured: system="${spec%/*}"
 run shadcn-parity-measured: component="$(basename "$spec" .spec.json)"
 run shadcn-parity-measured: case "$component" in
-run shadcn-parity-measured: select-list) part=1 ;;
-run shadcn-parity-measured: slider | switch) part=2 ;;
-run shadcn-parity-measured: select-motion) part=3 ;;
-run shadcn-parity-measured: select-trigger) part=4 ;;
+run shadcn-parity-measured: select-list | slider) part=1 ;;
+run shadcn-parity-measured: select-trigger | tabs-icon) part=2 ;;
+run shadcn-parity-measured: choice-card | switch | tabs) part=3 ;;
+run shadcn-parity-measured: tabs-trigger) part=4 ;;
 run shadcn-parity-measured: *) part=5 ;;
 run shadcn-parity-measured: esac
 run shadcn-parity-measured: [ "$part" = "${{ matrix.part }}" ] || continue
@@ -536,6 +538,7 @@ check skeleton: node verify-skeleton.mjs [webgpu]
 check slider: node verify-slider.mjs [webgpu]
 check slider-behaviour: node verify-slider-behaviour.mjs dom [webgpu]
 check slider-behaviour-canvas: node verify-slider-behaviour.mjs canvas [webgpu]
+check tabs-behaviour: node verify-tabs-behaviour.mjs dom [webgpu]
 check switch: node verify-switch.mjs [webgpu]
 check spinner: node verify-spinner.mjs [webgpu]
 check checkbox-measure: node measure-checkbox.mjs [checkbox]

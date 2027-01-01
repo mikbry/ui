@@ -1168,6 +1168,17 @@ jobs:
         env:
           WASM_BINDGEN_TEST_WEBDRIVER_JSON: webdriver-canvas.json
         run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --test scrollbars_canvas
+      # These draw too.
+      - name: Run the canvas Tabs and view focus tests
+        env:
+          WASM_BINDGEN_TEST_WEBDRIVER_JSON: webdriver-canvas.json
+          WASM_BINDGEN_TEST_TIMEOUT: '180'
+        run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --test tabs_keys_canvas --test tabs_panel_focus_canvas --test view_focus_canvas
+      # The browser's own mouse, touch and keys, in the DOM and in the canvas.
+      - name: Run the view focus script with real input
+        env:
+          CHROME_EXTRA_ARGS: --disable-dev-shm-usage --use-webgpu-adapter=swiftshader --use-angle=swiftshader
+        run: crates/web/tests/run_view_focus.sh
       # The tests inside the library skip under Node unless asked for a browser.
       - name: Run the Switch tests inside the library in the browser
         env:
@@ -1319,10 +1330,10 @@ jobs:
             component="$(basename "$spec" .spec.json)"
             # A spec that is not named here is measured in part 5.
             case "$component" in
-              select-list) part=1 ;;
-              slider | switch) part=2 ;;
-              select-motion) part=3 ;;
-              select-trigger) part=4 ;;
+              select-list | slider) part=1 ;;
+              select-trigger | tabs-icon) part=2 ;;
+              choice-card | switch | tabs) part=3 ;;
+              tabs-trigger) part=4 ;;
               *) part=5 ;;
             esac
             [ "$part" = "${{ matrix.part }}" ] || continue
