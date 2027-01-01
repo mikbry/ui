@@ -125,7 +125,7 @@ use mikui_vector::SlugBlobCache;
 // native-only `Renderer` (`LaneDraw::Slug`, `LaneDraw::Glyphs`, `draw_pass_segment`'s `slug_adapter`
 // parameter), so they stay `not(wasm32)`-gated alongside it.
 #[cfg(feature = "slug")]
-use mikui_wgpu::{
+use mikui_vector::{
     PathPaint, PlacedSlugGlyph, PlacedStroke as AdapterPlacedStroke,
     PlacedVectorPath as AdapterPlacedVectorPath,
 };
@@ -3812,7 +3812,7 @@ pub(crate) const MIN_VISIBLE_SCALE_PX_PER_UNIT: f32 = 1e-4;
 #[cfg(feature = "slug")]
 type VectorPathDraw<'a> = (
     &'a crate::types::PlacedVectorPath,
-    Option<(&'a mikui_wgpu::VectorPath, crate::types::Color)>,
+    Option<(&'a mikui_vector::VectorPath, crate::types::Color)>,
 );
 
 /// Collect vector path draws in scene order, retaining the shared placement
@@ -3849,7 +3849,7 @@ fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<VectorPathDraw<'_>
 /// through unchanged to [`AdapterPlacedStroke`] — no local reinterpretation of
 /// stroke units; `width_px` is already in the path's own unit space, scaled
 /// to screen pixels by `scale_px_per_unit` downstream exactly as the fill
-/// geometry is (see `mikui_wgpu::PlacedStroke`'s own docs). An item
+/// geometry is (see `mikui_vector::PlacedStroke`'s own docs). An item
 /// with neither `fill_color` nor `stroke` set paints nothing and contributes
 /// no paint to the result (checked here, not deferred to
 /// `encode_fill`/`encode_stroke`, though those would also skip it).
@@ -5103,7 +5103,7 @@ mod tests {
     #[test]
     fn scene_slug_glyphs_collects_only_slug_primitives_in_order() {
         use mikui_vector::Vec2;
-        use mikui_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use mikui_vector::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 
         let make = |color: [f32; 4]| PlacedSlugGlyph {
@@ -5161,7 +5161,7 @@ mod tests {
         // *after* linearization (alpha itself is never gamma-encoded, so
         // there is nothing to linearize about it).
         use mikui_vector::Vec2;
-        use mikui_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use mikui_vector::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 
         let glyph = PlacedSlugGlyph {
@@ -5207,7 +5207,7 @@ mod tests {
 
     #[cfg(feature = "slug")]
     fn test_vector_path(fill_color: f32) -> crate::PlacedVectorPath {
-        use mikui_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
+        use mikui_vector::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
         use std::sync::Arc;
 
         crate::PlacedVectorPath {
@@ -5255,7 +5255,7 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn vector_path_paints_orders_fill_before_stroke_per_primitive_and_linearizes_color() {
-        use mikui_wgpu::{LineCap, LineJoin, Stroke};
+        use mikui_vector::{LineCap, LineJoin, Stroke};
 
         // Primitive A carries both a fill and a stroke; primitive B is
         // fill-only. The ordered output must be [A.fill, A.stroke, B.fill] —
@@ -5325,7 +5325,7 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn vector_path_paints_opacity_multiplies_fill_and_stroke_alpha() {
-        use mikui_wgpu::{LineCap, LineJoin, Stroke};
+        use mikui_vector::{LineCap, LineJoin, Stroke};
 
         let fill_and_stroke = crate::PlacedVectorPath {
             stroke: Some(Stroke {
@@ -5482,7 +5482,7 @@ mod tests {
         // above, for the Slug *text* lane — the review's other named repro
         // ("Slug text itself stays untransformed too").
         use mikui_vector::Vec2;
-        use mikui_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use mikui_vector::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 
         let glyph = PlacedSlugGlyph {
@@ -5565,7 +5565,7 @@ mod tests {
     #[test]
     fn scene_slug_glyphs_skips_a_glyph_whose_combined_scale_collapses_to_zero() {
         use mikui_vector::Vec2;
-        use mikui_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use mikui_vector::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 
         let glyph = PlacedSlugGlyph {

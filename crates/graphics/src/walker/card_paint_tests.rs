@@ -231,11 +231,11 @@ fn assert_surface(case: &str, primitives: &[Primitive], rect: Rect, fill: Color,
 }
 
 #[cfg(feature = "slug")]
-fn starts(path: &mikui_wgpu::VectorPath) -> Vec<(f32, f32)> {
+fn starts(path: &mikui_vector::VectorPath) -> Vec<(f32, f32)> {
     path.commands
         .iter()
         .filter_map(|command| match command {
-            mikui_wgpu::PathCommand::MoveTo(point) => Some((point.x, point.y)),
+            mikui_vector::PathCommand::MoveTo(point) => Some((point.x, point.y)),
             _ => None,
         })
         .collect()

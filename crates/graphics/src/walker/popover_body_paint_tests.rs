@@ -151,7 +151,7 @@ fn assert_surface(
     border: Color,
     width: f32,
 ) {
-    use mikui_wgpu::PathCommand;
+    use mikui_vector::PathCommand;
 
     let [Primitive::VectorPath(under), Primitive::VectorPath(line), Primitive::Text(_), ..] =
         primitives
@@ -171,7 +171,7 @@ fn assert_surface(
         );
     }
     // Each contour starts where its top corner arc ends.
-    let starts = |path: &mikui_wgpu::VectorPath| {
+    let starts = |path: &mikui_vector::VectorPath| {
         path.commands
             .iter()
             .filter_map(|command| match command {
