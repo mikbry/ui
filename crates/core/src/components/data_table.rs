@@ -80,9 +80,7 @@ impl DataTableView {
                 .class(data_table().controls)
                 .child(query)
                 .child(columns),
-            table: Table::new()
-                .class(data_table().table)
-                .header(header.padded()),
+            table: Table::new().class(data_table().table).header(header),
             source: Vec::new(),
             controller,
             summary: "{selected} of {total} row(s) selected.".into(),
@@ -110,7 +108,7 @@ impl DataTableView {
             return self;
         }
         self.source.push((identity, key.into()));
-        self.table = self.table.row(row.padded());
+        self.table = self.table.row(row);
         self
     }
 }

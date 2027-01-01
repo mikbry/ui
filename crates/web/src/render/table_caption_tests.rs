@@ -25,7 +25,7 @@ fn texts_and_controls_of_a_table_are_updated_in_place() {
     let table = || {
         Table::new().row(
             TableRow::new()
-                .cell(TableCell::text("cell"))
+                .cell(TableCell::text("cell").class("flex-1"))
                 .cell(TableCell::new().child(Button::new("button"))),
         )
     };

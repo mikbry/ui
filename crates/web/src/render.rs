@@ -80,6 +80,9 @@ mod switch_tests;
 #[cfg(all(test, target_arch = "wasm32"))]
 #[path = "render/table_caption_tests.rs"]
 mod table_caption_tests;
+#[cfg(all(test, target_arch = "wasm32"))]
+#[path = "render/table_layout_tests.rs"]
+mod table_layout_tests;
 mod toggle_group;
 mod view_geometry;
 mod view_input;
@@ -1014,42 +1017,7 @@ fn render_node(
                     el.append_child(&child)?;
                 }
             }
-            // #274 review round 8: "Route column width distribution for
-            // ALL backends through the shared layout engine (F1)... where
-            // the browser's native table algorithm is used on Web, make
-            // the DOM use the same computed widths (explicit col
-            // widths)". #274 review round 9 found three further gaps in
-            // this round-8 fix, all closed by `apply_table_plan`: (1)
-            // `styles.css`'s `.table` rule leaves the table's own width at
-            // `100%`, so CSS2.2's fixed-table-layout algorithm (§17.5.2.1,
-            // <https://www.w3.org/TR/CSS22/tables.html#fixed-table-layout>)
-            // redistributes whatever space is left over (the table's own
-            // used width minus the `<colgroup>`'s widths) proportionally
-            // across every column — silently overriding these very widths
-            // whenever the table's box is wider than their sum (reproduced:
-            // a 400px container with 40px/80px columns kept redistributing
-            // to larger, proportional ones). `apply_table_plan` pins the
-            // table's own inline `width` to the exact sum of its columns,
-            // leaving nothing for that algorithm to redistribute. (2) a
-            // `hidden`/responsive `TableSection`/`TableRow`/`TableCell`
-            // (round 8 recorded this as a known, not-yet-exercised
-            // limitation, now a real finding) is still emitted into the
-            // DOM — `table_column_pixel_widths` excludes it from the
-            // column plan the same way every other F1 computation's
-            // `visible_children` does, which used to leave the `<colgroup>`
-            // one column short of the row's real `<td>` count, shifting
-            // every later column's width one to the left. `apply_table_
-            // plan` sets `display: none` on exactly the section/row/cell
-            // elements F1 itself excludes — a `display: none` element
-            // contributes no column to the browser's own table-layout
-            // algorithm either, so the two can't desync. (3) none of this
-            // re-ran when the table's own available width changed
-            // (`render_tree` is only ever called once, at mount, and even
-            // that one call had no notion of this table's real container
-            // at all — see `apply_table_plan`'s own doc for the adversarial
-            // follow-up that found and fixed that). [`observe_table_resize`]
-            // installs the correction mechanism: see its own doc for why
-            // it watches this table's *parent*, not the table itself.
+            // The browser lays out the columns, unless `needs_column_plan`.
             apply_table_plan(tree, id, &el, document, owner)?;
             tables.push((id, el.clone()));
             el
@@ -1794,28 +1762,40 @@ pub(crate) fn set_col_span(cell: &mikui_runtime::Node, el: &Element) -> Result<(
     }
 }
 
-/// Recomputes and reapplies `table_id`'s F1 column plan against the
-/// *current* `tree` and `table_el`'s current real available width (its
-/// parent's `client_width`, falling back to [`viewport_width_px`] only
-/// before this table has a parent at all — see the "available width"
-/// local variable's own doc, below, for why) — see the `NodeKind::Table`
-/// arm's own doc comment (above, in [`render_node`]) for why this exists
-/// and what each of its three jobs fixes (#274 review round 9). Called
-/// once, right after `table_el`'s section/row/cell children are all
-/// appended, and again from [`observe_table_resize`]'s `ResizeObserver`.
+/// On a `<table>` whose columns this module sizes. The sheet hangs the fixed
+/// layout and the clip on it.
+const COLUMN_PLAN_ATTRIBUTE: &str = "data-mikui-columns";
+
+/// Whether a visible cell asks for what a browser cannot do by itself: a
+/// `flex-1` or `max-w-*` column. The layout crate decides the same way.
+fn needs_column_plan(tree: &AppTree, table_id: NodeId, viewport_width: f32) -> bool {
+    let visible = |id: &&NodeId| {
+        tree.get(**id)
+            .is_some_and(|node| !tree.is_node_hidden_at(node, viewport_width))
+    };
+    let children = |id: NodeId| tree.get(id).into_iter().flat_map(|node| &node.children);
+    children(table_id)
+        .filter(visible)
+        .filter(|&&id| !is_table_caption(tree, id))
+        .flat_map(|&section| children(section).filter(visible))
+        .flat_map(|&row| children(row).filter(visible))
+        .filter_map(|&cell| tree.get(cell))
+        .any(|cell| {
+            cell.resolved.flex_grow || mikui_layout::flex::max_width_px(&cell.resolved).is_some()
+        })
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+thread_local! {
+    static COLUMN_MEASUREMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Brings `table_el` up to date with `tree`: its caption, what is hidden, the
+/// column spans and, where [`needs_column_plan`], the column widths. Runs at
+/// mount, on a retained view's update and from [`observe_table_resize`].
 ///
-/// A caption added or removed since the last call is rendered or dropped here.
-///
-/// `table_el` must already have every section/row/cell child appended —
-/// this zips the tree's own structure against `table_el`'s live DOM
-/// children *positionally* (`element_children`), not by any `NodeId`-to-
-/// `Element` lookup, which only works because `render_node`'s own
-/// recursive construction makes the two match: one DOM element per
-/// section/row/cell node, in the same order (the caption and the
-/// `<colgroup>` aside, see [`table_sections`]), always emitted
-/// regardless of visibility (visibility is expressed as `display: none`
-/// here, never by omitting the element) — so that correspondence survives
-/// every later call of this same function unchanged.
+/// The tree and the DOM are zipped by position (see [`table_sections`]), so
+/// every section, row and cell has an element, hidden ones included.
 fn apply_table_plan(
     tree: &AppTree,
     table_id: NodeId,
@@ -1826,47 +1806,11 @@ fn apply_table_plan(
     let Some(table_node) = tree.get(table_id) else {
         return Ok(());
     };
-    // #274 review round 10 found that review round 9's own fix (using
-    // the table's real parent `client_width` here in place of the
-    // browser window's width) was itself wrong, in two ways that share
-    // one root cause: this value's two jobs — breakpoint (`hidden`/
-    // `md:*`) resolution, and the "available width" fed to the
-    // whole-tree `compute_layout` run inside `table_column_pixel_widths`
-    // — need *different* inputs, not one shared one.
-    //
-    // Breakpoints are real CSS media queries (`md:` is Tailwind's own
-    // `@media (min-width: 768px)`), always resolved against the
-    // *viewport*, never a local container — reproduced directly: a
-    // `hidden md:block` cell inside a container narrower than 768px
-    // stayed hidden even on a 1024px-wide page, exactly backwards from
-    // what a real `@media` rule would do. `viewport_width` below is
-    // restored to always being the real window width for this reason.
-    //
-    // Sizing is different: `table_column_pixel_widths` resolves the
-    // table's own box width by walking the *whole tree* from its root
-    // with `compute_layout`, picking up every tree-internal ancestor's
-    // own padding/`w-*`/`max-w-*` class along the way (the only way to
-    // do that before this table is ever attached to the real DOM, when
-    // there is nothing yet to measure). An earlier version of this round
-    // substituted the table's own real DOM *parent*'s `client_width` in
-    // as if it were that *whole tree's* own root budget — wrong whenever
-    // that parent is itself inside the tree (not the tree's own outer
-    // boundary), because a tree-internal ancestor's padding/`max-width`
-    // class would then get applied twice: once by the real DOM producing
-    // that measurement, and again by `compute_layout`'s own walk from
-    // the root (reproduced: two `flex-1` cells inside a `px-8`-padded
-    // 400px outer container and an unpadded inner wrapper settled on
-    // 136px columns, not the correct ~168px — `336 - 64` from applying
-    // `px-8` twice). [`mikui_root_available_width_px`] instead measures
-    // at the whole *tree's* own outer boundary (the `render_tree`
-    // wrapper's real DOM parent, stamped `data-mikui-root` — see that
-    // function's own doc) — the one thing the tree genuinely cannot see
-    // itself — so `compute_layout`'s walk still resolves every
-    // tree-internal ancestor exactly once, same as the pre-attachment
-    // case, just against a real number instead of a guess.
+    // Breakpoints follow the viewport, as media queries do. Sizing starts from
+    // the width around the whole tree, so that `compute_layout` applies each
+    // ancestor's padding and `max-w-*` once.
     let window = document.default_view();
     let viewport_width = viewport_width_px(window.as_ref());
-    let root_width = mikui_root_available_width_px(table_el, window.as_ref());
 
     let mut caption_el = table_el.query_selector(":scope > caption")?;
     let caption = table_node
@@ -1925,31 +1869,21 @@ fn apply_table_plan(
         }
     }
 
-    // Rebuilt wholesale rather than having each `<col>`'s own width
-    // updated in place — the column *count* itself can change between
-    // calls (a responsive cell crossing its breakpoint changes how many
-    // columns `table_column_pixel_widths` reports), which an in-place
-    // update of a fixed-size `<col>` list can't express.
-    if let Some(existing) = table_el.query_selector(":scope > colgroup").ok().flatten() {
+    // Rebuilt each time: the number of columns follows the breakpoints.
+    if let Some(existing) = table_el.query_selector(":scope > colgroup")? {
         table_el.remove_child(&existing)?;
     }
-    let root_font_size = document
-        .document_element()
-        .and_then(|root| window.as_ref()?.get_computed_style(&root).ok().flatten())
-        .and_then(|style| style.get_property_value("font-size").ok())
-        .and_then(|size| size.trim().strip_suffix("px")?.parse::<f32>().ok())
-        .filter(|size| size.is_finite() && *size >= 0.0)
-        .unwrap_or(crate::measure::DEFAULT_ROOT_FONT_SIZE_PX);
-    let widths = crate::measure::table_column_pixel_widths_for_document(
-        tree,
-        viewport_width,
-        table_id,
-        root_width.unwrap_or(viewport_width),
-        root_font_size,
-    );
-    let table_style = table_element_style(table_el)?;
+    let widths = if needs_column_plan(tree, table_id, viewport_width) {
+        column_plan(tree, table_id, table_el, document, viewport_width)
+    } else {
+        Vec::new()
+    };
     if widths.is_empty() {
-        table_style.remove_property("width")?;
+        // Only take back a width that a plan set.
+        if table_el.has_attribute(COLUMN_PLAN_ATTRIBUTE) {
+            table_el.remove_attribute(COLUMN_PLAN_ATTRIBUTE)?;
+            table_element_style(table_el)?.remove_property("width")?;
+        }
     } else {
         let colgroup = document.create_element("colgroup")?;
         for width in &widths {
@@ -1957,24 +1891,43 @@ fn apply_table_plan(
             table_element_style(&col)?.set_property("width", &format!("{width}px"))?;
             colgroup.append_child(&col)?;
         }
-        // Must be inserted *before* any `TableSection` child — a
-        // `<colgroup>` is only a valid direct child of `<table>` in the
-        // position before `<thead>`/`<tbody>`/`<tfoot>`, and the browser
-        // silently drops it anywhere else.
+        // A browser drops a `<colgroup>` that follows a section.
         let first_section = table_sections(tree, table_id, table_el).next();
         table_el.insert_before(&colgroup, first_section.as_ref().map(|(_, el)| el.as_ref()))?;
-        // #274 review round 9: CSS2.2's fixed-table-layout algorithm
-        // (§17.5.2.1) redistributes any leftover width — the table's own
-        // used width (left at `.table`'s `width: 100%` otherwise) minus
-        // the sum of its columns' widths — proportionally across every
-        // column, silently overriding the very widths the `<colgroup>`
-        // above just set whenever the table's box is wider than their
-        // sum. Pinning the table's own width to that exact sum leaves
-        // nothing left over to redistribute.
+        // Fixed layout shares a table's spare width among its columns, so the
+        // table is exactly as wide as they are.
         let total_width: f32 = widths.iter().sum();
-        table_style.set_property("width", &format!("{total_width}px"))?;
+        table_element_style(table_el)?.set_property("width", &format!("{total_width}px"))?;
+        table_el.set_attribute(COLUMN_PLAN_ATTRIBUTE, "")?;
     }
     Ok(())
+}
+
+fn column_plan(
+    tree: &AppTree,
+    table_id: NodeId,
+    table_el: &Element,
+    document: &Document,
+    viewport_width: f32,
+) -> Vec<f32> {
+    #[cfg(all(test, target_arch = "wasm32"))]
+    COLUMN_MEASUREMENTS.with(|count| count.set(count.get() + 1));
+    let window = document.default_view();
+    let root_font_size = document
+        .document_element()
+        .and_then(|root| window.as_ref()?.get_computed_style(&root).ok().flatten())
+        .and_then(|style| style.get_property_value("font-size").ok())
+        .and_then(|size| size.trim().strip_suffix("px")?.parse::<f32>().ok())
+        .filter(|size| size.is_finite() && *size >= 0.0)
+        .unwrap_or(crate::measure::DEFAULT_ROOT_FONT_SIZE_PX);
+    let root_width = mikui_root_available_width_px(table_el, window.as_ref());
+    crate::measure::table_column_pixel_widths_for_document(
+        tree,
+        viewport_width,
+        table_id,
+        root_width.unwrap_or(viewport_width),
+        root_font_size,
+    )
 }
 
 type ResizeObserverCallback = Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>;
@@ -2347,7 +2300,7 @@ fn observe_table_resize(
                 return;
             }
 
-            // Keep watching the table for attachment and detachment. Its fixed
+            // Keep watching the table for attachment and detachment. A planned
             // width can stay constant when the available width changes, so
             // also observe its parent once it is in the document.
             let parent = table.parent_element();

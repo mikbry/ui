@@ -302,7 +302,7 @@ fn table_column_pixel_widths_matches_the_rendered_colgroup() {
     let core = CoreMikui::new().child(
         Table::new().row(
             TableRow::new()
-                .cell(TableCell::text("a long first column of text"))
+                .cell(TableCell::text("a long first column of text").class("flex-1"))
                 .cell(TableCell::text("a long second column of text")),
         ),
     );
@@ -482,8 +482,8 @@ fn rendered_cell_widths_match_f1_not_the_browsers_fixed_layout_redistribution() 
     }
 }
 
-/// Without `flex-1` or `max-w-*` the written columns share the width of the
-/// table, which fills its container.
+/// Without `flex-1` or `max-w-*` the browser shares the table's width, which
+/// fills its container, among the written columns.
 #[wasm_bindgen_test]
 async fn a_plain_table_fills_its_container_with_its_columns_in_proportion() {
     let core = CoreMikui::new().child(
@@ -497,13 +497,16 @@ async fn a_plain_table_fills_its_container_with_its_columns_in_proportion() {
     let tree_rc = Rc::new(RefCell::new(tree));
     let doc = document();
     inject_default_css(&doc);
+    let utilities = doc.create_element("style").expect("create style element");
+    utilities.set_text_content(Some(".w-10 { width: 40px } .w-20 { width: 80px }"));
+    doc.head().unwrap().append_child(&utilities).unwrap();
     let registry = WebRendererRegistry::with_defaults();
     let wrapper = {
         let tree_ref = tree_rc.borrow();
         render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
     };
     // A 400px container, wider than the 120px the two columns write: they
-    // share it in proportion, once the resize pass has seen the container.
+    // share it in proportion.
     let container = doc.create_element("div").expect("create_element");
     container
         .dyn_ref::<web_sys::HtmlElement>()
@@ -544,6 +547,8 @@ async fn a_plain_table_fills_its_container_with_its_columns_in_proportion() {
              (±2px for border-collapse rounding), got {rendered}px"
         );
     }
+    utilities.remove();
+    container.remove();
 }
 
 /// #274 review round 9: a `hidden` `TableCell` (no responsive breakpoint)
@@ -564,7 +569,11 @@ fn a_hidden_cell_is_excluded_from_both_f1s_plan_and_the_rendered_column_count() 
         Table::new().class("w-20").row(
             TableRow::new()
                 .cell(TableCell::new().class("hidden").child(Text::new("hidden")))
-                .cell(TableCell::new().class("w-20").child(Text::new("visible"))),
+                .cell(
+                    TableCell::new()
+                        .class("w-20 max-w-20")
+                        .child(Text::new("visible")),
+                ),
         ),
     );
     let (tree, _unused_registry) = core.into_parts();
@@ -587,7 +596,11 @@ fn a_hidden_cell_is_excluded_from_both_f1s_plan_and_the_rendered_column_count() 
             Table::new().class("w-20").row(
                 TableRow::new()
                     .cell(TableCell::new().class("hidden").child(Text::new("hidden")))
-                    .cell(TableCell::new().class("w-20").child(Text::new("visible"))),
+                    .cell(
+                        TableCell::new()
+                            .class("w-20 max-w-20")
+                            .child(Text::new("visible")),
+                    ),
             ),
         ),
     );
@@ -944,13 +957,17 @@ fn unstyled_table_cells_fit_a_wide_glyph_at_default_and_larger_root_font_sizes()
         .set_property("font-size", "16px")
         .expect("set initial root size");
 
+    // `max-w-*` asks for a column plan, which leaves the column at its content.
     let wrapper = render(
-        CoreMikui::new().child(Table::new().row(TableRow::new().cell(TableCell::text("W")))),
+        CoreMikui::new()
+            .child(Table::new().row(TableRow::new().cell(TableCell::text("W").class("max-w-40")))),
     );
     renderer
         .append_child(&wrapper)
         .expect("mount table in host");
     let cell = wrapper.query_selector("td").unwrap().expect("table cell");
+    let plan = wrapper.query_selector("table[data-mikui-columns] > colgroup");
+    assert!(plan.unwrap().is_some(), "the column must be a planned one");
     let text = cell.first_element_child().expect("text element");
     let text_range = doc.create_range().expect("create text range");
     text_range.select_node_contents(&text).expect("select text");
@@ -1113,7 +1130,7 @@ async fn a_cell_over_several_columns_has_a_colspan_that_follows_the_tree() {
         Table::new()
             .row(
                 TableRow::new()
-                    .cell(TableCell::text("a"))
+                    .cell(TableCell::text("a").class("flex-1"))
                     .cell(TableCell::text("b"))
                     .cell(TableCell::text("c"))
                     .cell(TableCell::text("d")),
@@ -1181,7 +1198,7 @@ async fn a_caption_leaves_the_columns_and_rows_alone() {
         Table::new()
             .row(
                 TableRow::new()
-                    .cell(TableCell::text("a"))
+                    .cell(TableCell::text("a").class("flex-1"))
                     .cell(TableCell::text("b")),
             )
             .caption("Invoices"),
@@ -1216,7 +1233,7 @@ fn a_caption_stays_first_through_every_change_of_a_mounted_table() {
     let (tree, _) = CoreMikui::new()
         .child(
             Table::new()
-                .header(TableRow::new().cell(TableCell::text("head")))
+                .header(TableRow::new().cell(TableCell::text("head").class("flex-1")))
                 .row(TableRow::new().cell(TableCell::text("body"))),
         )
         .into_parts();
@@ -1498,7 +1515,7 @@ fn a_head_and_the_footer_keep_their_type_under_classes_further_out() {
     let head = find("thead th:first-child");
     let own = find("thead th:last-child");
     assert_eq!(computed(&head, "font-weight"), "500");
-    assert_eq!(computed(&head, "text-align"), "left");
+    assert_eq!(computed(&head, "text-align"), "start");
     assert_ne!(computed(&head, "color"), "rgb(7, 8, 9)");
     assert_eq!(computed(&own, "font-weight"), "700");
     assert_eq!(computed(&own, "text-align"), "right");

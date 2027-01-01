@@ -411,11 +411,9 @@ impl TableRow {
         self
     }
 
-    /// Apply default cell padding while keeping explicit per-cell overrides.
-    pub fn padded(mut self) -> Self {
-        for cell in &mut self.cells {
-            cell.class = format!("p-2 {}", cell.class);
-        }
+    /// A cell is padded by default, so this returns the row as it is. A `p-*`
+    /// on a cell replaces its padding.
+    pub fn padded(self) -> Self {
         self
     }
 
@@ -883,5 +881,15 @@ mod tests {
         let cell = app.tree().get(row.children[0]).unwrap();
         let child = app.tree().get(cell.children[0]).unwrap();
         assert!(matches!(child.kind, NodeKind::Button(_)));
+    }
+
+    #[test]
+    fn a_padded_row_is_the_row_itself() {
+        let row = TableRow::new()
+            .cell(TableCell::new())
+            .cell(TableCell::new().class("p-4"))
+            .padded();
+        let classes: Vec<&str> = row.cells.iter().map(|cell| cell.class.as_str()).collect();
+        assert_eq!(classes, ["", "p-4"]);
     }
 }

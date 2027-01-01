@@ -224,7 +224,7 @@ async fn table_renders_with_controls_and_cancels_row_transitions_in_a_same_origi
         .child(
             Table::new().row(
                 TableRow::new()
-                    .cell(TableCell::text("Visible").class("w-20"))
+                    .cell(TableCell::text("Visible").class("w-20 max-w-20"))
                     .cell(TableCell::text("Hidden").class("hidden")),
             ),
         )
@@ -312,8 +312,8 @@ async fn table_uses_the_iframe_viewport_and_resize_events() {
         .child(
             Table::new().row(
                 TableRow::new()
-                    .cell(TableCell::text("Always visible").class("w-20"))
-                    .cell(TableCell::text("Visible below md").class("w-24 md:hidden")),
+                    .cell(TableCell::text("Always visible").class("w-20 max-w-20"))
+                    .cell(TableCell::text("Visible below md").class("w-24 max-w-24 md:hidden")),
             ),
         )
         .into_parts();

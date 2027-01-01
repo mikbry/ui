@@ -398,8 +398,8 @@
     &:where(.text-3xl) { line-height: calc(2.25 / 1.875); }
     &:where(.text-4xl) { line-height: calc(2.5 / 2.25); }
     /* A table has 14px text. Of the size classes on a table, row or cell only
-       `text-xs` changes it: the column plan measures text without a size, other
-       than plain text, at 16px, so a larger size could clip it. An app's own
+       `text-xs` changes it: a column plan measures text without a size, other
+       than plain text, at 16px, so a larger size could be clipped. An app's own
        size or line on these elements reaches all of their text by inheritance,
        so nothing inside a cell may declare one for it, except a sized container. */
     &:where(.table) { line-height: calc(1.25 / .875); }
@@ -707,16 +707,9 @@
     width: 100%;
     caption-side: bottom;
     border-collapse: collapse;
-    /* #274 review round 8: `render.rs`'s `NodeKind::Table` arm now emits
-       an explicit `<colgroup>` of F1-negotiated pixel widths ahead of
-       every row — under the default `table-layout: auto`, a `<col>`
-       width is only a *minimum*; real content still drives the final
-       layout, silently ignoring the negotiated widths. `fixed` is what
-       makes the browser actually use them, the same way setting an
-       explicit width (not just a `max-width`) is what makes a `w-*`
-       class actually bind on any other node. */
-    table-layout: fixed;
   }
+  /* Only a table with a column plan (`render.rs`) has fixed columns. */
+  :where(.table[data-mikui-columns]) { table-layout: fixed; }
 
   /* Every row's own base rule — declared before the `tbody`/`tfoot`
      overrides below so they win on equal (zero, `:where()`) specificity
@@ -746,38 +739,39 @@
     border-bottom: none;
   }
 
-  /* `overflow`/`text-overflow` (#274 review round 8): `table-layout:
-     fixed` above means a column's width is now exactly F1's negotiated
-     pixel value, not whatever its widest cell needs — combined with
-     `white-space: nowrap`, overflowing text has nowhere to wrap to, so
-     without a `hidden`/`ellipsis` backstop it would paint straight past
-     the cell's own box into its neighbor's. This also covers
-     `WebMeasure`'s own estimate coming in narrower than the real
-     rendered text would need (a heuristic measurer with no real glyph
-     metrics, not round 7's original bug, but the same class of
-     overlap failure) — truncating with an ellipsis, the same "degrade
-     sensibly, never overflow" bar every other backend's own fix for
-     this class of bug already holds to (`mikui-console`'s `fit_to_
-     width`, `mikui-layout`'s own column floor). */
   :where(.table-head) {
+    box-sizing: border-box;
     height: 2.5rem;
-    padding: 0.5rem;
-    text-align: left;
+    padding: 0 0.5rem;
+    text-align: start;
     vertical-align: middle;
     font-weight: 500;
     color: var(--foreground, oklch(0.145 0 0));
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   :where(.table-cell) {
+    box-sizing: border-box;
     padding: 0.5rem;
     vertical-align: middle;
     white-space: nowrap;
+  }
+  /* A checkbox of the cell's own, not of a table inside it. */
+  :where(.table-head:has(.checkbox):not(:has(table .checkbox)), .table-cell:has(.checkbox):not(:has(table .checkbox))) {
+    padding-inline-end: 0;
+  }
+  /* A planned column can be narrower than its text. An automatic one cannot,
+     and a clip would cut a focus ring. */
+  :where(.table[data-mikui-columns] > * > tr > :is(.table-head, .table-cell)) {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* A side, after the head's own, which wins over one further out. */
+  :where(.table.text-left, .table .text-left) { text-align: left; }
+  :where(.table.text-center, .table .text-center) { text-align: center; }
+  :where(.table.text-right, .table .text-right) { text-align: right; }
+  :where(.table.text-start, .table .text-start) { text-align: start; }
+  :where(.table.text-end, .table .text-end) { text-align: end; }
 
   /* `Image` (#196). `border-radius` on an `<img>` clips its own bitmap
      directly — no extra wrapper/overflow:hidden needed. `object-fit`
