@@ -1173,7 +1173,7 @@ jobs:
         env:
           WASM_BINDGEN_TEST_WEBDRIVER_JSON: webdriver-canvas.json
           WASM_BINDGEN_TEST_TIMEOUT: '180'
-        run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --test tabs_keys_canvas --test tabs_panel_focus_canvas --test view_focus_canvas
+        run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --test tabs_keys_canvas --test tabs_panel_focus_canvas --test view_focus_canvas --test blank_press_canvas
       # The browser's own mouse, touch and keys, in the DOM and in the canvas.
       - name: Run the view focus script with real input
         env:
