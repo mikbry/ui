@@ -451,6 +451,8 @@ pub(super) struct Kept {
     /// What the present or last surface gave.
     pub(super) transparent: bool,
     pub(super) sample_count: u32,
+    /// The colour a new frame starts from, given by whoever opens the window.
+    pub(super) first_clear: crate::types::Color,
     /// The last clear color given.
     pub(super) clear_color: Option<crate::types::Color>,
     pub(super) bounded_drawables: bool,
@@ -463,8 +465,14 @@ pub(super) struct Kept {
 
 impl Kept {
     #[cfg_attr(not(any(winit_shell, target_os = "macos")), allow(dead_code))]
-    pub(super) fn new(size: (u32, u32), scale: Scale, asked_transparent: bool) -> Self {
+    pub(super) fn new(
+        size: (u32, u32),
+        scale: Scale,
+        asked_transparent: bool,
+        first_clear: crate::types::Color,
+    ) -> Self {
         Self {
+            first_clear,
             size,
             scale,
             asked_transparent,

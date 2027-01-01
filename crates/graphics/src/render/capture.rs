@@ -62,85 +62,20 @@ use crate::types::linear_to_srgb;
 use crate::Rect;
 use crate::{Primitive, Scene};
 
-/// Render `scene` into `offscreen` and read back sRGB-encoded RGBA8 bytes
-/// (tightly packed, `width * height * 4`), ready for `png::Encoder` with no
-/// further color conversion.
-///
-/// `text_system` must be the same one the caller walked the `AppTree`
-/// against (e.g. [`crate::WgpuApp::text_system`]) — the triangle lane's
-/// bitmap-text tessellation measures and rasterizes glyphs through it, the
-/// same contract [`super::Renderer::render`] has. `slug_font_id` must
-/// likewise be the same `FontId` the caller selected on that text system
-/// (e.g. via [`crate::WgpuApp::set_slug_font_id`]), or `None` to keep every
-/// component's text on the bitmap lane; ignored entirely when this crate's
-/// `slug` feature is off.
-///
-/// Clears to the library default theme's own `surface` (#549 follow-up
-/// review: this crate's internal `default_theme_surface`, same default
-/// [`super::Renderer::new`] now uses) before either lane draws, so a
-/// capture's background matches what a real window shows underneath any
-/// themed content. Pass an explicit `clear_color` via
-/// [`capture_scene_rgba_with_slug_weights`] to match some other theme
-/// instead.
-pub fn capture_scene_rgba(
-    offscreen: &OffscreenRenderer,
-    scene: &Scene,
-    text_system: &dyn TextSystem,
-    slug_font_id: Option<mikui_text::FontId>,
-) -> Result<Vec<u8>, OffscreenError> {
-    capture_scene_rgba_with_slug_weights(
-        offscreen,
-        scene,
-        text_system,
-        slug_font_id,
-        None,
-        None,
-        None,
-    )
-}
+pub use crate::render_defaults::{capture_scene_rgba, capture_scene_rgba_with_slug_weights};
 
-/// Bold/medium-aware sibling of [`capture_scene_rgba`] (#542) — otherwise
-/// identical, but also selects [`EmbeddedRenderer::set_slug_font_bold`]/
-/// [`EmbeddedRenderer::set_slug_font_medium`] before drawing, so a captured
-/// scene whose walk resolved some runs to [`crate::types::FontWeight::Bold`]/
-/// `Medium` (e.g. a Card title's `font-semibold`, or any themed Button's
-/// always-medium label) renders through those registered faces instead of
-/// falling back to `slug_font_id`'s own regular face for just those runs
-/// the way [`capture_scene_rgba`] (bold/medium always `None`) does —
-/// [`EmbeddedRenderer::set_slug_font_bold`]/[`EmbeddedRenderer::set_slug_font_medium`]'s
-/// own doc comments spell out that same regular-face fallback.
-/// `slug_font_id`'s own doc comment on the `text_system`/registration
-/// contract applies identically to `slug_font_id_bold`/`slug_font_id_medium`.
-///
-/// `clear_color`: the sRGB color (linearized internally the same way
-/// `offscreen`'s own clear color is elsewhere) `offscreen` clears to before
-/// either lane draws, or `None` for [`capture_scene_rgba`]'s own default —
-/// the library default theme's own `tokens.surface` (#549 follow-up
-/// review: this used to fall back to this crate's unrelated, fixed,
-/// theme-independent `native_clear_color` dark literal, which — once
-/// `WgpuTheme::default()` became light — left a caller who captures
-/// default-themed content and never overrides this with near-invisible
-/// dark-on-dark text, the very bug the theme flip exists to fix). A
-/// caller capturing a scene themed with something *other* than the
-/// library default, that has no windowed/embedded "page" of its own
-/// behind it (#542 — `examples/wgpu-screenshot`'s `shadcn-parity-screenshot`
-/// binary) should still pass that active `WgpuTheme`'s own `tokens.surface`
-/// (forced opaque) here explicitly: that's the one color a real browser
-/// canvas pane's own page background and this capture can actually agree
-/// on, so idle/disabled chrome dims and composites against the same
-/// backdrop either path renders over, rather than some other theme's
-/// surface color.
-pub fn capture_scene_rgba_with_slug_weights(
+/// Draws `scene` into `offscreen` over `clear` and reads the pixels back;
+/// see [`capture_scene_rgba_with_slug_weights`], which resolves the colour.
+pub(crate) fn capture_scene_resolved(
     offscreen: &OffscreenRenderer,
     scene: &Scene,
     text_system: &dyn TextSystem,
     slug_font_id: Option<mikui_text::FontId>,
     slug_font_id_bold: Option<mikui_text::FontId>,
     slug_font_id_medium: Option<mikui_text::FontId>,
-    clear_color: Option<crate::types::Color>,
+    clear: crate::types::Color,
 ) -> Result<Vec<u8>, OffscreenError> {
     let (width, height) = offscreen.size();
-    let clear = clear_color.unwrap_or_else(super::default_theme_surface);
     let [r, g, b, a] = clear.to_linear_rgba();
     // #558 vibrancy review round 4's clear-path audit: `EmbeddedRenderer`
     // (below) draws into this same offscreen target via the same
@@ -600,7 +535,7 @@ mod tests {
             // rather than a hand-picked literal that would go stale the
             // next time the catalog's own background token changes.
             let background = texel(&pixels, 48, 32);
-            let expected = (crate::render::default_theme_surface().r * 255.0).round() as i32;
+            let expected = (crate::render_defaults::default_page_colour().r * 255.0).round() as i32;
             assert!(
                 (background[0] as i32 - expected).abs() <= 2,
                 "background red channel {} must be close to the clear color's \

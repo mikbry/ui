@@ -427,8 +427,8 @@ impl TriangleGeometry {
 pub struct EmbeddedRenderer {
     /// The [`EmbeddedColorSpace`] the host built this renderer with (#506
     /// review round 8) — exposed via [`color_space`](Self::color_space) so
-    /// a host can map it to [`crate::components::BlendSpace`] for its own
-    /// [`crate::walker::WalkOptions::blend_space`], instead of guessing
+    /// a host can map it to [`mikui_color::BlendSpace`] for its own
+    /// `WalkOptions::blend_space`, instead of guessing
     /// which space the disabled-dim bake must match.
     color_space: EmbeddedColorSpace,
     disabled_layer: Option<DisabledLayer>,
@@ -504,7 +504,7 @@ pub struct EmbeddedRenderer {
     slug_font_id_bold: Option<FontId>,
     /// #434: the medium counterpart of `slug_font_id` — the registered face
     /// a themed `Button` label (always [`crate::types::FontWeight::Medium`],
-    /// see [`WgpuTheme::button_style`](crate::theme::WgpuTheme::button_style))
+    /// see `WgpuTheme::button_style`)
     /// routes through, or `None` to fall back to `slug_font_id`'s own
     /// (regular) face. Set via [`EmbeddedRenderer::set_slug_font_medium`];
     /// `None` by default, same opt-in-only contract `slug_font_id` has.
@@ -639,8 +639,8 @@ impl EmbeddedRenderer {
 
     /// The [`EmbeddedColorSpace`] this renderer was built with (#506
     /// review round 8) — the real space its own UI pipeline blends in,
-    /// for a host to map onto [`crate::components::BlendSpace`] when
-    /// building its [`crate::walker::WalkOptions`], instead of assuming
+    /// for a host to map onto [`mikui_color::BlendSpace`] when
+    /// building its `WalkOptions`, instead of assuming
     /// one.
     pub fn color_space(&self) -> EmbeddedColorSpace {
         self.color_space
@@ -1819,7 +1819,7 @@ impl EmbeddedRenderer {
                     None,
                     None,
                 );
-                let bind_group = if opacity == crate::components::DISABLED_CSS_ALPHA_FACTOR {
+                let bind_group = if opacity == crate::scene_rules::READY_LAYER_OPACITY {
                     layer.bind_group.clone()
                 } else {
                     DisabledLayer::bind_group(device, &layer.view, &layer.pipeline, opacity)
@@ -1908,7 +1908,7 @@ impl DisabledLayer {
             device,
             &view,
             &pipeline,
-            crate::components::DISABLED_CSS_ALPHA_FACTOR,
+            crate::scene_rules::READY_LAYER_OPACITY,
         );
         Self {
             size,

@@ -109,7 +109,15 @@ fn draw_oversized(size: (u32, u32), fitted: (u32, u32)) {
     let host = offscreen(1, 1).unwrap();
     let device = host.device();
     assert_eq!(
-        ApplicationRenderer::default().fit_window(device, &Kept::new(size, Scale::any(), false)),
+        ApplicationRenderer::default().fit_window(
+            device,
+            &Kept::new(
+                size,
+                Scale::any(),
+                false,
+                crate::render_defaults::default_page_colour()
+            )
+        ),
         fitted
     );
     let fonts = fonts();
@@ -179,7 +187,12 @@ fn a_window_is_fitted_with_the_scale_it_has_now() {
     let scale = Arc::new(AtomicU32::new(1));
     let read = scale.clone();
     let now = Scale(Box::new(move || f64::from(read.load(Ordering::Relaxed))));
-    let window = Kept::new((6000, 1000), now, false);
+    let window = Kept::new(
+        (6000, 1000),
+        now,
+        false,
+        crate::render_defaults::default_page_colour(),
+    );
     let fitted = || application.fit_window(host.device(), &window);
     assert_eq!(fitted(), (4096, 683));
     scale.store(2, Ordering::Relaxed);

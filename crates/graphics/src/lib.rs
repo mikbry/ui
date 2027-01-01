@@ -121,6 +121,7 @@ pub mod drawer;
 pub mod dropdowns;
 pub mod render;
 pub mod render_command;
+mod render_defaults;
 pub mod renderer;
 mod scene_rules;
 pub mod scroll;

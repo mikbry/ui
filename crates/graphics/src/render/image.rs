@@ -1,6 +1,6 @@
 //! GPU texture-sampling pipeline for `Primitive::Image` (#196): a textured
 //! quad with a per-fragment rounded-rect SDF clip. See `image.wgsl` for the
-//! shader this wires up, and [`crate::components::image`] for the CPU-side
+//! shader this wires up, and the `image` component for the CPU-side
 //! fit/UV math that produces the [`PlacedImage`] this module draws.
 //!
 //! Unlike every other lane in [`super`], an `Image` draw needs no pass-
