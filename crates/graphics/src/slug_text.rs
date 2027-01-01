@@ -40,11 +40,12 @@ use mikui_vector::{
 use mikui_vector2d_wgpu::PlacedSlugGlyph;
 
 use crate::tessellation::map_align;
-use crate::text_smoothing;
+use crate::text_smoothing::{self, Weighing};
 use crate::types::{
     Affine2, Color, CornerRadii, ImageSource, PlacedImage, Point, Primitive, Rect, Size, Text,
     TextAlign, TextStyle,
 };
+use crate::TextSmoothing;
 
 /// One glyph within a Slug-class run whose extraction into a
 /// [`PlacedSlugGlyph`] failed — the SFNT-to-Slug bridge
@@ -529,7 +530,7 @@ pub fn expand_slug_text(
         text_system,
         cache,
         &mut (),
-        false,
+        Weighing::here(TextSmoothing::Antialiased),
     )
 }
 
@@ -560,10 +561,11 @@ pub(crate) fn expand_slug_text_in(
     text_system: &dyn TextSystem,
     cache: &mut impl GlyphBlobs,
     hidden: &mut dyn HiddenText,
-    weigh: bool,
+    weighing: Weighing,
 ) -> Vec<Primitive> {
     let mut out = Vec::with_capacity(primitives.len());
     let mut transform_stack: Vec<crate::types::ActiveTransform> = Vec::new();
+    let mut parts: Vec<TextSmoothing> = Vec::new();
     // Selectable, rich and prepared text comes laid out, a run at a time.
     let positioned = primitives.iter().filter_map(|primitive| match primitive {
         Primitive::PositionedText { run, origin, .. } => Some((&**run, *origin)),
@@ -577,10 +579,15 @@ pub(crate) fn expand_slug_text_in(
     );
     for primitive in primitives {
         hidden.see(primitive, transform_stack.last());
+        let weigh = weighing.weighs(parts.last().copied());
         match primitive {
             Primitive::PushTransform(_) | Primitive::PopTransform => {
                 crate::render::apply_transform_primitive(primitive, &mut transform_stack);
                 out.push(primitive.clone());
+            }
+            Primitive::PushTextSmoothing(part) => parts.push(*part),
+            Primitive::PopTextSmoothing => {
+                parts.pop();
             }
             Primitive::Text(text) => {
                 let still = transform_stack.is_empty();

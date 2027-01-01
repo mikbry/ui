@@ -466,6 +466,9 @@ pub(crate) fn tessellate_primitives_with_scale(
             // triangles — same "own dedicated GPU pass" shape as
             // `Backdrop` above.
             Primitive::Image(_) => {}
+            // For the text expansion, which takes them out; a scene without
+            // a Slug font still holds them.
+            Primitive::PushTextSmoothing(_) | Primitive::PopTextSmoothing => {}
             // Already handled above, before this match, so the `continue`
             // there always fires first.
             Primitive::PushClip(_)

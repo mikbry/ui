@@ -30,7 +30,11 @@ pub(crate) fn ring_crossings(painted: &[Primitive], ring: Quad, color: Color) ->
             Primitive::Quad(quad) => {
                 quad.rect.intersect(ring.rect) == ring.rect && quad.fill.a >= 1.0
             }
-            Primitive::PushClip(_) | Primitive::PushClipRounded(..) | Primitive::PopClip => false,
+            Primitive::PushClip(_)
+            | Primitive::PushClipRounded(..)
+            | Primitive::PopClip
+            | Primitive::PushTextSmoothing(_)
+            | Primitive::PopTextSmoothing => false,
             _ => true,
         })
         .map_or(0, |index| index + 1);
@@ -93,6 +97,8 @@ pub(crate) fn dim_group(painted: &mut [Primitive], opacity: f32, backdrop: Color
             primitive,
             Primitive::PushTransform(_)
                 | Primitive::PopTransform
+                | Primitive::PushTextSmoothing(_)
+                | Primitive::PopTextSmoothing
                 | Primitive::PushClip(_)
                 | Primitive::PushClipRounded(..)
                 | Primitive::PopClip

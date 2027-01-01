@@ -202,6 +202,9 @@ mod tabs_motion;
 mod tabs_motion_tests;
 #[cfg(test)]
 mod tabs_tests;
+mod text_smoothing;
+#[cfg(all(test, feature = "slug"))]
+mod text_smoothing_tests;
 pub use preformatted::{viewport as preformatted_text_viewport, TextViewport};
 
 /// Every active `ScrollArea` ancestor's own rounded clip shape (#511
@@ -4741,6 +4744,7 @@ fn walk_app_tree_inner_with_snapshot(
                 crate::components::dialog_backdrop(ctx.scene, &options.theme.dialog());
                 ctx.hits.clear();
                 ctx.scene.push_clip(rect);
+                let part = text_smoothing::open(ctx.scene, Some(panel));
                 let result = render_view(
                     tree,
                     panel,
@@ -4759,6 +4763,7 @@ fn walk_app_tree_inner_with_snapshot(
                     None,
                     &mut stats,
                 );
+                text_smoothing::close(ctx.scene, part);
                 ctx.scene.pop_clip();
                 result?;
                 ctx.hits.retain_mut(|hit| {
@@ -4936,6 +4941,7 @@ fn walk_app_tree_inner_with_snapshot(
                     .presentation::<mikui_style::modal::ModalFrame>(panel.id)
                     .copied()
                     .unwrap_or(mikui_style::modal::FRAME);
+                let part = text_smoothing::open(ctx.scene, Some(panel));
                 paint_alert_dialog(&mut ctx, rect, footer, scrim, frame, scrim_in_alpha);
                 ctx.scene.push_clip(rect);
                 ctx.scene
@@ -4966,7 +4972,11 @@ fn walk_app_tree_inner_with_snapshot(
                             .map_or(rect, |existing| existing.intersect(rect)),
                     );
                 }
+                let description = panel.children.get(1).and_then(|&id| tree.get(id));
+                let linked = text_smoothing::open(ctx.scene, description);
                 paint_alert_dialog_link(&mut ctx, trigger, panel, &mut layout_result, &mut layouts);
+                text_smoothing::close(ctx.scene, linked);
+                text_smoothing::close(ctx.scene, part);
                 let inside = |id| mikui_core::components::overlay::contains(tree, panel.id, id);
                 lists_within!(inside);
             }
@@ -5054,6 +5064,8 @@ fn walk_app_tree_inner_with_snapshot(
             let start = ctx.hits.len();
             ctx.scene.push_clip(rect);
             let surface = card_surface::Surface::popover_body(body, &ctx);
+            let panel = text_smoothing::open(ctx.scene, tree.get(parts.panel));
+            let part = text_smoothing::open(ctx.scene, Some(body));
             let result = render_surface(
                 surface,
                 tree,
@@ -5073,6 +5085,8 @@ fn walk_app_tree_inner_with_snapshot(
                 None,
                 &mut stats,
             );
+            text_smoothing::close(ctx.scene, part);
+            text_smoothing::close(ctx.scene, panel);
             ctx.scene.pop_clip();
             result?;
             for hit in &mut ctx.hits[start..] {
@@ -5561,6 +5575,7 @@ fn walk_node(
             )
         },
     );
+    let part = text_smoothing::open(ctx.scene, Some(node));
     if has_transform {
         ctx.scene.push_transform(crate::types::NodeTransform {
             pivot,
@@ -5610,6 +5625,10 @@ fn walk_node(
             floating.primitives.push(Primitive::PopTransform);
             tag_hits_with_transform(&mut floating.hits, 0, local);
         }
+    }
+    text_smoothing::close(ctx.scene, part);
+    for floating in &mut stats.floating[floating_start..] {
+        text_smoothing::around(&mut floating.primitives, part);
     }
     result
 }
@@ -6230,6 +6249,7 @@ fn paint_automatic_tooltip(
         ),
         Size::new(placed.size.width, placed.size.height),
     );
+    let part = text_smoothing::open(ctx.scene, owner.and_then(|owner| tree.get(owner)));
     if let Some(owner) = owner {
         ctx.registry
             .painted_tooltips
@@ -6251,6 +6271,7 @@ fn paint_automatic_tooltip(
         label,
         style,
     );
+    text_smoothing::close(ctx.scene, part);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

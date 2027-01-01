@@ -98,7 +98,11 @@ impl BitmapKeyEq for Primitive {
                     && a.color.bitmap_key_eq(&b.color)
                     && a.sigma.to_bits() == b.sigma.to_bits()
             }
-            (PopClip, PopClip) | (PopTransform, PopTransform) | (PopLayer, PopLayer) => true,
+            (PushTextSmoothing(a), PushTextSmoothing(b)) => a == b,
+            (PopClip, PopClip)
+            | (PopTransform, PopTransform)
+            | (PopTextSmoothing, PopTextSmoothing)
+            | (PopLayer, PopLayer) => true,
             // Different variants and anything outside TriangleGeometry::eligible.
             _ => false,
         }

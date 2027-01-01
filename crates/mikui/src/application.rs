@@ -7,6 +7,7 @@ use mikui_core::application::Application as CoreApplication;
 pub use mikui_core::application::{Cx, Window};
 use mikui_core::components::Component;
 use mikui_core::error::MikuiError;
+use mikui_core::prelude::TextSmoothing;
 use mikui_core::state::{Resource, State, Task};
 use mikui_core::theme::ThemeMode;
 
@@ -142,6 +143,14 @@ impl Application {
     /// Graphics renderer uses it so far.
     pub fn appearance(mut self, mode: ThemeMode) -> Self {
         self.inner = self.inner.appearance(mode);
+        self
+    }
+
+    /// How heavy text is drawn; see
+    /// [`mikui_core::application::Application::text_smoothing`]. Only the
+    /// Graphics renderer uses it.
+    pub fn text_smoothing(mut self, smoothing: TextSmoothing) -> Self {
+        self.inner = self.inner.text_smoothing(smoothing);
         self
     }
 

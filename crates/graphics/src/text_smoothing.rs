@@ -1,28 +1,28 @@
 //! The weight of the text in a window.
 
 use crate::types::{linear_to_srgb, Color};
+use crate::TextSmoothing;
 
-/// How heavy text is drawn, like CSS `-webkit-font-smoothing`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum TextSmoothing {
-    /// `auto`: the weight the system gives text. macOS widens glyphs by up to
-    /// 0.6 device pixels, more for lighter colours; other systems draw the
-    /// plain outline.
-    #[default]
-    Auto,
-    /// `antialiased`: the plain outline.
-    Antialiased,
+/// What chooses the weight of a run: the renderer's setting, which a part of
+/// the scene can replace, and what `auto` gives here.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Weighing {
+    pub(crate) setting: TextSmoothing,
+    pub(crate) system_weighs: bool,
 }
 
-impl TextSmoothing {
-    /// Whether this setting gives the system's weight here.
-    pub(crate) fn weighs(self) -> bool {
-        self.weighs_on(cfg!(target_os = "macos"))
+impl Weighing {
+    pub(crate) fn here(setting: TextSmoothing) -> Self {
+        Self {
+            setting,
+            system_weighs: cfg!(target_os = "macos"),
+        }
     }
 
-    fn weighs_on(self, macos: bool) -> bool {
-        macos && self == Self::Auto
+    /// Whether a run inside `part`, the innermost part with its own setting,
+    /// takes the system's weight.
+    pub(crate) fn weighs(self, part: Option<TextSmoothing>) -> bool {
+        self.system_weighs && part.unwrap_or(self.setting) == TextSmoothing::Auto
     }
 }
 
@@ -109,7 +109,10 @@ mod tests {
             system,
             cache,
             &mut (),
-            weigh,
+            Weighing {
+                setting: TextSmoothing::Auto,
+                system_weighs: weigh,
+            },
         );
         let glyphs = glyphs(&expanded);
         assert!(!glyphs.is_empty());
@@ -121,11 +124,24 @@ mod tests {
     const WHITE: Color = Color::rgb(1.0, 1.0, 1.0);
 
     #[test]
-    fn only_auto_on_macos_gives_the_weight() {
-        assert!(TextSmoothing::default().weighs_on(true));
-        assert!(!TextSmoothing::Auto.weighs_on(false));
-        assert!(!TextSmoothing::Antialiased.weighs_on(true));
-        assert!(!TextSmoothing::Antialiased.weighs());
+    fn only_auto_where_the_system_weighs_gives_the_weight() {
+        let weighs = |setting, system_weighs, part| {
+            Weighing {
+                setting,
+                system_weighs,
+            }
+            .weighs(part)
+        };
+        let (auto, plain) = (TextSmoothing::Auto, TextSmoothing::Antialiased);
+        assert_eq!(TextSmoothing::default(), auto);
+        assert!(weighs(auto, true, None));
+        assert!(weighs(plain, true, Some(auto)));
+        assert!(!weighs(auto, true, Some(plain)));
+        assert!(!weighs(plain, true, None));
+        assert!(!weighs(auto, false, None));
+        assert!(!weighs(plain, false, Some(auto)));
+        let here = Weighing::here(auto).weighs(None);
+        assert_eq!(here, cfg!(target_os = "macos"));
     }
 
     /// The glyphs are the same but for their outlines.
@@ -237,7 +253,7 @@ mod tests {
             &system,
             &mut cache,
         );
-        let weigh = TextSmoothing::Antialiased.weighs();
+        let weigh = Weighing::here(TextSmoothing::Antialiased).weighs(None);
         let chosen = draw(&system, face, &word, &mut cache, weigh);
         let public = glyphs(&public);
         assert_same_placement(&public, &chosen);

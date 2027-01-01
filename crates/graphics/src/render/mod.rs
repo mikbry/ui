@@ -2092,9 +2092,16 @@ impl NativeFrame {
         #[cfg(feature = "slug")]
         let mut expand_all = ();
         #[cfg(feature = "slug")]
-        let weigh = self.text_smoothing.weighs();
+        let weighing = crate::text_smoothing::Weighing::here(self.text_smoothing);
         #[cfg(all(test, feature = "slug"))]
-        let weigh = weigh || self.switches.weigh_text;
+        let weighing = if self.switches.weigh_text {
+            crate::text_smoothing::Weighing {
+                setting: TextSmoothing::Auto,
+                system_weighs: true,
+            }
+        } else {
+            weighing
+        };
         #[cfg(feature = "slug")]
         let expanded_primitives = (self.slug_font_id.is_some()
             || self.slug_font_id_bold.is_some()
@@ -2115,7 +2122,7 @@ impl NativeFrame {
                     Some(cull) => cull,
                     None => &mut expand_all,
                 },
-                weigh,
+                weighing,
             )
         });
         #[cfg(all(test, feature = "slug"))]

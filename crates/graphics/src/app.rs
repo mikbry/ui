@@ -1966,6 +1966,16 @@ impl WgpuApp {
         self
     }
 
+    /// How heavy the window draws text; [`TextSmoothing::Auto`] is the
+    /// default. A part of the application says otherwise with the class
+    /// `antialiased` or `subpixel-antialiased`.
+    #[cfg(feature = "slug")]
+    #[must_use]
+    pub fn with_text_smoothing(mut self, smoothing: TextSmoothing) -> Self {
+        self.text_smoothing = smoothing;
+        self
+    }
+
     /// The title the window is created with.
     #[cfg(any(test, all(target_os = "macos", feature = "appkit-host")))]
     #[cfg(not(target_arch = "wasm32"))]

@@ -388,6 +388,8 @@ impl TriangleGeometry {
                 | PopClip
                 | PushTransform(_)
                 | PopTransform
+                | PushTextSmoothing(_)
+                | PopTextSmoothing
                 | PushLayer(_)
                 | PopLayer
                 | Backdrop(_)
@@ -1004,7 +1006,7 @@ impl EmbeddedRenderer {
                 text_system,
                 &mut self.slug_text_cache,
                 &mut (),
-                self.text_smoothing.weighs(),
+                crate::text_smoothing::Weighing::here(self.text_smoothing),
             )
         });
         #[cfg(feature = "slug")]

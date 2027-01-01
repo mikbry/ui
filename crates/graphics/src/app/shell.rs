@@ -288,6 +288,14 @@ impl<H: ShellHost> Shell<H> {
         let mut result = Ok(());
         match context.event {
             PlatformEvent::Started => {
+                // Before the host makes the renderer that takes it.
+                #[cfg(feature = "slug")]
+                {
+                    let smoothing = context.shared.text_smoothing();
+                    self.lend(window, |host| {
+                        host.with_app(|app| app.text_smoothing = smoothing);
+                    });
+                }
                 result = self.settled(window, context.platform, |host| host.start(id));
             }
             PlatformEvent::Native(_)
@@ -709,6 +717,29 @@ mod tests {
             .expect("run");
         let failure = cell.borrow_mut().failure.take().expect("left");
         assert!(failure.to_string().contains("has 2"), "{failure}");
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn the_applications_text_smoothing_reaches_the_app() {
+        use crate::TextSmoothing;
+
+        for chosen in [TextSmoothing::Auto, TextSmoothing::Antialiased] {
+            let mut platform = TestPlatform::new();
+            platform.push_event(PlatformEvent::CloseRequested(WindowId::new(1)));
+            let mut shell = Shell::new().expect("a host");
+            let seen = Rc::new(Cell::new(None));
+            let told = Rc::clone(&seen);
+            Application::new()
+                .text_smoothing(chosen)
+                .window(Window::new().child(Text::new("a")))
+                .run_on(&mut platform, move |mut context| {
+                    shell.deliver(&mut context);
+                    told.set(Some(shell.host.app.text_smoothing()));
+                })
+                .expect("run");
+            assert_eq!(seen.get(), Some(chosen));
+        }
     }
 
     #[test]
