@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! mikui-vector  ->  mikui-text          (this crate; no GPU)
-//! mikui-vector2d-wgpu  ->  mikui-vector + wgpu   (#66; GPU packing)
+//! mikui-wgpu  ->  mikui-vector + wgpu   (#66; GPU packing)
 //! ```
 //!
 //! ## What this crate owns

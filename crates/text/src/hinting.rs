@@ -24,7 +24,7 @@
 //! kerning, and layout — a glyph's pen position relative to its
 //! neighbours — untouched *within this module*: only the rasterized shape
 //! this module returns ever differs under hinting. (`Full` is the one
-//! exception one layer up: `mikui-vector2d-wgpu`'s own `pack` additionally
+//! exception one layer up: `mikui-wgpu`'s own `pack` additionally
 //! snaps a `Full`-hinted glyph's own pen x to the physical pixel grid, so
 //! its x-axis grid-fit here actually lands on a device pixel — see
 //! [`HintingMode::Full`]'s own doc.)
@@ -223,7 +223,7 @@ pub fn hint_outline_with_zones(
 ///
 /// This pass's own grid-fit is relative to the glyph's own x origin, so it
 /// only lands on an absolute device pixel if the pen x it's relative to
-/// does too — `mikui-vector2d-wgpu`'s own `pack()` is what actually makes
+/// does too — `mikui-wgpu`'s own `pack()` is what actually makes
 /// that true: it snaps a `Full`-hinted glyph's pen x to the physical pixel
 /// grid (via `PlacedSlugGlyph::snap_pen_x`, set by `place_slug_run`
 /// whenever a run requests `Full`), unconditional on text size since

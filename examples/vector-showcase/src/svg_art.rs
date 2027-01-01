@@ -1,7 +1,7 @@
 use mikui_graphics::types::{ImageSource, PlacedImage};
 use mikui_graphics::{Color, CornerRadii, Mikui, Point, Rect, Size, WgpuApp};
 use mikui_svg::{parse_svg, Document};
-use mikui_vector2d_wgpu::{svg_path_paints, SlugAdapter};
+use mikui_wgpu::{svg_path_paints, SlugAdapter};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
@@ -150,7 +150,7 @@ fn draw_svg(
 mod tests {
     use super::*;
     use mikui_svg::GradientKind;
-    use mikui_vector2d_wgpu::PathPaint;
+    use mikui_wgpu::PathPaint;
 
     #[test]
     fn sunset_lowers_to_linear_and_radial_fills_and_a_gradient_stroke() {

@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use mikui_vector::{BandRange, FillRule, GlyphBounds, SlugCurve, SlugGlyph, Vec2};
-use mikui_vector2d_wgpu::{PlacedSlugGlyph, SlugAdapter};
+use mikui_wgpu::{PlacedSlugGlyph, SlugAdapter};
 
 use super::offscreen::{OffscreenRenderer, BYTES_PER_PIXEL};
 

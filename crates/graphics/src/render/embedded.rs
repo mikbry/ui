@@ -9,7 +9,7 @@
 //! (a game or interactive engine) already owns an instance, adapter, device,
 //! queue, and a frame target — its swapchain view, drawn into by its own 3D
 //! scene. `EmbeddedRenderer` creates **none** of those. It borrows the host's
-//! `Device` at construction (exactly the `mikui-vector2d-wgpu` precedent — ADR
+//! `Device` at construction (exactly the `mikui-wgpu` precedent — ADR
 //! 0007 — of a GPU-resource crate taking a borrowed device/queue/format
 //! rather than owning or re-deriving them) and, per frame, records its UI
 //! render passes into the host's own [`wgpu::CommandEncoder`] and
@@ -104,7 +104,7 @@ use crate::Scene;
 #[cfg(feature = "slug")]
 use mikui_vector::{SlugBlobCache, SlugConfig};
 #[cfg(feature = "slug")]
-use mikui_vector2d_wgpu::{SlugAdapter, SlugDrawList, SlugRun};
+use mikui_wgpu::{SlugAdapter, SlugDrawList, SlugRun};
 
 use super::image::{build_image_pipeline_clip_masked, image_vertex_buffer, ImageTextures};
 use super::scrim::{ScrimDraw, ScrimRenderer};
@@ -692,7 +692,7 @@ impl EmbeddedRenderer {
     /// Resident cache accounting. Active arena bytes are separate from
     /// the draw allocations returned by [`Self::last_frame_slug_bytes`].
     #[cfg(feature = "slug")]
-    pub fn slug_geometry_cache_stats(&self) -> mikui_vector2d_wgpu::GeometryCacheStats {
+    pub fn slug_geometry_cache_stats(&self) -> mikui_wgpu::GeometryCacheStats {
         self.slug_adapter.geometry_cache_stats()
     }
 
@@ -772,7 +772,7 @@ impl EmbeddedRenderer {
     /// and does not present; the host does all three exactly once per frame,
     /// around this call. `queue` is only used (under the `slug` feature) to
     /// upload this frame's Slug glyph / vector-path GPU resources — see
-    /// `mikui_vector2d_wgpu::SlugAdapter::prepare`.
+    /// `mikui_wgpu::SlugAdapter::prepare`.
     ///
     /// Drives the same ordered command stream [`super::SurfaceRenderer::render`]
     /// does (#234, see [`crate::render_command`]): triangle-lane primitives
@@ -2804,7 +2804,7 @@ mod tests {
             use std::sync::Arc;
 
             use mikui_vector::Vec2;
-            use mikui_vector2d_wgpu::{
+            use mikui_wgpu::{
                 BandRange, FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph,
             };
 
@@ -3006,7 +3006,7 @@ mod tests {
             // ---- #263: `last_frame_slug_bytes` — the Slug-lane half of the
             // GPU-memory estimate a host (e.g. `examples/host-embed-wgpu`)
             // builds its own `ui_gpu_mem_bytes` figure from, backed by
-            // `mikui_vector2d_wgpu::PreparedSlug::memory_bytes`.
+            // `mikui_wgpu::PreparedSlug::memory_bytes`.
 
             #[test]
             fn frame_counts_each_referenced_slug_arena_once_across_rollovers() {
@@ -3088,7 +3088,7 @@ mod tests {
 
             #[test]
             fn rotating_scene_paths_reuses_fill_and_stroke_geometry() {
-                use mikui_vector2d_wgpu::{Bounds, PathCommand, Stroke, VectorPath};
+                use mikui_wgpu::{Bounds, PathCommand, Stroke, VectorPath};
 
                 let size = 64;
                 let host = host(size, size);
