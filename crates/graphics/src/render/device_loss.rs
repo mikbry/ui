@@ -552,13 +552,14 @@ pub(super) fn configure(
     // #101: synchronous presents, against the fast-resize jerk. Configuring
     // also turns the drawable timeout off, so it is set again here.
     #[cfg(target_os = "macos")]
+    super::enable_presents_with_transaction(surface);
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
-        super::enable_presents_with_transaction(surface);
         if bounded_drawables {
             super::enable_drawable_timeout(surface);
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     let _ = bounded_drawables;
     Ok(())
 }
@@ -567,9 +568,9 @@ impl<W> SurfaceRenderer<'_, W> {
     /// Drop everything that belongs to the window's device.
     pub(super) fn release(&mut self) {
         self.bound = None;
-        // On macOS a new surface would add a second layer to the view.
+        // On macOS and iOS the surface is the layer of the view, which stays.
         // Elsewhere the surface holds the old device and its swap chain.
-        if !cfg!(target_os = "macos") {
+        if !cfg!(any(target_os = "macos", target_os = "ios")) {
             self.surface = None;
         }
     }

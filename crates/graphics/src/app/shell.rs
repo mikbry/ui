@@ -24,6 +24,10 @@ mod on_winit;
 #[path = "shell/appkit.rs"]
 mod on_appkit;
 
+#[cfg(any(uikit_shell, all(test, native_shell)))]
+#[path = "shell/uikit.rs"]
+mod on_uikit;
+
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub use on_appkit::{__debug_observe_next_appkit_run, __debug_run_application_on_appkit, DebugApp};
 
@@ -42,7 +46,8 @@ type WinitShell = Shell<WinitHost>;
 
 /// Run `application`, which has one window, in the window of this build: on
 /// macOS with the `appkit-host` feature the owned AppKit window, and winit only
-/// with `MIKUI_APPKIT=0` or `winit`; else winit. With `HEADLESS` set, no window
+/// with `MIKUI_APPKIT=0` or `winit`; on iOS with `uikit-host` the owned UIKit
+/// window, where this returns only for an error; else winit. With `HEADLESS` set, no window
 /// opens and the content is laid out once.
 ///
 /// # Errors
@@ -87,11 +92,15 @@ fn run_in_window(
             return on_appkit::run_application_on_appkit(application, host);
         }
     }
-    #[cfg(winit_shell)]
+    #[cfg(uikit_shell)]
+    {
+        on_uikit::run_application_on_uikit(application, host)
+    }
+    #[cfg(all(winit_shell, not(uikit_shell)))]
     {
         on_winit::run_on_winit(application, host)
     }
-    #[cfg(not(winit_shell))]
+    #[cfg(not(any(winit_shell, uikit_shell)))]
     {
         drop((application, host));
         Err(MikuiError::initialization("this build has no winit"))

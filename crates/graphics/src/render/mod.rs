@@ -877,6 +877,10 @@ pub type Renderer = SurfaceRenderer<'static, ()>;
 pub type AppKitRenderer<'window> =
     SurfaceRenderer<'window, &'window mikui_native::appkit::AppKitWindow>;
 
+/// The same renderer on the view of a UIKit window, on the main thread.
+#[cfg(uikit_shell)]
+pub(crate) type UIKitRenderer = SurfaceRenderer<'static, &'static mikui_native::uikit::UIKitWindow>;
+
 /// Shared native surface configuration, GPU resources and presentation.
 /// The surface drops before the window lease, including during unwinding.
 #[cfg(not(target_arch = "wasm32"))]
@@ -1221,6 +1225,47 @@ impl<'window> AppKitRenderer<'window> {
     }
 }
 
+#[cfg(uikit_shell)]
+impl UIKitRenderer {
+    /// Draw in the view of `window`, whose layer is a `CAMetalLayer`, at a size
+    /// that is not empty.
+    #[allow(unsafe_code)]
+    pub(crate) fn for_uikit_in(
+        application: &ApplicationRenderer,
+        window: &'static mikui_native::uikit::UIKitWindow,
+        [width, height]: [u32; 2],
+    ) -> Result<Self, MikuiError> {
+        use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, UiKitDisplayHandle, UiKitWindowHandle};
+
+        let instance = application.instance(|| {
+            wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::METAL,
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            })
+        });
+        // SAFETY: the view lives as long as the process. The lease on its
+        // window is not `Send`, which keeps the renderer on the main thread.
+        let surface = unsafe {
+            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(RawDisplayHandle::UiKit(UiKitDisplayHandle::new())),
+                raw_window_handle: RawWindowHandle::UiKit(UiKitWindowHandle::new(window.view())),
+            })
+        }
+        .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
+        let mut kept = Kept::new((width, height), device_loss::Scale::any(), false);
+        kept.bounded_drawables = true;
+        // The surface stays across devices: nothing remakes it.
+        pollster::block_on(Self::from_surface(
+            application,
+            window,
+            instance,
+            surface,
+            kept,
+            None,
+        ))
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl<'window, W> SurfaceRenderer<'window, W> {
     // Both window owners share this constructor. An embedded-only build on
@@ -1236,7 +1281,7 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     ) -> Result<Self, MikuiError> {
         let present = application.open(application.now(), instance, Some(&surface))?;
         // Also for a window that opens without a device.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         if kept.bounded_drawables {
             enable_drawable_timeout(&surface);
         }
@@ -3959,15 +4004,15 @@ fn enable_presents_with_transaction(surface: &wgpu::Surface<'_>) {
 
 // wgpu-hal 30.0.1 Metal ignores acquire_texture's timeout and disables
 // CAMetalLayer's one-second nextDrawable timeout on *every* configure.
-// Restore it for the standalone AppKit loop, including after a suboptimal
+// Restore it for the AppKit and UIKit loops, including after a suboptimal
 // present. Keep acquisition on main: the HAL also queries NSWindow there.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[allow(unsafe_code)]
 fn enable_drawable_timeout(surface: &wgpu::Surface<'_>) {
-    // SAFETY: the AppKit instance is Metal-only. We mutate only this layer
+    // SAFETY: both instances are Metal-only. We mutate only this layer
     // property under the HAL lock, dropping both guards before acquisition.
     let metal = unsafe { surface.as_hal::<wgpu::hal::api::Metal>() }
-        .expect("AppKit requires a Metal surface");
+        .expect("the loop requires a Metal surface");
     metal
         .render_layer()
         .lock()

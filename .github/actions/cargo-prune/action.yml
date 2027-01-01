@@ -15,4 +15,6 @@ runs:
         set -euo pipefail
         cargo clean --workspace --locked
         cargo clean --workspace --locked --release
-        cargo clean --workspace --locked --target wasm32-unknown-unknown
+        for target in wasm32-unknown-unknown aarch64-apple-ios aarch64-linux-android; do
+          cargo clean --workspace --locked --target "$target"
+        done
