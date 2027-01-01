@@ -149,6 +149,7 @@ mod avatar;
 mod button_group;
 pub(crate) mod button_motion;
 mod calendar;
+mod card_surface;
 mod context_surface;
 mod dashed_border;
 mod fixed_layers;
@@ -167,6 +168,10 @@ mod bidi_label_tests;
 #[cfg(test)]
 mod cache_probe;
 #[cfg(test)]
+mod card_cover_tests;
+#[cfg(test)]
+mod card_paint_tests;
+#[cfg(test)]
 mod composition_tests;
 mod conversation;
 #[cfg(test)]
@@ -183,6 +188,8 @@ mod hover_presentation_tests;
 mod hover_underline_tests;
 #[cfg(test)]
 mod input_group_tests;
+#[cfg(test)]
+mod popover_body_paint_tests;
 pub(crate) mod preformatted;
 #[cfg(test)]
 mod scroll_x_tests;
@@ -5031,7 +5038,9 @@ fn walk_app_tree_inner_with_snapshot(
             }
             let start = ctx.hits.len();
             ctx.scene.push_clip(rect);
-            let result = render_card(
+            let surface = card_surface::Surface::popover_body(body, &ctx);
+            let result = render_surface(
+                surface,
                 tree,
                 body,
                 &mut ctx,
@@ -6644,12 +6653,6 @@ fn render_view(
         |(fill, _)| fill,
     );
 
-    // A View paints no directional border yet; a card's footer has its top
-    // line, on its own fill.
-    if card_footer(node) {
-        render_text_borders(ctx, style, rect);
-    }
-
     if group {
         if let Some(background) = input_group::chrome(ctx, node, rect) {
             ctx.current_background = background;
@@ -7044,8 +7047,7 @@ pub(crate) fn card_ambient_foreground(resolved: &ResolvedStyle, theme: &WgpuThem
 /// Verified against the #533 review's own worked example
 /// (`card_ambient_background_matches_the_533_review_worked_example_exactly`,
 /// below): a 50%-opaque white `card_fill` over a white page, with this
-/// theme's real `card_shadow` tokens (two layers, black at 0.1 alpha
-/// each), makes a disabled opaque-black descendant resolve to exactly
+/// two black `card_shadow` layers of 0.1 alpha each, makes a disabled opaque-black descendant resolve to exactly
 /// 0.4709 (the review's own figure) once the `0.6` blur-opacity fudge
 /// above is applied — not merely close to it. (#1270: the Card's tokens now
 /// pre-divide by that fudge so the painter paints the CSS alpha; the same
@@ -7233,10 +7235,9 @@ fn render_table_row(
 /// Unlike `bg-card` on a `View` (opt-in, class-driven), a `Card` node
 /// always paints its chrome — that's the whole point of a dedicated node
 /// kind. #415: it resolves [`crate::theme::WgpuTheme::card_elevated`], not
-/// plain [`crate::theme::WgpuTheme::card`], so it also always paints the
-/// `shadow-sm`-equivalent elevation shadow real shadcn `Card` has — `bg-card`
-/// and `components::card`'s other (list-row / inspector-row) callers stay
-/// flat.
+/// plain [`crate::theme::WgpuTheme::card`]: no border inside the box, a ring
+/// just outside it, and a shadow only where the theme's `card_shadow` shows
+/// one.
 ///
 /// (#382) Also registers a [`HitTestEntry`] for the `Card` itself —
 /// `mikui-graphics`'s paint walker previously hit-tested only `Button` and
@@ -7267,29 +7268,32 @@ fn render_card(
     cache: Option<&mut WalkCache>,
     stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
-    // #415: the semantic `Card` node is shadcn's real `Card` component,
-    // which always paints a `shadow-sm`-equivalent shadow — unlike
-    // `components::card`'s other callers (list rows, inspector rows via
-    // `theme.card()`), which stay flat.
-    // #382: `resolve_card_colors` is the hover-aware twin of the plain
-    // `ctx.theme.card_elevated()` this used to call directly — see its own
-    // doc comment for why a `Card` with no `hover:` class reproduces the
-    // exact same fill/foreground this always painted before.
-    let hovered = ctx.hovered_node == Some(node.id);
+    let surface = card_surface::Surface::card(node, ctx);
+    render_surface(
+        surface, tree, node, ctx, layout, rect, layouts, cache, stats,
+    )
+}
+
+/// Paints a [`card_surface::Surface`] on `rect` and `node`'s children on it.
+#[allow(clippy::too_many_arguments)] // mirrors `render_card`.
+fn render_surface(
+    card_surface::Surface {
+        mut style,
+        foreground,
+        ring,
+    }: card_surface::Surface,
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    ctx: &mut WgpuRenderCtx<'_>,
+    layout: &WalkLayout<'_>,
+    rect: Rect,
+    layouts: &mut Vec<NodeLayout>,
+    cache: Option<&mut WalkCache>,
+    stats: &mut WalkTraversal<'_>,
+) -> Result<(), MikuiError> {
     let composed = tree
         .presentation::<mikui_style::element::SectionSpacing>(node.id)
         .is_some();
-    let (mut style, foreground) = resolve_card_colors(
-        ctx.theme,
-        &node.resolved,
-        hovered,
-        ctx.current_background,
-        ctx.blend_space,
-    );
-    if composed {
-        style.corner_radius = 12.0;
-        style.shadow = None;
-    }
     // #1240: the translucent `--border` is solved against the card's own
     // composited fill on this target, not left as the CSS alpha.
     let ambient = card_ambient_background(
@@ -7305,6 +7309,9 @@ fn render_card(
         ctx.blend_space,
     );
     card(ctx.scene, rect, style);
+    if let Some(color) = ring {
+        card_surface::paint_ring(ctx.scene, rect, style.corner_radius, color);
+    }
 
     ctx.hits.push(HitTestEntry {
         rect,
@@ -7349,7 +7356,7 @@ fn render_card(
         layout,
         rect.origin.x,
         layouts,
-        cache,
+        cache.filter(|_| !card_surface::has_cover(node)),
         stats,
     );
 
@@ -10753,6 +10760,7 @@ fn render_image(
         source,
         ctx.theme.image(),
     );
+    card_surface::round_cover(ctx.scene, ctx.tree, node);
 
     if dim {
         ctx.scene.pop_layer();
@@ -14903,24 +14911,22 @@ mod tests {
         assert_eq!(out.layouts.len(), 2);
     }
 
-    /// #415: unlike `bg-card` (a `View`'s opt-in chrome, which stays flat)
-    /// and `components::card`'s list-row/inspector-row callers, a `Card`
-    /// node always resolves `theme.card_elevated()` — so it must always
-    /// paint the `shadow-sm`-equivalent elevation shadow too. #481 round 8
-    /// collapsed the old `slug`-forked pair of tests this replaces into
-    /// this one: every shadow is always exactly one `Primitive::Shadow`,
-    /// regardless of the feature.
+    /// #415: a `Card` node resolves `theme.card_elevated()`, so it casts the
+    /// shadow of a theme's `card_shadow`, and none by default.
     #[test]
     fn card_node_paints_the_elevation_shadow() {
         let core = CoreMikui::new().child(Card::new().child(CoreText::new("inside")));
-        let out = walk(&core);
-        assert!(
+        let shadows = |out: WalkOutput| {
             out.scene
                 .primitives
                 .iter()
-                .any(|p| matches!(p, Primitive::Shadow(_))),
-            "a Card node must paint a Shadow primitive (#415)"
-        );
+                .filter(|p| matches!(p, Primitive::Shadow(_)))
+                .count()
+        };
+        assert_eq!(shadows(walk(&core)), 0);
+        let mut theme = WgpuTheme::default();
+        theme.tokens.card_shadow[0].color.a = 0.1;
+        assert_eq!(shadows(walk_with_theme(&core, theme)), 2);
     }
 
     /// #382: `mikui-graphics`'s paint walker previously hit-tested only
@@ -24450,11 +24456,12 @@ mod tests {
         let mut theme = WgpuTheme::default();
         // The review's own synthetic scenario: a 50%-opaque white card
         // fill — not necessarily this theme's real (opaque) `card_fill`
-        // token — over a white page. Leaves `card_shadow` at the theme's
-        // real default tokens (two black layers, 0.1 alpha each — see
-        // `card_shadow_tokens`), the "default shadows" the review's own
-        // text names.
+        // token — over a white page, with two black layers of 0.1 alpha each:
+        // what the review's "default shadows" were.
         theme.tokens.card_fill = Color::rgba(1.0, 1.0, 1.0, 0.5);
+        for layer in &mut theme.tokens.card_shadow {
+            layer.color.a = 0.1;
+        }
         let white_page = Color::rgba(1.0, 1.0, 1.0, 1.0);
 
         let ambient = card_ambient_background(
@@ -24486,7 +24493,7 @@ mod tests {
     }
 
     /// Isolates round 7's own fix — unlike the test above (which depends
-    /// on this theme's real `card_shadow` tokens, and would also pass if a
+    /// on how `card_elevated` resolves a shadow, and would also pass if a
     /// future token change happened to compensate for a dropped `0.6`
     /// factor), this pins the `0.6` scaling directly against synthetic,
     /// round-number shadow layers, independent of any theme token.

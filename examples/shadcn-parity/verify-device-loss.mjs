@@ -55,8 +55,9 @@ function injectLoss(config) {
   state.lose = (index = state.devices.length - 1) => lose(state.devices[index]);
   state.release = () => state.held.splice(0).forEach(open => open());
   const count = (device, buffer) => {
-    state.calls++;
+    // A new buffer is counted as a call first and as a buffer after it: once in each.
     if (buffer) state.buffers++;
+    else state.calls++;
     const trip = state.trip;
     if (trip && (buffer ? state.buffers : state.calls) === trip.at && buffer === (trip.of === 'buffers')) {
       const record = records.get(device);

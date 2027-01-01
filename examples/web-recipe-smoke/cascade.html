@@ -4,7 +4,7 @@
 <title>Public recipe cascade regression</title>
 <style>
   /* Unlayered consumer rules win even when loaded before the recipe. */
-  .consumer-card { border-width: 5px; }
+  .consumer-card { border: 5px solid; }
   .consumer-button { opacity: 0.9; }
 </style>
 <link rel="stylesheet" href="__CSS__">
@@ -24,8 +24,9 @@
   try {
     const card = document.getElementById('card');
     const css = style('card');
-    assert(css.borderTopWidth === '1px' && css.borderTopStyle === 'solid', 'Card border survives base reset');
-    // #550: the three placeholders below this comment are substituted by
+    // The edge is a 1px ring just outside the box, not a border.
+    assert(css.borderTopWidth === '0px' && css.boxShadow.endsWith('0px 0px 0px 1px'), 'Card ring');
+    // #550: the two placeholders below this comment are substituted by
     // check-cascade.mjs per mode (deliberately not spelled out literally
     // in this comment, so a plain string .replace() there can't match the
     // wrong occurrence) — the `showcase` mode normalizes its tokens to
@@ -35,13 +36,12 @@
     // `getComputedStyle` keeps in `oklch` notation rather than
     // down-converting to `rgb()` — confirmed in a real headless Chrome
     // against this exact `styles.css`.
-    assert(css.borderTopColor === '__BORDER_COLOR__', 'Card border color');
     assert(css.backgroundColor === '__CARD_FILL__', 'Card fill');
     assert(css.color === '__CARD_FOREGROUND__', 'Card foreground');
     // #647: `rounded-xl`'s `14px` (`var(--radius-xl)`), not `rounded-md`'s
     // `8px` (`var(--radius-md)`) — see crates/web/styles.css's own comment
     // on `.card`'s `border-radius`.
-    assert(css.borderTopLeftRadius === '14px' && css.boxShadow !== 'none', 'Card radius/shadow');
+    assert(css.borderTopLeftRadius === '14px', 'Card radius');
     assert(getComputedStyle(card.firstElementChild).color === css.color, 'child inheritance');
     assert(style('disabled').opacity === '0.5', 'disabled dimming survives base reset');
     assert(style('disabled').pointerEvents === 'auto', 'disabled pointer blocking');
@@ -55,9 +55,10 @@
       assert(style('utility-button').opacity === '1', 'Tailwind opacity utility override');
     }
     card.style.setProperty('--card', 'rgb(11, 22, 33)');
-    card.style.setProperty('--border', 'rgb(44, 55, 66)');
+    const ring = css.boxShadow;
+    card.style.setProperty('--foreground', 'rgb(44, 55, 66)');
     assert(style('card').backgroundColor === 'rgb(11, 22, 33)', 'theme fill override');
-    assert(style('card').borderTopColor === 'rgb(44, 55, 66)', 'theme border override');
+    assert(style('card').boxShadow !== ring, 'theme ring override');
     document.documentElement.dataset.smoke = 'pass';
     document.getElementById('result').textContent = 'PASS';
   } catch (error) {

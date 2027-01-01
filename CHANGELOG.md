@@ -8,6 +8,8 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Breaking changes
+- **The Card is drawn from the reference's measured values, in the browser and in native windows (#1369).** Every `Card`, bare or composed, loses its border and shadow for a 1 px ring just outside the box, and its radius is 14 px. In the browser the radius is `--radius-xl`, or `--radius` times 1.4 where that is not set; `--border` no longer colours the edge. A theme's own `card_shadow`, transparent by default now, applies to every Card, composed ones too. A composed Card has `data-slot="card"` and `data-size`, takes the reference's spacing above and below as the spacing picker changes, sets its plain text at 14/20 unless the caller names a size, and keeps its look in a dialog. Its cover has the card's corners above and is square below. `CardHeader::new(title, "")` adds no description, and a header's action is as high as its content.
+- **Three layout and image faults that the Card showed, on the canvas and in native windows (#1369).** A row with `items-start` no longer stretches its children. An image with `w-full` or a fraction such as `w-1/2` takes that share of its row or column. An image draws each corner with its own radius, not with the top left one's.
 - **`mikui` opens a window by default (#1445).** `default` is now `wgpu` and `slug`, so `cargo add mikui` is enough for a native window. Cargo adds up the features of every crate in a program, so `web` and `console` each win over `wgpu` where two renderers used to be a compile error. A Web or a Console application must write:
   ```toml
   mikui = { version = "0.11", default-features = false, features = ["web"] }

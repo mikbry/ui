@@ -371,7 +371,7 @@
       & :where(h4) { font-size: var(--mikui-page-font-size); }
     }
     /* A component with a text size of its own is what is around them instead. */
-    & :where(.table, .mikui-item, .mikui-menubar, .mikui-context-popup, .mikui-context-menu-surface, [data-mikui-conversation], [data-slot="accordion-content"], [data-slot="breadcrumb-list"], [data-slot="dropdown-content"]) {
+    & :where(.card[data-slot=card], .table, .mikui-item, .mikui-menubar, .mikui-context-popup, .mikui-context-menu-surface, [data-mikui-conversation], [data-slot="accordion-content"], [data-slot="breadcrumb-list"], [data-slot="dropdown-content"]) {
       --mikui-page-font-size: 1em;
       --mikui-field-font-size: initial;
     }
@@ -429,14 +429,14 @@
   :where(.mb-2) { margin-block-end: 0.5rem; }
   :where(p.mt-1) { margin-block-start: 0.25rem; }
 
+  /* A Card with only children has the surface and nothing else. A composed one
+     is drawn by the generated rules at the end of this file, which give it the
+     same surface. */
   :where(.card) {
     background-color: var(--card, oklch(1 0 0));
     color: var(--card-foreground, oklch(0.145 0 0));
-    border: 1px solid var(--border, oklch(0.922 0 0));
-    /* shadcn/ui's real Card uses Tailwind's `rounded-xl` (`--radius-xl:
-       calc(var(--radius) * 1.4)`), not the flat `--radius` value — #647. */
-    border-radius: var(--radius-xl, 14px);
-    box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+    border-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
+    box-shadow: 0px 0px 0px 1px color-mix(in oklab, var(--foreground, oklch(0.145 0 0)) 10%, transparent);
   }
 
   :where(.card:has(> .card-header)) {
@@ -464,30 +464,8 @@
   }
 
   :where(.card.card-composed) {
-    --mikui-card-spacing: 1rem;
-    display: flex;
-    flex-direction: column;
-    gap: var(--mikui-card-spacing);
-    padding-block: var(--mikui-card-spacing);
     min-width: 0;
-    overflow: hidden;
-    border: 0;
-    border-radius: .75rem;
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
-
-    &.card-has-cover { padding-block-start: 0; }
-    &.card-has-footer { padding-block-end: 0; }
-    & .card-heading,
-    & .card-body { padding-inline: var(--mikui-card-spacing); }
-    & .card-body.card-edge { padding-inline: 0; }
     & .card-heading { align-items: flex-start; }
-    & .card-title { margin: 0; font-weight: 500; line-height: 1.375; }
-    & .card-description { margin: 0; line-height: 1.25rem; }
-    & .card-footer {
-      padding: var(--mikui-card-spacing);
-      border-top: 1px solid var(--border, oklch(0.922 0 0));
-      background: color-mix(in oklab, var(--muted) 50%, transparent);
-    }
   }
 
   :where([data-slot="button-end-text"]) {
@@ -3002,7 +2980,7 @@
     column-gap: 6px;
     font-size: 14px;
     height: 32px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     row-gap: 6px;
     width: auto;
   }
@@ -3010,7 +2988,7 @@
     column-gap: normal;
     font-size: 14px;
     height: 32px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     row-gap: normal;
     width: 32px;
   }
@@ -3018,7 +2996,7 @@
     column-gap: normal;
     font-size: 14px;
     height: 36px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     row-gap: normal;
     width: 36px;
   }
@@ -3026,7 +3004,7 @@
     column-gap: normal;
     font-size: 14px;
     height: 28px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     row-gap: normal;
     width: 28px;
   }
@@ -3034,7 +3012,7 @@
     column-gap: normal;
     font-size: 14px;
     height: 24px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     row-gap: normal;
     width: 24px;
   }
@@ -3042,7 +3020,7 @@
     column-gap: 6px;
     font-size: 14px;
     height: 36px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     row-gap: 6px;
     width: auto;
   }
@@ -3058,7 +3036,7 @@
     column-gap: 4px;
     font-size: 12px;
     height: 24px;
-    line-height: 16px;
+    line-height: calc(16 / 12);
     row-gap: 4px;
     width: auto;
   }
@@ -3260,7 +3238,7 @@
     column-gap: 6px;
     font-size: 14px;
     height: 32px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     row-gap: 6px;
     width: auto;
   }
@@ -3268,7 +3246,7 @@
     column-gap: normal;
     font-size: 14px;
     height: 32px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     row-gap: normal;
     width: 32px;
   }
@@ -3276,7 +3254,7 @@
     column-gap: normal;
     font-size: 14px;
     height: 36px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     row-gap: normal;
     width: 36px;
   }
@@ -3284,7 +3262,7 @@
     column-gap: normal;
     font-size: 14px;
     height: 28px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     row-gap: normal;
     width: 28px;
   }
@@ -3292,7 +3270,7 @@
     column-gap: normal;
     font-size: 14px;
     height: 24px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     row-gap: normal;
     width: 24px;
   }
@@ -3300,7 +3278,7 @@
     column-gap: 6px;
     font-size: 14px;
     height: 36px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     row-gap: 6px;
     width: auto;
   }
@@ -3308,7 +3286,7 @@
     column-gap: 4px;
     font-size: 12.8px;
     height: 28px;
-    line-height: 18.29px;
+    line-height: calc(18.29 / 12.8);
     row-gap: 4px;
     width: auto;
   }
@@ -3316,7 +3294,7 @@
     column-gap: 4px;
     font-size: 12px;
     height: 24px;
-    line-height: 16px;
+    line-height: calc(16 / 12);
     row-gap: 4px;
     width: auto;
   }
@@ -4819,7 +4797,7 @@
     font-weight: 500;
     height: 20px;
     justify-content: center;
-    line-height: 16px;
+    line-height: calc(16 / 12);
     overflow-block: hidden;
     overflow-inline: hidden;
     overflow-x: hidden;
@@ -6441,7 +6419,7 @@
     display: flex;
     font-size: 14px;
     justify-content: space-between;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     outline-style: none;
     padding-bottom: 8px;
     padding-top: 8px;
@@ -6572,7 +6550,7 @@
     box-sizing: border-box;
     color: var(--muted-foreground, oklch(0.556 0 0));
     font-size: 12px;
-    line-height: 16px;
+    line-height: calc(16 / 12);
     padding-bottom: 4px;
     padding-left: 6px;
     padding-right: 6px;
@@ -6587,7 +6565,7 @@
     cursor: default;
     display: flex;
     font-size: 14px;
-    line-height: 20px;
+    line-height: calc(20 / 14);
     padding-bottom: 4px;
     padding-top: 4px;
     position: relative;
@@ -6916,6 +6894,131 @@
       outline: 2px solid Highlight;
       outline-offset: 2px;
     }
+  }
+}
+
+/* generated: card, start */
+/* From shadcn-nova/card.json, sha256 5b6237c4a94194b1589b325b7030b8ab06bedba8cba50e5e663e1e33b18a935b. Do not edit. */
+@layer mikui-defaults {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card] [data-slot=card-action]) {
+    box-sizing: border-box;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card] [data-slot=card-content]) {
+    box-sizing: border-box;
+    padding-left: var(--mikui-card-spacing, 16px);
+    padding-right: var(--mikui-card-spacing, 16px);
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is(.card[data-slot=card].card-has-cover > :first-child, .card[data-slot=card].card-has-cover > [data-radix-aspect-ratio-wrapper]:first-child > img)) {
+    border-bottom-left-radius: 0px;
+    border-bottom-right-radius: 0px;
+    border-top-left-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
+    border-top-right-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
+    box-sizing: border-box;
+    max-width: 100%;
+    vertical-align: middle;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card] [data-slot=card-description]) {
+    box-sizing: border-box;
+    color: var(--muted-foreground, oklch(0.556 0 0));
+    font-size: 14px;
+    line-height: calc(20 / 14);
+    margin-bottom: 0px;
+    margin-top: 0px;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card] [data-slot=card-footer]) {
+    align-items: center;
+    background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+    border-bottom-left-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
+    border-bottom-right-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
+    border-top-color: var(--border, oklch(0.922 0 0));
+    border-top-style: solid;
+    border-top-width: 1px;
+    box-sizing: border-box;
+    display: flex;
+    padding: var(--mikui-card-spacing, 16px);
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card] [data-slot=card-header]) {
+    border-top-left-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
+    border-top-right-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
+    box-sizing: border-box;
+    column-gap: 4px;
+    padding-left: var(--mikui-card-spacing, 16px);
+    padding-right: var(--mikui-card-spacing, 16px);
+    row-gap: 4px;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card]:not(:is([data-size=sm], .card[data-size=sm] :not(.card)))) {
+    --mikui-card-spacing: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card]:is([data-size=sm], .card[data-size=sm] :not(.card))) {
+    --mikui-card-spacing: 12px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card]) {
+    background-color: var(--card, oklch(1 0 0));
+    border-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
+    box-shadow: 0px 0px 0px 1px color-mix(in oklab, var(--foreground, oklch(0.145 0 0)) 10%, transparent);
+    box-sizing: border-box;
+    color: var(--card-foreground, oklch(0.145 0 0));
+    column-gap: var(--mikui-card-spacing, 16px);
+    display: flex;
+    flex-direction: column;
+    font-size: 14px;
+    line-height: calc(20 / 14);
+    overflow-block: hidden;
+    overflow-inline: hidden;
+    overflow-x: hidden;
+    overflow-y: hidden;
+    row-gap: var(--mikui-card-spacing, 16px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card]:not(.card-has-footer)) {
+    padding-bottom: var(--mikui-card-spacing, 16px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card].card-has-footer) {
+    padding-bottom: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card]:not(.card-has-cover)) {
+    padding-top: var(--mikui-card-spacing, 16px);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card].card-has-cover) {
+    padding-top: 0px;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card] [data-slot=card-title]) {
+    box-sizing: border-box;
+    font-weight: 500;
+    margin-bottom: 0px;
+    margin-top: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card] [data-slot=card-title]:not(:is([data-size=sm], .card[data-size=sm] :not(.card)))) {
+    font-size: 16px;
+    line-height: calc(22 / 16);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card] [data-slot=card-title]:is([data-size=sm], .card[data-size=sm] :not(.card))) {
+    font-size: 14px;
+    line-height: calc(19.25 / 14);
+  }
+}
+/* generated: card, end */
+
+/* Exceptions to the rules above, which weigh the same, so they come after. */
+@layer mikui-defaults {
+  :where(.card .card-body.card-edge) { padding-inline: 0; }
+  /* The measured `display` must not show a hidden card or footer. */
+  :where(.card[data-slot=card], .card[data-slot=card] [data-slot=card-footer]):where(.hidden, [hidden]:not([hidden=until-found i])) { display: none; }
+  /* A caller's text size on a composed card. `text-sm` is the card's own. */
+  :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) {
+    & :where(.card[data-slot=card].text-xs) { font-size: .75rem; line-height: calc(1 / .75); }
+    & :where(.card[data-slot=card].text-base) { font-size: 1rem; line-height: 1.5; }
+    & :where(.card[data-slot=card].text-lg) { font-size: 1.125rem; line-height: calc(1.75 / 1.125); }
+    & :where(.card[data-slot=card].text-xl) { font-size: 1.25rem; line-height: calc(1.75 / 1.25); }
+    & :where(.card[data-slot=card].text-2xl) { font-size: 1.5rem; line-height: calc(2 / 1.5); }
+    & :where(.card[data-slot=card].text-3xl) { font-size: 1.875rem; line-height: calc(2.25 / 1.875); }
+    & :where(.card[data-slot=card].text-4xl) { font-size: 2.25rem; line-height: calc(2.5 / 2.25); }
   }
 }
 

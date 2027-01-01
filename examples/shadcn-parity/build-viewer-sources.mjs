@@ -1259,7 +1259,7 @@ export function collectSources() {
       if (component === 'card') {
         rust['Card API'] = excerpt('crates/core/src/components/card.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
         if (['demo', 'spacing', 'rtl'].includes(id)) {
-          rust['Login content'] = excerpt(module, /^struct Copy/, /^};/);
+          if (id === 'rtl') rust['Login content'] = excerpt(module, /^struct Copy/, /^};/);
           ref.Input = tsx('ui/input');
         }
         if (id === 'image') {

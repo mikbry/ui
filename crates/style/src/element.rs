@@ -525,6 +525,13 @@ pub enum SectionInset {
     All,
 }
 
+/// Which of a card's top and bottom padding follows its spacing picker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SectionBlockInset {
+    pub top: bool,
+    pub bottom: bool,
+}
+
 /// The fill of a ghost button under the pointer:
 /// `hover:bg-muted dark:hover:bg-muted/50`.
 pub const GHOST_HOVER_FILL: Paint = Paint::Themed {

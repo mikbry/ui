@@ -178,6 +178,7 @@ pub(crate) use button::{
 };
 pub(crate) use button::{FOCUS_RING_HALO_ALPHA, FOCUS_RING_HALO_WIDTH_PX};
 pub use card::card;
+pub(crate) use card::card_border;
 #[cfg(feature = "slug")]
 pub use checkbox::checkbox_check_mark;
 pub use checkbox::{checkbox, CheckboxRegions};

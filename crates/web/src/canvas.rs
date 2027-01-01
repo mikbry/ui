@@ -176,6 +176,7 @@ use web_sys::HtmlCanvasElement;
 #[path = "canvas/attachment.rs"]
 mod attachment;
 mod calendar;
+mod card_report;
 mod combobox;
 #[cfg(test)]
 #[path = "canvas/declared_transform_tests.rs"]
@@ -8314,6 +8315,17 @@ impl CanvasHandle {
                     }))
                 })
                 .collect()
+        })
+    }
+
+    /// Test/debug: for each Card, its box, the boxes of its parts and every
+    /// shape painted for it, with the clips in effect.
+    pub fn debug_painted_cards(&self) -> Vec<serde_json::Value> {
+        CanvasApp::update(&self.inner, |app| {
+            let Some((scene, _)) = app.rebuild_scene() else {
+                return Vec::new();
+            };
+            card_report::painted_cards(app.core.tree(), &app.layouts, &scene.primitives)
         })
     }
 

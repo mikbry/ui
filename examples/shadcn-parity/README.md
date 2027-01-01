@@ -918,11 +918,22 @@ are held against the end.
   (`left`). `unmarked` names the axes a part's own element says nothing about.
 - `layout` lists variables that layout writes. What follows one is a `result`.
   A size that is a `result` in some combinations only is left to layout there.
+- `lengths` names variables that the component sets itself and that callers
+  change: `"--gutter": { "part": "widget/root", "web": "--mikui-widget-gutter" }`
+  is the reference's variable, the part that sets it and the name of ours. What
+  moves with one is stored as a multiple of it, unless layout decides it. A
+  padding or gap becomes `<PART>_PADDING_SCALE` or `<PART>_GAP_SCALE`, factors
+  of the item `<part>_<variable>_length`; a fixed length other than `0px` beside
+  a factor, or another property that follows a variable, stops the generator.
+  Corners or border widths that are not all equal make `<PART>_RADIUS` a
+  `Corners` and `<PART>_BORDER_WIDTH` an `Edges`.
 - `instance` on a part lists what an example or the component's inline style
   writes, as a list or with a reason each: it is not style.
 - `pressed-away` is a press with the pointer gone from the part, by `away`. It
   is what a press shows where no pointer hovers. `"release": "in place"` lets
   go on the part, for one that a held pointer drags.
+- `"panels": true` also scopes the DOM rules to what holds parts outside the
+  root: a dialog, a drawer, a sheet or a toast viewport.
 - A part with `motion` has its `enter` and `leave` animations stored, and the
   generator writes one item for each number that moves.
 - `when` on a part limits it to some specimens. `keep` adds a property the
@@ -1048,6 +1059,13 @@ What the reference does:
 - Arrows left and right follow the reading direction, also when vertical.
 - A Slider whose box is resized keeps its thumbs at the percentages of the old
   size, up to 2 px off, until its value changes. Ours are placed again.
+
+### Card
+
+The DOM draws the composed Card from the measured values. `node measured/verify.mjs card`
+compares its parts' styles on every combination and their places on each sized Card.
+A Card with only children has the surface and no box of its own. As in the reference,
+a title alone beside an action keeps the 4 px gap of the missing description.
 
 ## Capture fixture
 

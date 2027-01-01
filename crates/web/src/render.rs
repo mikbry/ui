@@ -1413,6 +1413,14 @@ fn render_node(
         };
         table_element_style(&element)?.set_property(property, "var(--mikui-card-spacing, 1rem)")?;
     }
+    if let Some(inset) = tree.presentation::<mikui_style::element::SectionBlockInset>(id) {
+        for (follows, property) in [(inset.top, "padding-top"), (inset.bottom, "padding-bottom")] {
+            if follows {
+                table_element_style(&element)?
+                    .set_property(property, "var(--mikui-card-spacing, 1rem)")?;
+            }
+        }
+    }
     if class_has_token(node.class.raw(), "hidden") {
         element.set_attribute("hidden", "")?;
     }
