@@ -115,7 +115,7 @@ pub mod console {
 pub use mikui_core::prelude::*;
 // SVG text to the `VectorDocument` of an icon, in the root and the prelude.
 pub use mikui_svg::{parse_svg, SvgError};
-// The query of the page's address, in the root and the prelude.
+// The query of the page's address, in the root only.
 mod page;
 pub use page::{page_query, replace_page_query};
 // Application state and async work (ADR 0026), in the root and the prelude.
@@ -616,7 +616,6 @@ pub mod prelude {
     pub use crate::application::{run, Application, Cx, Window};
     #[allow(deprecated)] // still exported while deprecated
     pub use crate::Mikui;
-    pub use crate::{page_query, replace_page_query};
     pub use mikui_core::prelude::*;
     #[cfg(not(target_arch = "wasm32"))]
     pub use mikui_core::state::{spawn_blocking, Blocking, BlockingError, Stop};
