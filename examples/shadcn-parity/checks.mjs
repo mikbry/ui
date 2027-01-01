@@ -56,6 +56,8 @@ export const MOTION_PARTS = {
   'motion-button': ['button', 'button-link', 'button-ring-dark'],
   'motion-button-dark': ['button-dark', 'button-still'],
   'motion-button-focus': ['button-focus', 'button-focus-dark'],
+  'motion-badge': ['badge', 'badge-dark', 'badge-still'],
+  'motion-badge-focus': ['badge-focus', 'badge-focus-dark'],
   ...sliced('input-group', 3),
   ...sliced('input-group-dark', 3),
   ...sliced('input-group-rtl', 3),
@@ -120,6 +122,14 @@ export const CHECKS = [
   check('button-group-places', 110),
   // It hovers and presses: a mouse, and no GPU.
   check('button-disabled-pointer', 13, 'viewer'),
+  // Measured on a developer machine: real keys and clicks, the canvas started for each case.
+  check('canvas-focus', 90),
+  check('canvas-focus-areas', 40, 'webgpu', 'verify-canvas-focus.mjs', ['areas']),
+  check('canvas-focus-caret', 80, 'webgpu', 'verify-canvas-focus.mjs', ['caret']),
+  check('canvas-focus-motion', 40, 'webgpu', 'verify-canvas-focus.mjs', ['motion']),
+  check('canvas-focus-ends', 60, 'webgpu', 'verify-canvas-focus.mjs', ['ends']),
+  check('canvas-focus-layout', 60, 'webgpu', 'verify-canvas-focus.mjs', ['layout']),
+  check('canvas-focus-presses', 45, 'webgpu', 'verify-canvas-focus.mjs', ['presses']),
   // Measured on a developer machine: real input methods and keys through DevTools.
   check('canvas-text-input', 18),
   // Measured on a developer machine: the waits between attempts are real time.
@@ -181,6 +191,8 @@ export const CHECKS = [
   motion('motion-button', 350),
   motion('motion-button-dark', 340),
   motion('motion-button-focus', 384),
+  motion('motion-badge', 120),
+  motion('motion-badge-focus', 120),
   // The slices of the two groups, expected in the same way.
   ...Object.keys(MOTION_PARTS).filter(name => /-group.*-\d$/.test(name)).map(name => motion(name, 220)),
   check('native-select', 34),

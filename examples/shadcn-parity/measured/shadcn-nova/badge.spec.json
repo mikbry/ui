@@ -1,0 +1,192 @@
+{
+  "page": "badge-specimens",
+  "panels": true,
+  "rendered": true,
+  "verify": {
+    "renderers": ["dom", "webgpu"],
+    "control": "{specimen} [data-slot=badge]",
+    "canvasCheck": "badge-cells.mjs",
+    "border": {
+      "component": "badge-size",
+      "part": "badge-size/root"
+    },
+    "family": "data-specimen-variant",
+    "node": "{variant} {linked} {invalid}",
+    "shapes": {
+      "badge/root": 0,
+      "badge/link": 0
+    },
+    "points": {
+      "inside": [0, 0.5, 3.5, 0],
+      "the border": [0.5, 0, 0, 0.5],
+      "the background": [0.5, 0, 0, -8]
+    },
+    "canvasContent": {
+      "label": {
+        "reference": "{specimen} [data-slot=badge]::text",
+        "text": "Badge"
+      }
+    }
+  },
+  "specimen": "[data-specimen-variant={variant}][data-specimen-linked={linked}][data-specimen-invalid={invalid}]",
+  "axes": {
+    "variant": [
+      "default",
+      "secondary",
+      "destructive",
+      "outline",
+      "ghost",
+      "link"
+    ],
+    "linked": [
+      "false",
+      "true"
+    ],
+    "invalid": [
+      "false",
+      "true"
+    ]
+  },
+  "states": [
+    "rest",
+    "hover",
+    "focus",
+    "pressed"
+  ],
+  "unreachable": [
+    {
+      "state": "focus",
+      "linked": "false"
+    },
+    {
+      "state": "focus-hover",
+      "linked": "false"
+    }
+  ],
+  "drive": {
+    "pointer": "{specimen} [data-slot=badge]",
+    "focus": "{specimen} [data-slot=badge]"
+  },
+  "inheritable": {
+    "color": "rgb(1, 2, 3)"
+  },
+  "parts": {
+    "badge/root": {
+      "selector": "{specimen} [data-slot=badge]",
+      "when": {
+        "linked": "false"
+      },
+      "web": "[data-slot=badge]:not(a)",
+      "target": {
+        "tag": "span"
+      }
+    },
+    "badge/link": {
+      "selector": "{specimen} [data-slot=badge]",
+      "when": {
+        "linked": "true"
+      },
+      "web": "a[data-slot=badge]",
+      "target": {
+        "tag": "a",
+        "href": "#"
+      }
+    }
+  },
+  "on": {
+    "variant": {
+      "default": "[data-variant=default]",
+      "secondary": "[data-variant=secondary]",
+      "destructive": "[data-variant=destructive]",
+      "outline": "[data-variant=outline]",
+      "ghost": "[data-variant=ghost]",
+      "link": "[data-variant=link]"
+    },
+    "invalid": {
+      "true": "[aria-invalid=true]"
+    },
+    "focus": {
+      "true": ":focus-visible"
+    },
+    "hover": {
+      "true": ":hover"
+    },
+    "pressed": {
+      "true": ":active"
+    }
+  },
+  "excluded": {
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
+    "caret-color": "follows the text colour, as currentColor",
+    "-webkit-text-fill-color": "follows the text colour, as currentColor",
+    "-webkit-text-stroke-color": "follows the text colour, as currentColor",
+    "column-rule-color": "follows the text colour, as currentColor",
+    "row-rule-color": "follows the text colour, as currentColor",
+    "text-decoration-color": "follows the text colour, as currentColor",
+    "text-emphasis-color": "follows the text colour, as currentColor",
+    "height": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "block-size": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "width": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "inline-size": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "min-width": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "min-height": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "min-inline-size": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "min-block-size": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "perspective-origin": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "transform-origin": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "column-gap": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "row-gap": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "font-size": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "line-height": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "font-weight": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "font-family": "the page's font, which the theme chooses",
+    "padding-top": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "padding-right": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "padding-bottom": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "padding-left": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "padding-block-start": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "padding-block-end": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "padding-inline-start": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "padding-inline-end": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "border-top-left-radius": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "border-top-right-radius": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "border-bottom-right-radius": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "border-bottom-left-radius": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "border-start-start-radius": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "border-start-end-radius": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "border-end-start-radius": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "border-end-end-radius": "a measure that follows the icons, not the variant or a state: badge-size holds it",
+    "border-top-style": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-top-width": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-right-style": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-right-width": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-bottom-style": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-bottom-width": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-left-style": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-left-width": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-block-start-style": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-block-start-width": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-block-end-style": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-block-end-width": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-inline-start-style": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-inline-start-width": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-inline-end-style": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "border-inline-end-width": "the border's line and width are the same in every variant and state: badge-size holds them",
+    "text-decoration": "says again what text-decoration-line says",
+    "-webkit-text-decorations-in-effect": "says again what text-decoration-line says"
+  },
+  "webOnly": {
+    "align-items": "layout inside the part, which each renderer builds itself",
+    "justify-content": "layout inside the part, which each renderer builds itself",
+    "display": "box type in the document, which the other renderers have no use for",
+    "flex-shrink": "keeps the box from shrinking in a flex row; the other renderers give it a fixed size",
+    "text-wrap-mode": "a single line, which the other renderers draw as such",
+    "overflow-x": "cuts the content off at the border; the other renderers draw a label that fits",
+    "overflow-y": "cuts the content off at the border; the other renderers draw a label that fits",
+    "overflow-block": "says again what overflow-x and overflow-y say",
+    "overflow-inline": "says again what overflow-x and overflow-y say",
+    "cursor": "the pointer shape belongs to the host element",
+    "outline-style": "the browser's own ring of a focused link, painted over its shadow ring: a keyword of the browser's, which the canvas draws as two strokes"
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing"
+}

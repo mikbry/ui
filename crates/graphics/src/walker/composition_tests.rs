@@ -537,3 +537,19 @@ fn a_combobox_shows_composing_japanese_of_a_font_of_the_system() {
         "{carets:?}"
     );
 }
+
+#[test]
+fn the_caret_line_stays_where_its_scroll_area_hides_it() {
+    let area = ScrollArea::new()
+        .class("h-24 w-80")
+        .child(View::new().class("h-96"))
+        .child(Textarea::new("ab"));
+    let mut core = Mikui::new().child(area);
+    let root = core.tree().get(core.tree().root()).unwrap().children[0];
+    let editor = core.tree().get(root).unwrap().children[1];
+    core.tree_mut().focus_text_field(editor);
+    let out = walk(core.tree_mut(), None);
+    assert_eq!(out.caret_rect, None);
+    let line = out.caret_line.expect("a caret under the area");
+    assert!(line.origin.y > 96.0, "{line:?}");
+}

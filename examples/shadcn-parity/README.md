@@ -381,6 +381,9 @@ drawn lighter. At rest, the **ink** of each pair of texts that is equal in words
 and style is compared: for each pixel of its box, how far it lies on the line
 from the ground's colour to the text's, summed, in CSS px². More than 5 %
 apart is `wrong`, stated once for each example and scale as lighter or heavier.
+A text is measured on the surface it stands on: where the box about it would
+leave what is painted behind it, as that of a Badge, both panes are read in the
+same rows of that surface.
 It is read at 1x from the captures of the run and, in the light theme, at 2x
 (state `rest-2x`, one more load of each pane, no pictures and nothing compared
 but ink and edges). The limit stands between two controls in the reference's font: a text
@@ -748,7 +751,8 @@ reference takes half the text colour: no public API sets it.
 A measured component takes its style values from the pinned reference instead
 of from hand. Skeleton, Separator, Switch, Select, the choice card of a Switch or
 Checkbox and Slider are measured. Button is measured, and only the DOM is drawn
-from its generated rules. A viewer example that uses one needs no stand-in entry, and
+from its generated rules. [Badge](#badge) is measured too, and both the DOM and
+the canvas are drawn from its values. A viewer example that uses one needs no stand-in entry, and
 `src/viewer_stand_ins.rs` reports an example that mounts fewer switches than its
 reference does, or a native Select where its reference has a Select with a list. `Toggle` without `pressed` is the same control as `Switch`.
 [`measured/`](measured) holds one folder per design system:
@@ -884,6 +888,12 @@ the canvas page cannot disable one. A change of theme is painted at once.
 Arguments name the parts to run; `part:i/n` takes every n-th case of a part
 that compares a group, from the i-th.
 
+It also compares a Button and a Badge that is a link, under the pointer and with
+the keyboard focus, in both themes, and for the Badge our DOM too. A focused
+link's outline moves its width and offset in the reference, and Chrome paints it
+at its end from the first instant, so the canvas's two strokes, drawn at once,
+are held against the end.
+
 - `inheritable` gives each listed property a value to set on the parent alone:
   where the part follows it, the cell says `inherit`, and Rust says
   `Inheritable::Inherited`.
@@ -979,6 +989,40 @@ What the reference does:
   transparent border of most variants shows the page.
 - Button Group has no right to left variation: its corners are physical, so in
   a right to left page the first button is rounded on its left, inner side.
+
+### Badge
+
+Two specs on one specimens page. `badge` holds the colours of each variant, on a
+`span` (`badge/root`) and on a link (`badge/link`), with and without
+`aria-invalid`; they are two parts because a part has one DOM target element.
+`badge-size` holds the measures with an icon at the start, at the end, at both
+or at neither. No example has an icon without `data-icon`, so none is measured.
+Variants with icons, measured beside the specs, agreed with the two combined.
+
+What the reference does:
+
+- Only `ghost` and `link` react to the pointer on a `span`; the others on a
+  link alone. `ghost` sets no text colour at rest.
+- The radius is 2.6 times `--radius`, more than half the height.
+- The fill lies under the transparent border.
+- `aria-invalid` colours the border, and the ring where the focus gives one.
+- A focused link has the 3 px shadow ring and the browser's own `auto` outline
+  over it, 1 px wide and 1 px out. The viewer's comparison reads the ring in the
+  middle of the shadow's band (`ringOf` in `viewer-surface.mjs`), where that
+  outline paints a contrasting line: it sees the colour of the page in light and
+  near it in dark.
+- That outline also paints the box's border row, in its `outline-color`. It
+  shows on an invalid link, whose border is not already that grey.
+- Its width is `fit-content`, which the data holds as a result of layout: the
+  generated rules do not say it.
+
+By hand in `styles.css`: that width, the font family, an application's palette,
+and the rules for reduced motion and forced colours. The icons are sized by the
+badge's own rule, so `keep` holds their width and height.
+
+`badge-cells.mjs` says how the canvas check differs from the Button's. A `span`
+has no hit rect on the canvas, so a ghost or link `span` keeps its rest look
+under the pointer, and those states are not compared there.
 
 ### Slider
 

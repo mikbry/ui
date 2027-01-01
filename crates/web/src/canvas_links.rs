@@ -313,9 +313,9 @@ impl CanvasApp {
             (moved, control, app.canvas.clone())
         });
         if let Some(anchor) = anchor {
-            let _ = anchor.focus();
+            let _ = anchor.focus_with_options(&render::in_place());
         } else if moved && !owner.borrow().holds_focus() {
-            let _ = canvas.focus();
+            let _ = canvas.focus_with_options(&render::in_place());
         }
         moved
     }
@@ -348,7 +348,10 @@ impl Anchor {
         };
         anchor.listen("focus", owner, move |app, _| {
             if app.try_borrow().is_ok() {
-                CanvasApp::update(app, |app| app.on_canvas_focus(node));
+                CanvasApp::update(app, |app| {
+                    app.reveal.native_focus(node);
+                    app.on_canvas_focus(node);
+                });
             }
         })?;
         anchor.listen("blur", owner, move |app, event| {
@@ -361,6 +364,9 @@ impl Anchor {
                 });
             let clear = state.interaction.focused_node == Some(node) && !to_canvas;
             drop(state);
+            if let Ok(mut state) = app.try_borrow_mut() {
+                state.reveal.release(node);
+            }
             if clear {
                 CanvasApp::update(app, CanvasApp::on_canvas_blur);
             }
@@ -413,6 +419,7 @@ impl Anchor {
                     && !event.is_composing()
                 {
                     CanvasApp::update(app, |state| {
+                        state.reveal.keyboard();
                         if state.interaction.focused_node == Some(node)
                             && overlay::routed(state.core.tree(), node)
                             && !state.confirm_dialog.is_open()
@@ -478,6 +485,12 @@ impl Anchor {
                 CanvasApp::update(app, |app| {
                     let pointer = event.pointer_id();
                     let contact = Some((node, pointer));
+                    match kind {
+                        "pointerdown" => app.reveal.press(node),
+                        "pointermove" => app.reveal.pointer(),
+                        "pointercancel" => app.reveal.release(node),
+                        _ => {}
+                    }
                     match kind {
                         "pointerenter" => app.links.hovered = Some(node),
                         "pointerdown" if event.button() == 0 => {
