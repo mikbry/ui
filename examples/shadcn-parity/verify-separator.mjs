@@ -23,12 +23,6 @@ const widths = [320, 840];
 // reference's: a known gap of its own, so that pane is left out there.
 const panesOf = {separator: ['reference', 'dom', 'gpu'], 'scroll-area': ['reference', 'gpu']};
 const themesOf = {separator: ['light', 'dark'], 'scroll-area': ['light']};
-// Known gap: the canvas does not apply `md:gap-4`, so from 768px the menu
-// keeps `gap-2` and its nth separator sits 8px further left per gap before it.
-// The offset is exact, so this fails once the gap applies.
-const behind = (pane, component, id, width, n) =>
-  pane === 'gpu' && component === 'separator' && id === 'menu' && width >= 768 ? 8 * (2 * n + 1) : 0;
-
 // The visible separators of each example: width, height, x and y inside the
 // parent box, and the parent's height.
 function pageBoxes(rows) {
@@ -129,8 +123,7 @@ try {
             }
             // The first of each kind of difference is enough to read.
             for (const [i, name] of names.entries()) {
-              const shift = n => name === 'x' ? behind(pane, component, id, width, n) : 0;
-              const at = mine.findIndex((box, n) => Math.abs(box[i] + shift(n) - expected[n][i]) > 1);
+              const at = mine.findIndex((box, n) => Math.abs(box[i] - expected[n][i]) > 1);
               if (at >= 0) failures.push(`${where} #${at}: ${name} ${mine[at][i]}, reference ${expected[at][i]}`);
             }
           }

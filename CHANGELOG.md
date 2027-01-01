@@ -223,6 +223,7 @@ breaking changes can land on minor bumps).
 - **Platform trait in `mikui-core` (#1235).** `mikui_core::platform` gains `Platform` (ADR 0022) with its neutral types, a cross-thread `WakeHandle` with a latest-value mailbox, a Cut helper that deletes only after the clipboard write succeeds, and `TestPlatform`, which needs no window system. `MikuiError` gains a `Platform` variant. No host is ported yet: `PlatformHost` stays until the last one is.
 
 ### Fixed
+- **`sm:gap-*` and `md:gap-*` apply on the canvas and in native windows (#1369),** as they do in the browser.
 - **An action in an Input Group is the reference's in the DOM (#1369):** it moves in 150 ms with its easing, border and label included, and a ghost one shows the focus on its one-pixel border. An `xs` one in a `nova` group has the reference's padding and corners.
 - **An `xs` action in a `nova` Input Group has the reference's width and corners on the canvas and in native windows (#1369),** 2 px narrower, with its label at 14 px where it was 12 px. An icon beside the label is 14 px and is now counted in the width. An action of another size has room for its icon too.
 - **An invalid Input Group has its ring without the focus (#1369),** as the reference's, in the DOM, on a canvas and in native windows.

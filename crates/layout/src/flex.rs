@@ -1693,13 +1693,8 @@ fn natural_width(
                 viewport_width,
             );
             let kids = visible_children(tree, measure, viewport_width, node);
-            // #473: direction is the one field here that can carry an
-            // `sm:`/`md:` override (`sm:flex-row` etc.) — resolve it
-            // against `viewport_width` rather than `style` directly.
-            let dir = direction(
-                &node.kind,
-                node.resolved.at_viewport(viewport_width).as_ref(),
-            );
+            // #473: `sm:flex-row` and the like resolve against `viewport_width`.
+            let dir = direction(&node.kind, style);
             let inner = match dir {
                 Direction::Row => {
                     let gap = geometry
@@ -3258,10 +3253,8 @@ fn table_column_plan(
     let col_gap = all_rows
         .iter()
         .map(|r| {
-            gap_px(
-                &tree.get(r.id).expect("row must exist").resolved,
-                Direction::Row,
-            )
+            let row = tree.get(r.id).expect("row must exist");
+            gap_px(&row.resolved.at_viewport(viewport_width), Direction::Row)
         })
         .fold(0.0_f32, f32::max);
 
@@ -3727,14 +3720,14 @@ fn layout_table(
     let mut children: Vec<(NodeId, Point, ComputedNode)> =
         Vec::with_capacity(plan.section_rows.len());
     let mut cursor_y = pad_y;
-    let section_gap = gap_px(style, Direction::Column);
+    let section_gap = gap_px(&style.at_viewport(viewport_width), Direction::Column);
     for (idx, (sec_id, rows)) in plan.section_rows.into_iter().enumerate() {
         if idx > 0 && section_gap > 0.0 {
             cursor_y += section_gap;
         }
         let sec_style = &tree.get(sec_id).expect("section must exist").resolved;
         let sec_pad_y = padding_y_px(sec_style);
-        let row_gap_y = gap_px(sec_style, Direction::Column);
+        let row_gap_y = gap_px(&sec_style.at_viewport(viewport_width), Direction::Column);
 
         let mut row_children: Vec<(NodeId, Point, ComputedNode)> = Vec::with_capacity(rows.len());
         let mut row_cursor_y = sec_pad_y;
@@ -4081,9 +4074,10 @@ fn layout_column_children(
         .presentation::<geometry::Spacing>(node.id)
         .map(|spacing| spacing.at(viewport_width).gap)
         .unwrap_or_else(|| {
-            view_geometry::for_node(tree, node.id)
-                .gap
-                .map_or_else(|| column_gap_px(style), |px| px as f32)
+            view_geometry::for_node(tree, node.id).gap.map_or_else(
+                || column_gap_px(&style.at_viewport(viewport_width)),
+                |px| px as f32,
+            )
         });
     let align_mode = align(style);
     let mut plans = plan_children(tree, measure, viewport_width, node);
@@ -4447,9 +4441,10 @@ fn layout_row_children(
 ) -> (Vec<(NodeId, Point, ComputedNode)>, Size) {
     let style = &node.resolved;
     let geometry = view_geometry::for_node(tree, node.id);
-    let gap = geometry
-        .gap
-        .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
+    let gap = geometry.gap.map_or_else(
+        || gap_px(&style.at_viewport(viewport_width), Direction::Row),
+        |px| px as f32,
+    );
     let align_mode = align(style);
     let plans = plan_children(tree, measure, viewport_width, node);
 
