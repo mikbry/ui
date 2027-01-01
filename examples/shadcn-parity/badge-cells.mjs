@@ -10,7 +10,13 @@
 // - it may have a mark at each end.
 import { cellsCheck } from './button-cells.mjs';
 import { expand, matches } from './measured/measure.mjs';
-import { over, wanted } from './measured/verify-canvas.mjs';
+import { wanted } from './measured/verify-canvas.mjs';
+
+/** The border of a focused link as it shows: the browser's outline is painted over it. */
+export function underOutline(tint, border) {
+  const alpha = tint[3] + border[3] * (1 - tint[3]);
+  return [...border.slice(0, 3).map((v, i) => alpha ? (tint[i] * tint[3] + v * border[3] * (1 - tint[3])) / alpha : v), alpha];
+}
 
 const length = value => parseFloat(wanted(value));
 const outlined = style => style['outline-style'] !== undefined && style['outline-style'] !== 'none';
@@ -43,8 +49,7 @@ const rules = content => ({
   },
   border: (style, border, color) => {
     if (!outlined(style)) return border;
-    const tint = color(style['outline-color']);
-    return [...over(tint, border), border[3]];
+    return underOutline(color(style['outline-color']), border);
   },
   content: (_, axis) => Object.fromEntries(Object.entries(content).filter(([, item]) => matches(item.when, axis))),
   icon: (mark, node, mirrored) => {

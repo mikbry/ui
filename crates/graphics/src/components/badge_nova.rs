@@ -100,6 +100,11 @@ pub(crate) fn paint(
         let tint = recipe_color(recipe.paint("default", dark, valid, None).ring, tokens);
         edge = composite_over(tint, edge, BlendSpace::SrgbDirect);
     }
+    // A translucent border that moves, or that the outline painted, is mixed with
+    // its fill here: the linear canvas's mix of a grey over a colour is off.
+    if (focus || shown.border.is_some()) && fill.a >= 1.0 && edge.a > 0.0 && edge.a < 1.0 {
+        edge = composite_over(edge, fill, BlendSpace::SrgbDirect);
+    }
     // The border lies over the badge's own fill.
     let border =
         crate::theme::stroke_for_blend_space(edge, fill, ctx.current_background, ctx.blend_space);

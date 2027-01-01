@@ -887,6 +887,12 @@ the canvas page cannot disable one. A change of theme is painted at once.
 Arguments name the parts to run; `part:i/n` takes every n-th case of a part
 that compares a group, from the i-th.
 
+It also compares a Button and a Badge that is a link, under the pointer and with
+the keyboard focus, in both themes, and for the Badge our DOM too. A focused
+link's outline moves its width and offset in the reference, and Chrome paints it
+at its end from the first instant, so the canvas's two strokes, drawn at once,
+are held against the end.
+
 - `inheritable` gives each listed property a value to set on the parent alone:
   where the part follows it, the cell says `inherit`, and Rust says
   `Inheritable::Inherited`.
