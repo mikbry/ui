@@ -522,6 +522,8 @@ check motion-list: node verify-motion.mjs list-below list-above list-below-direc
 check motion-button: node verify-motion.mjs button button-link button-ring-dark [webgpu-pointer]
 check motion-button-dark: node verify-motion.mjs button-dark button-still [webgpu-pointer]
 check motion-button-focus: node verify-motion.mjs button-focus button-focus-dark [webgpu-pointer]
+check motion-badge: node verify-motion.mjs badge badge-dark badge-still [webgpu-pointer]
+check motion-badge-focus: node verify-motion.mjs badge-focus badge-focus-dark [webgpu-pointer]
 check motion-input-group-1: node verify-motion.mjs input-group:1/3 [webgpu-pointer]
 check motion-input-group-2: node verify-motion.mjs input-group:2/3 [webgpu-pointer]
 check motion-input-group-3: node verify-motion.mjs input-group:3/3 [webgpu-pointer]

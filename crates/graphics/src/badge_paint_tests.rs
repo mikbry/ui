@@ -485,6 +485,22 @@ fn close(a: Color, b: Color) -> bool {
         .all(|d| d.abs() < 1e-3)
 }
 
+/// The opacity under which the badge's fill and its label are painted.
+fn drawn_under(output: &WalkOutput, node: NodeId) -> [f32; 2] {
+    let (rect, mut open, mut found) = (place(output, node), vec![1.0], [0.0; 2]);
+    for primitive in &output.scene.primitives {
+        let under = *open.last().expect("the page");
+        match primitive {
+            Primitive::PushTransform(transform) => open.push(under * transform.opacity),
+            Primitive::PopTransform => drop(open.pop()),
+            Primitive::Quad(quad) if quad.rect == rect => found[0] = under,
+            Primitive::Text(text) if text.content == "Beta" => found[1] = under,
+            _ => {}
+        }
+    }
+    found
+}
+
 #[test]
 fn a_label_badge_follows_its_field_as_the_label_does() {
     let _lock = preference();
@@ -499,18 +515,15 @@ fn a_label_badge_follows_its_field_as_the_label_does() {
         Page::new(View::new().child(field))
     };
     for disabled in [false, true] {
-        let page = field(BadgeVariant::Secondary, disabled, false);
-        let shown = page.core.tree().declared_transform(page.badges()[0]);
+        let mut page = field(BadgeVariant::Secondary, disabled, false);
+        let output = page.frame(0);
         let opacity = if disabled {
             mikui_style::field::field().disabled_opacity
         } else {
             1.0
         };
-        assert_eq!(
-            shown.map(|transform| transform.opacity),
-            Some(opacity),
-            "disabled {disabled}"
-        );
+        let shown = drawn_under(&output, page.badges()[0]);
+        assert_eq!(shown, [opacity; 2], "disabled {disabled}");
     }
     // Only a badge without a colour of its own takes the invalid field's.
     for (variant, takes) in [

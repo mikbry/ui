@@ -1,7 +1,7 @@
 //! The DOM's Nova Badge: the measured rules, and what is kept by hand.
 #![cfg(target_arch = "wasm32")]
 
-use mikui_core::components::{Badge, BadgePalette, BadgeVariant, Mikui};
+use mikui_core::components::{Badge, BadgePalette, BadgeVariant, Field, Mikui, TextField};
 use mikui_runtime::ButtonIconPosition;
 use mikui_style::element::{Inheritable, Paint};
 use mikui_style::measured::shadcn_nova::{badge as look, badge_size as size};
@@ -268,6 +268,46 @@ fn a_ghost_badge_takes_the_colour_around_it() {
     assert_eq!(page.css(0, "color"), rest);
     let rest = page.text(look::link_text_color(look::Variant::Ghost, false), false);
     assert_eq!(page.css(1, "color"), rest);
+}
+
+#[wasm_bindgen_test]
+fn a_label_badge_follows_its_field() {
+    let body = document().body().unwrap();
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(&format!("{DEFAULT_COMPONENT_CSS}{APP}{STILL}")));
+    body.append_child(&style).unwrap();
+    let shown = |variant, disabled, invalid| {
+        let field = Field::new("Name", TextField::new("").id("name"))
+            .label_badge(Badge::new("Beta").variant(variant).nova())
+            .disabled(disabled)
+            .invalid(invalid);
+        let owner = Rc::new(RefCell::new(Mikui::new().child(field).into_parts().0));
+        let registry = WebRendererRegistry::with_defaults();
+        let mounted = render_tree(&owner.borrow(), &document(), &registry, "", &owner).unwrap();
+        let root = document().create_element("div").unwrap();
+        root.set_attribute("data-mikui-root", "").unwrap();
+        root.append_child(&mounted).unwrap();
+        body.append_child(&root).unwrap();
+        let badge = root.query_selector(".badge-nova").unwrap().unwrap();
+        let found = (css(&badge, "opacity"), css(&badge, "color"));
+        root.remove();
+        found
+    };
+    assert_eq!(shown(BadgeVariant::Secondary, false, false).0, "1");
+    assert_eq!(shown(BadgeVariant::Secondary, true, false).0, "0.5");
+    // Only a badge without a colour of its own takes the invalid field's.
+    for (variant, takes) in [
+        (BadgeVariant::Ghost, true),
+        (BadgeVariant::Secondary, false),
+    ] {
+        let [valid, invalid] = [false, true].map(|invalid| shown(variant, false, invalid).1);
+        assert_eq!(
+            valid != invalid,
+            takes,
+            "{variant:?}: {valid} and {invalid}"
+        );
+    }
+    style.remove();
 }
 
 #[wasm_bindgen_test]
