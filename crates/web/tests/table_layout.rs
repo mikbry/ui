@@ -1,7 +1,10 @@
 #![cfg(target_arch = "wasm32")]
 //! What the browser lays out in a Table: its columns, width, sides and padding.
 
-use mikui_core::components::{Checkbox, Mikui, Table, TableCell, TableRow, Text, View};
+use mikui_core::components::{
+    Badge, Button, Checkbox, DropdownMenu, HoverCard, MenuEntry, Mikui, Popover, Select, Table,
+    TableCell, TableRow, Text, Tooltip, View,
+};
 use mikui_runtime::{AppTree, NodeId};
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
@@ -330,5 +333,281 @@ fn a_cell_is_padded_and_has_none_at_the_inline_end_beside_a_checkbox() {
                 assert_eq!(padding(&cell), ["16px"; 4], "padded: {padded}");
             }
         }
+    }
+}
+
+/// A head, a body cell and a footer cell, with a class on the table, on every
+/// row, on the head, on the other cells and on the texts inside them.
+fn weighed(table: &str, row: &str, head: &str, cell: &str, text: &str) -> Table {
+    let body = |content: &str| Text::new(content).class(text);
+    Table::new()
+        .class(table)
+        .header(
+            TableRow::new()
+                .class(row)
+                .cell(TableCell::header().class(head).child(Text::new("Head"))),
+        )
+        .row(
+            TableRow::new()
+                .class(row)
+                .cell(TableCell::new().class(cell).child(body("Body"))),
+        )
+        .footer_row(
+            TableRow::new()
+                .class(row)
+                .cell(TableCell::new().class(cell).child(body("Foot"))),
+        )
+}
+
+/// The weights of the head's, the body's and the footer's text.
+fn weights(mounted: &Mounted) -> [String; 3] {
+    ["th p", "tbody p", "tfoot p"].map(|part| computed(&mounted.one(part), "font-weight"))
+}
+
+#[wasm_bindgen_test]
+fn a_weight_reaches_the_texts_as_in_a_browser() {
+    for direction in ["ltr", "rtl"] {
+        let at = |table: Table| {
+            let mounted = Mounted::new(Mikui::new().child(table), direction);
+            weights(&mounted)
+        };
+        assert_eq!(at(weighed("", "", "", "", "")), ["500", "400", "500"]);
+        for (class, weight) in [
+            ("font-normal", "400"),
+            ("font-medium", "500"),
+            ("font-semibold", "600"),
+            ("font-bold", "700"),
+        ] {
+            // The head's and the footer's own 500 win over one further out.
+            assert_eq!(
+                at(weighed(class, "", "", "", "")),
+                ["500", weight, "500"],
+                "table {class}"
+            );
+            assert_eq!(
+                at(weighed("", class, "", "", "")),
+                ["500", weight, weight],
+                "row {class}"
+            );
+            assert_eq!(
+                at(weighed("", "", class, "", "")),
+                [weight, "400", "500"],
+                "head {class}"
+            );
+            assert_eq!(
+                at(weighed("", "", "", class, "")),
+                ["500", weight, weight],
+                "cell {class}"
+            );
+            // A text's own weight wins over all.
+            let own = if class == "font-bold" {
+                ("font-normal", "400")
+            } else {
+                ("font-bold", "700")
+            };
+            assert_eq!(
+                at(weighed(class, class, class, class, own.0)),
+                [weight, own.1, own.1],
+                "text in {class}"
+            );
+
+            // The head's, the body's and the footer's section.
+            for section in 0..3 {
+                let mounted =
+                    Mounted::new(Mikui::new().child(weighed("", "", "", "", "")), direction);
+                let id = {
+                    let tree = mounted.tree.borrow();
+                    let table = tree.get(tree.root()).unwrap().children[0];
+                    tree.get(table).unwrap().children[section]
+                };
+                mounted.tree.borrow_mut().set_class(id, class).unwrap();
+                let element = mounted.all("thead, tbody, tfoot").remove(section);
+                // `render_tree` does not follow a later class.
+                element.set_class_name(class);
+                let mut want = ["500", "400", "500"];
+                if section > 0 {
+                    want[section] = weight;
+                }
+                assert_eq!(weights(&mounted), want, "section {section} {class}");
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_button_and_a_badge_keep_their_weight_in_a_weighted_cell() {
+    let parts = || {
+        (
+            Button::new("Press"),
+            Badge::new("Plain"),
+            Badge::new("Nova").nova(),
+        )
+    };
+    let table = |class: &str| {
+        let fill = |cell: TableCell| {
+            let (button, plain, nova) = parts();
+            cell.class(class).child(button).child(plain).child(nova)
+        };
+        let row = |cell: TableCell| TableRow::new().class(class).cell(fill(cell));
+        Table::new()
+            .class(class)
+            .header(row(TableCell::header()))
+            .row(row(TableCell::new()))
+            .footer_row(row(TableCell::new()))
+    };
+    let read = |class: &str| {
+        let mounted = Mounted::new(Mikui::new().child(table(class)), "ltr");
+        mounted
+            .all("button, .badge, .badge-nova")
+            .iter()
+            .map(|el| computed(el, "font-weight"))
+            .collect::<Vec<_>>()
+    };
+    let own = read("");
+    assert_eq!(own.len(), 9);
+    // The plain Badge has the weight of its place: head, body, footer.
+    assert_eq!([&own[1], &own[4], &own[7]], ["500", "400", "500"]);
+    for class in ["font-normal", "font-medium", "font-semibold", "font-bold"] {
+        assert_eq!(read(class), own, "{class}");
+    }
+    // A class on the Badge itself still wins.
+    let badge = Badge::new("Own").class("font-bold");
+    let row = TableRow::new().cell(TableCell::new().child(badge));
+    let mounted = Mounted::new(Mikui::new().child(Table::new().row(row)), "ltr");
+    assert_eq!(computed(&mounted.one(".badge"), "font-weight"), "700");
+}
+
+fn menu() -> DropdownMenu {
+    DropdownMenu::new(Button::new("Open")).entries([MenuEntry::new("Edit")])
+}
+
+/// Each overlay with a trigger in a wrapper of its own.
+fn overlay(cell: TableCell, kind: &str) -> TableCell {
+    match kind {
+        "dropdown menu" => cell.child(menu()),
+        "popover" => cell.child(Popover::new("Open", "Title")),
+        "composed popover" => cell.child(Popover::with_trigger(Button::new("Open"))),
+        "tooltip" => cell.child(Tooltip::new("Tip").trigger(Button::new("Open"))),
+        "shortcut tooltip" => cell.child(Tooltip::description(Button::new("Open"), "Tip")),
+        "hover card" => cell.child(HoverCard::with_trigger(Button::new("Open"))),
+        _ => cell.child(Select::new().option("Open")),
+    }
+}
+
+const OVERLAYS: [&str; 7] = [
+    "dropdown menu",
+    "popover",
+    "composed popover",
+    "tooltip",
+    "shortcut tooltip",
+    "hover card",
+    "select",
+];
+
+/// The space left and right of the first button inside `outer`.
+fn room(mounted: &Mounted, outer: &str) -> (f64, f64) {
+    let outer = mounted.one(outer);
+    let inner = outer.query_selector("button").unwrap().expect("a trigger");
+    let (outer, inner) = (
+        outer.get_bounding_client_rect(),
+        inner.get_bounding_client_rect(),
+    );
+    (inner.left() - outer.left(), outer.right() - inner.right())
+}
+
+#[wasm_bindgen_test]
+fn a_trigger_follows_the_side_of_its_cell() {
+    let mut wrong = Vec::new();
+    for kind in OVERLAYS {
+        for direction in ["ltr", "rtl"] {
+            for class in ["", "text-right", "text-center", "text-left"] {
+                let row = TableRow::new().cell(overlay(TableCell::new().class(class), kind));
+                let mounted = Mounted::new(Mikui::new().child(Table::new().row(row)), direction);
+                let (left, right) = room(&mounted, "td");
+                // The cell's padding is 8px on each side.
+                // A Select's trigger is a block of its own width, as the
+                // reference's is: it stays at the start.
+                let side = if kind == "select" { "" } else { class };
+                let follows = match side {
+                    "text-center" => (left - right).abs() < 1.0 && left > 100.0,
+                    "text-right" => (right - 8.0).abs() < 1.0,
+                    "text-left" => (left - 8.0).abs() < 1.0,
+                    _ if direction == "ltr" => (left - 8.0).abs() < 1.0,
+                    _ => (right - 8.0).abs() < 1.0,
+                };
+                if !follows {
+                    wrong.push(format!("{kind} {direction} {class:?}: {left} | {right}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[wasm_bindgen_test]
+fn a_menu_outside_a_table_stays_where_it_was() {
+    for direction in ["ltr", "rtl"] {
+        let view = View::new().class("plain").child(menu());
+        let mounted = Mounted::new(Mikui::new().child(view), direction);
+        let (left, right) = room(&mounted, ".plain");
+        assert!((left - right).abs() < 1.0 && left > 100.0, "{left} {right}");
+        let trigger = mounted.one("[data-slot=dropdown-menu-trigger]");
+        let wrapper = trigger.parent_element().unwrap();
+        assert_eq!(computed(&wrapper, "display"), "flex");
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_checkbox_does_not_raise_its_row() {
+    let table = |checkbox: bool| {
+        let first = |head: bool| {
+            let cell = if head {
+                TableCell::header()
+            } else {
+                TableCell::new()
+            };
+            if checkbox {
+                cell.child(Checkbox::new().nova())
+            } else {
+                cell.child(Text::new("x"))
+            }
+        };
+        let row = || {
+            TableRow::new()
+                .cell(first(false))
+                .cell(TableCell::text("name"))
+        };
+        Table::new()
+            .header(
+                TableRow::new()
+                    .cell(first(true))
+                    .cell(TableCell::header_text("Name")),
+            )
+            .row(row())
+            .row(row())
+            .row(row())
+    };
+    for direction in ["ltr", "rtl"] {
+        let heights = |checkbox: bool| {
+            let mounted = Mounted::new(Mikui::new().child(table(checkbox)), direction);
+            mounted
+                .all("tr, table")
+                .iter()
+                .map(|el| el.get_bounding_client_rect().height())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(heights(true), heights(false), "{direction}");
+        // The box stays in the middle of its row's text, whatever the font.
+        let mounted = Mounted::new(Mikui::new().child(table(true)), direction);
+        mounted
+            .host
+            .set_attribute("style", "width: 600px; font-family: Arial")
+            .unwrap();
+        let middle = |selector: &str| {
+            let rect = mounted.one(selector).get_bounding_client_rect();
+            rect.top() + rect.height() / 2.0
+        };
+        let off = middle("td .checkbox") - middle("td p");
+        assert!(off.abs() < 0.6, "{off}");
     }
 }

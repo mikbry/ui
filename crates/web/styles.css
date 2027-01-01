@@ -772,6 +772,15 @@
   :where(.table.text-right, .table .text-right) { text-align: right; }
   :where(.table.text-start, .table .text-start) { text-align: start; }
   :where(.table.text-end, .table .text-end) { text-align: end; }
+  /* A plain Badge declares no weight: it keeps its place's, not a class's
+     further out. Before the classes, so that its own still wins. */
+  :where(.table .badge) { font-weight: 400; }
+  :where(.table :is(.table-head, tfoot) .badge) { font-weight: 500; }
+  /* A weight, likewise after the head's and the footer's own. */
+  :where(.table.font-normal, .table .font-normal) { font-weight: 400; }
+  :where(.table.font-medium, .table .font-medium) { font-weight: 500; }
+  :where(.table.font-semibold, .table .font-semibold) { font-weight: 600; }
+  :where(.table.font-bold, .table .font-bold) { font-weight: 700; }
 
   /* `Image` (#196). `border-radius` on an `<img>` clips its own bitmap
      directly — no extra wrapper/overflow:hidden needed. `object-fit`
@@ -950,6 +959,9 @@
     outline-offset: 2px;
     transition: box-shadow 0.15s;
   }
+  /* A cell's own box is a block, as the reference's is: in a line it would
+     sit on the baseline and raise its row. */
+  :where(.table-head, .table-cell) > :where(.checkbox) { display: grid; }
   :where(.dark .checkbox) {
     background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 30%, transparent);
   }
@@ -2187,6 +2199,18 @@
 }
 :where([data-slot="button-group"][data-orientation="horizontal"] > *) > [data-slot="dropdown-menu-trigger"]:where(:not([data-size]), [data-size="inline"]) {
   flex: 1 0 auto;
+}
+
+/* In a Table cell a trigger follows the cell's side, as a button of the
+   cell's own does. The wrappers that an app's flex utilities would lay out are
+   blocks there. A button group places its own. */
+.table :is(.table-cell, .table-head) :is(
+  [data-slot="popover"],
+  [data-slot="tooltip"],
+  :has(> .mikui-tooltip-automatic),
+  :has(> [data-slot="dropdown-menu-trigger"])
+):where(:not([data-slot="button-group"] > *)) {
+  display: block;
 }
 
 /* Join only the inner edges, including when a host's unlayered .btn
