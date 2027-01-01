@@ -109,8 +109,9 @@ neither needs a token.
   `cargo publish --dry-run` of every published crate, which compiles each from
   its package.
 - `node scripts/check-outside-project.mjs` makes a project outside the
-  repository from the packages alone, builds it and opens its windows. It needs
-  a display and a GPU adapter. With `--minimum` it opens nothing: it compiles
+  repository from the packages alone, builds it and opens its windows: one for
+  the first program of `README.md` and one for each example that the package of
+  `mikui` lists. It needs a display and a GPU adapter. With `--minimum` it opens nothing: it compiles
   the project with the `rust-version` of `Cargo.toml` and the newest
   dependencies that the manifests allow. The job `msrv` runs that.
 
@@ -118,9 +119,16 @@ Both take `--allow-dirty` to pack changes that are not committed.
 
 CI runs them as the jobs `publish-rehearsal` and `outside-project` (Linux, macOS
 and Windows) when a change can change a package: a `Cargo.toml`, `Cargo.lock`,
-`build.rs` or `rust-toolchain.toml`, `crates/mikui/renderer.rs`, these checks
-and their fixtures, or the workflow. `.github/scripts/changes.mjs` has the list,
+`build.rs` or `rust-toolchain.toml`, `crates/mikui/renderer.rs`,
+`crates/mikui/examples/`, these checks and their fixtures, or the workflow. `.github/scripts/changes.mjs` has the list,
 and reads the diff of a pull request and of a push to `main` alike. A release
 changes the version in the manifests, so it runs both by itself. Add the label
 `ci:packages` to run them for another change of code; a change of documents
 only still skips them.
+
+The `mikui` package brings the examples that
+`crates/mikui/examples/examples.toml` lists, each a program complete in one file.
+To add one, write the file, list it in `examples.toml`, add its path to `include`
+in `crates/mikui/Cargo.toml`, and add to
+`crates/mikui/tests/fixtures/outside-project/main.rs` its module and what its
+window must show.

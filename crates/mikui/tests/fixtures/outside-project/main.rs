@@ -1,7 +1,7 @@
 //! Starts one program in its own window, as a new user would, and watches the
-//! run: `starts hello` or `starts live_table`. It is not a part of the
-//! repository's workspace; `scripts/check-outside-project.mjs` builds it
-//! beside copies of the two programs.
+//! run: `starts readme`, or `starts` with the name of a listed example. It is
+//! not a part of the repository's workspace; `scripts/check-outside-project.mjs`
+//! builds it beside copies of these programs.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,8 +11,12 @@ use mikui_core::application::EventContext;
 use mikui_core::platform::TimerToken;
 use mikui_runtime::NodeKind;
 
+mod counter;
 mod hello;
 mod live_table;
+mod readme;
+mod text_input;
+mod user;
 
 /// The repository's helper for AppKit windows that nobody sees.
 #[cfg(target_os = "macos")]
@@ -26,7 +30,7 @@ const PATIENCE: Duration = Duration::from_secs(40);
 
 /// What the run still has to show.
 enum Wanted {
-    /// The text of the first program of README.md, and a frame.
+    /// This text, and a frame.
     Text(&'static str),
     /// A frame, and then the values of the table.
     Table,
@@ -139,10 +143,19 @@ fn observe(mut run: Run) {
 
 fn main() {
     let name = std::env::args().nth(1).unwrap_or_default();
+    // Each listed example needs a module above and what it must show here.
     let (wanted, start): (_, fn() -> Result<(), mikui::MikuiError>) = match name.as_str() {
+        "readme" => (Wanted::Text("Hello World!"), readme::start),
         "hello" => (Wanted::Text("Hello World!"), hello::start),
+        "counter" => (Wanted::Text("0"), counter::start),
         "live_table" => (Wanted::Table, live_table::start),
-        other => panic!("no program is named {other:?}"),
+        "text_input" => (Wanted::Text("Type here"), text_input::start),
+        // The request takes a second, so this shows that it finished.
+        "user" => (Wanted::Text("Ada"), user::start),
+        other => {
+            eprintln!("starts: FAIL the listed example {other:?} has no expectation in main.rs");
+            std::process::exit(1);
+        }
     };
     let done = Rc::new(Cell::new(false));
     observe(Run {

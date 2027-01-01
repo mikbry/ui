@@ -64,11 +64,12 @@ export function decideCode(paths) {
 // rehearsal of the publication and the project outside the repository.
 const PACKAGE_NAMES = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'build.rs'];
 export const PACKAGE_PATHS = [
+  '.github/scripts/examples-list.mjs',
   '.github/scripts/published-crates.mjs',
   '.github/workflows/ci.yml',
   'README.md',
   'crates/graphics/tests/common/visible.rs',
-  'crates/mikui/examples/live_table.rs',
+  'crates/mikui/examples/',
   'crates/mikui/renderer.rs',
   'crates/mikui/tests/fixtures/outside-project/',
   'scripts/check-outside-project.mjs',
