@@ -591,6 +591,29 @@ fn a_label_badge_follows_its_field_as_the_label_does() {
             }
         }
     }
+    // So does its border, translucent in dark: the group is mixed as CSS mixes it,
+    // whatever the target blends in.
+    for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+        for space in [BlendSpace::Linear, BlendSpace::SrgbDirect] {
+            let mut page = field(BadgeVariant::Outline, true, false);
+            (page.theme, page.space) = (theme, space);
+            let output = page.frame(0);
+            let rect = snap_box(place(&output, page.badges()[0]), 1., 1.).expect("a box");
+            let mut quads = output.scene.primitives.iter().filter_map(|it| match it {
+                Primitive::Quad(quad) if quad.rect == rect => quad.stroke,
+                _ => None,
+            });
+            let shown = quads.next().expect("a border").color;
+            let backdrop = seed_ambient_background(&theme, None);
+            let border = recipe_color(Named::Token(Token::Border), &theme.tokens);
+            let opacity = mikui_style::field::field().disabled_opacity;
+            let wanted = srgb_over(
+                srgb_over(border, backdrop).multiply_alpha(opacity),
+                backdrop,
+            );
+            assert!(close(shown, wanted), "{space:?}: {shown:?}, CSS {wanted:?}");
+        }
+    }
     // Only a badge without a colour of its own takes the invalid field's.
     for (variant, takes) in [
         (BadgeVariant::Ghost, true),

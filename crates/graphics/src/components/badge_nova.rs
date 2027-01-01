@@ -115,9 +115,20 @@ pub(crate) fn paint(
     if (focus || shown.border.is_some()) && fill.a >= 1.0 && edge.a > 0.0 && edge.a < 1.0 {
         edge = composite_over(edge, fill, BlendSpace::SrgbDirect);
     }
+    // A badge that fades as a group is mixed as CSS mixes it, from its CSS colours.
+    let grouped = crate::fade::dims_as_group(
+        ctx.tree,
+        node.id,
+        node.transform.opacity,
+        ctx.current_background,
+    );
+    let space = if grouped {
+        BlendSpace::SrgbDirect
+    } else {
+        ctx.blend_space
+    };
     // The border lies over the badge's own fill.
-    let border =
-        crate::theme::stroke_for_blend_space(edge, fill, ctx.current_background, ctx.blend_space);
+    let border = crate::theme::stroke_for_blend_space(edge, fill, ctx.current_background, space);
     let text = shown.label.unwrap_or(wanted.label);
     let radius = recipe.radius_px(ctx.theme.tokens.spacing.radius_relaxed);
     let corner_radii = CornerRadii::all(radius);
@@ -185,7 +196,7 @@ pub(crate) fn paint(
         }
     }
     if shown.ring_width > 0.0 && shown.ring.a > 0.0 {
-        let ring = halo_color(shown.ring, ctx.current_background, ctx.blend_space);
+        let ring = halo_color(shown.ring, ctx.current_background, space);
         emit_halo_of(ctx.scene, boxed, corner_radii, shown.ring_width, 0.0, ring);
     }
     if focus {

@@ -5534,12 +5534,7 @@ fn walk_node(
     // A marked group over a flat backdrop takes the colours CSS gives it.
     // Fading each shape blends in the target's space and shows what lies under.
     let opacity = transform.opacity;
-    let grouped = opacity > 0.
-        && opacity < 1.
-        && ctx.current_background.a >= 1.
-        && tree
-            .presentation::<mikui_runtime::view_geometry::GroupOpacity>(node.id)
-            .is_some();
+    let grouped = crate::fade::dims_as_group(tree, node.id, opacity, ctx.current_background);
     let backdrop = ctx.current_background;
     let mut faded = transform;
     if grouped {

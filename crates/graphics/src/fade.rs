@@ -1,5 +1,8 @@
 //! The opacity of a filled shape, painted as a browser blends it.
 
+use mikui_runtime::view_geometry::GroupOpacity;
+use mikui_runtime::{AppTree, NodeId};
+
 use crate::components::{composite_over, BlendSpace};
 use crate::theme::css_neutral_fill;
 use crate::types::{Color, CornerRadii, Primitive, Quad, Rect};
@@ -70,6 +73,16 @@ pub(crate) fn ring_crossings(painted: &[Primitive], ring: Quad, color: Color) ->
         patches.extend(std::iter::repeat_n(Primitive::PopClip, depth));
     }
     patches
+}
+
+/// Whether the walker gives the colours of `node`, a marked group at `opacity`,
+/// to [`dim_group`]: that needs a flat backdrop. What paints such a group hands
+/// over the CSS colours, not ones corrected for the target.
+pub(crate) fn dims_as_group(tree: &AppTree, node: NodeId, opacity: f32, backdrop: Color) -> bool {
+    opacity > 0.
+        && opacity < 1.
+        && backdrop.a >= 1.
+        && tree.presentation::<GroupOpacity>(node).is_some()
 }
 
 /// Give a group's colours what CSS `opacity` shows of them. `false` if it holds
