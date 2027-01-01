@@ -111,6 +111,8 @@ pub(super) struct DeviceState {
     refuse: bool,
     /// Test seam: a new device serves no window that was open.
     unserving: bool,
+    /// Test seam: give surfaces the window's size as it is.
+    unfitted: bool,
 }
 
 impl Default for DeviceState {
@@ -125,6 +127,7 @@ impl Default for DeviceState {
             opened: false,
             refuse: false,
             unserving: false,
+            unfitted: false,
         }
     }
 }
@@ -168,7 +171,8 @@ fn request(
     }))
     .ok_or("request_adapter gave no answer")?
     .map_err(|e| format!("request_adapter failed: {e}"))?;
-    let (device, queue) = at_once(adapter.request_device(&super::device_descriptor()))
+    let descriptor = super::device_descriptor(super::device_limits(&adapter));
+    let (device, queue) = at_once(adapter.request_device(&descriptor))
         .ok_or("request_device gave no answer")?
         .map_err(|e| format!("request_device failed: {e}"))?;
     let cell = Arc::new(LossCell::default());
@@ -373,12 +377,75 @@ impl ApplicationRenderer {
     pub fn __debug_unserve_windows(&self, unserve: bool) {
         lock(&self.0.device).unserving = unserve;
     }
+
+    /// Test seam: with `false`, a surface gets the window's size as it is, so
+    /// that it refuses one larger than the device's largest texture.
+    #[doc(hidden)]
+    pub fn __debug_fit_windows(&self, fit: bool) {
+        lock(&self.0.device).unfitted = !fit;
+    }
+
+    /// The size of the surface and frame of a window on `device`:
+    /// [`fitted_size`] for its largest texture and the window's present scale.
+    pub(super) fn fit_window(&self, device: &wgpu::Device, window: &Kept) -> (u32, u32) {
+        if lock(&self.0.device).unfitted {
+            return window.size;
+        }
+        let largest = device.limits().max_texture_dimension_2d;
+        if window.size.0.max(window.size.1) <= largest {
+            return window.size;
+        }
+        fitted_size(window.size, window.scale.now(), largest)
+    }
+}
+
+/// `size` if no side is longer than `largest`, and otherwise both sides shrunk
+/// by the same factor, to whole steps of an integer window `scale`: Wayland
+/// ends an application whose buffer is not a multiple of it. A window with a
+/// fractional scale has no such rule.
+pub(super) fn fitted_size(size: (u32, u32), scale: f64, largest: u32) -> (u32, u32) {
+    let (width, height) = size;
+    if width.max(height) <= largest {
+        return size;
+    }
+    let whole = scale >= 1.0 && scale.fract() == 0.0 && scale <= largest.into();
+    let step = if whole { scale as u32 } else { 1 };
+    let (width, height) = crate::types::clamped_physical_size(
+        (width / step).into(),
+        (height / step).into(),
+        1.0,
+        (largest / step).max(1),
+    );
+    (width * step, height * step)
+}
+
+/// Reads a window's scale factor, which changes with its display. Called on
+/// the thread that resizes or draws, so it may not wait for another one.
+pub(super) struct Scale(pub(super) Box<dyn Fn() -> f64 + Send + Sync>);
+
+impl Scale {
+    /// For a window system that takes a surface of any size.
+    #[cfg_attr(not(any(winit_shell, target_os = "macos")), allow(dead_code))]
+    pub(super) fn any() -> Self {
+        Self(Box::new(|| 1.0))
+    }
+
+    fn now(&self) -> f64 {
+        (self.0)()
+    }
+}
+
+impl fmt::Debug for Scale {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Scale")
+    }
 }
 
 /// What a window keeps across devices.
 #[derive(Debug)]
 pub(super) struct Kept {
     pub(super) size: (u32, u32),
+    pub(super) scale: Scale,
     /// The transparency that was asked for, not what a surface gave.
     pub(super) asked_transparent: bool,
     /// What the present or last surface gave.
@@ -396,9 +463,10 @@ pub(super) struct Kept {
 
 impl Kept {
     #[cfg_attr(not(any(winit_shell, target_os = "macos")), allow(dead_code))]
-    pub(super) fn new(size: (u32, u32), asked_transparent: bool) -> Self {
+    pub(super) fn new(size: (u32, u32), scale: Scale, asked_transparent: bool) -> Self {
         Self {
             size,
+            scale,
             asked_transparent,
             transparent: asked_transparent,
             sample_count: 1,
@@ -559,7 +627,8 @@ impl<W> SurfaceRenderer<'_, W> {
             .surface
             .as_ref()
             .ok_or_else(|| MikuiError::initialization("create_surface failed"))?;
-        let (config, mut frame) = super::surface_frame(&present, surface, &self.kept)?;
+        let size = self.application.fit_window(&present.gpu.device, &self.kept);
+        let (config, mut frame) = super::surface_frame(&present, surface, &self.kept, size)?;
         self.kept.apply(&mut frame);
         self.kept.transparent = frame.transparent;
         self.kept.sample_count = frame.sample_count;

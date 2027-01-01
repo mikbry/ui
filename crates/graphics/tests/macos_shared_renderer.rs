@@ -194,7 +194,8 @@ mod windows {
     }
 
     /// A surface that a healthy device refuses to configure, here for its
-    /// size, leaves the window open, also when it is refused twice.
+    /// size, leaves the window open, also when it is refused twice. The size is
+    /// not fitted to the device here, so that the surface gets it.
     fn refused_surface_case<W>(renderer: &mut SurfaceRenderer<'_, W>, text: &FrameText) {
         let application = &text.application;
         let told_once = |renderer: &mut SurfaceRenderer<'_, W>| {
@@ -209,6 +210,7 @@ mod windows {
             assert!(renderer.take_device_failure().is_none());
         };
         draw(renderer, text);
+        application.__debug_fit_windows(false);
         let limits = renderer.device().unwrap().limits();
         let too_wide = limits.max_texture_dimension_2d + 1;
 
@@ -228,6 +230,51 @@ mod windows {
         renderer.resize(320, 200);
         application.__debug_lose_device();
         draw(renderer, text);
+        application.__debug_fit_windows(true);
+    }
+
+    /// A window one pixel wider than the largest texture is drawn, and keeps
+    /// its own size.
+    fn oversized_window_case<W>(renderer: &mut SurfaceRenderer<'_, W>, text: &FrameText) {
+        let application = &text.application;
+        draw(renderer, text);
+        let limits = renderer.device().unwrap().limits();
+        let too_wide = limits.max_texture_dimension_2d + 1;
+        let drawn = |renderer: &mut SurfaceRenderer<'_, W>| {
+            let outcome = renderer.render(&scene(), text).unwrap();
+            assert_eq!(outcome, RenderOutcome::Drawn);
+            assert_eq!(renderer.size(), (too_wide, 200));
+            assert!(renderer.take_device_failure().is_none());
+        };
+
+        // On the device the window draws with.
+        renderer.resize(too_wide, 200);
+        drawn(renderer);
+        // On the new device, as the window is built again.
+        lose(application, renderer);
+        draw(renderer, text);
+        drawn(renderer);
+        renderer.resize(320, 200);
+        draw(renderer, text);
+    }
+
+    /// A renderer on another thread is resized while the main thread waits for
+    /// it: nothing in it may ask the window, which only the main thread answers.
+    fn worker_case(mut renderer: Renderer) -> Renderer {
+        let limits = renderer.device().unwrap().limits();
+        let too_wide = limits.max_texture_dimension_2d + 1;
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            renderer.resize(400, 300);
+            assert_eq!(renderer.size(), (400, 300));
+            renderer.resize(too_wide, 200);
+            assert_eq!(renderer.size(), (too_wide, 200));
+            renderer.resize(320, 200);
+            done.send(renderer).unwrap();
+        });
+        // No join: a worker that waits for this thread would never end.
+        wait.recv_timeout(Duration::from_secs(20))
+            .expect("the renderer waits for the main thread")
     }
 
     /// A device that the host destroys is reported by nothing until it is
@@ -314,6 +361,11 @@ mod windows {
         unserved_case(&mut first.renderer(&text.application), &text);
         let text = FrameText::default();
         refused_surface_case(&mut first.renderer(&text.application), &text);
+        oversized_window_case(&mut first.renderer(&text.application), &text);
+        let text = FrameText::default();
+        let mut renderer = worker_case(first.renderer(&text.application));
+        draw(&mut renderer, &text);
+        drop(renderer);
         destroyed_cases(
             |application| first.renderer(application),
             |application| second.renderer(application),
@@ -444,6 +496,7 @@ mod windows {
             unserved_case(&mut renderer_of(&text.application, &first), &text);
             let text = FrameText::default();
             refused_surface_case(&mut renderer_of(&text.application, &first), &text);
+            oversized_window_case(&mut renderer_of(&text.application, &first), &text);
             destroyed_cases(
                 |application| renderer_of(application, &first),
                 |application| renderer_of(application, &second),
