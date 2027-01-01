@@ -98,6 +98,7 @@ import switchRows from "../viewer-switch-rows.json"
 import { sliderExamples } from "./slider-examples"
 import sliderRows from "../viewer-slider-rows.json"
 import { SliderPlaced, SliderSpecimens } from "./slider-specimens"
+import { TablePlaced, TableSpecimens } from "./table-specimens"
 import { skeletonExamples } from "./skeleton-examples"
 import skeletonRows from "../viewer-skeleton-rows.json"
 import { sidebarExamples } from "./sidebar-examples"
@@ -371,6 +372,8 @@ const previews: ReadonlyMap<string, ReactNode> = new Map([
   ["select-placed", <SelectPlaced />],
   ["slider-specimens", <SliderSpecimens />],
   ["slider-placed", <SliderPlaced />],
+  ["table-specimens", <TableSpecimens />],
+  ["table-placed", <TablePlaced />],
 ])
 
 function Reference({ children }: { children: ReactNode }) {

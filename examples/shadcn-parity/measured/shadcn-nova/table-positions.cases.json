@@ -1,0 +1,61 @@
+{
+  "page": "table-placed",
+  "theme": "light",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "query": [
+    "kind",
+    "width"
+  ],
+  "inputs": {
+    "kind": [
+      "demo",
+      "actions",
+      "plain",
+      "check",
+      "fixed",
+      "two",
+      "wrap",
+      "span"
+    ],
+    "width": [
+      "240",
+      "480",
+      "766",
+      "1000"
+    ]
+  },
+  "parts": {
+    "container": "[data-placed] [data-slot=table-container]",
+    "table": "[data-placed] [data-slot=table]",
+    "sections": [
+      "[data-placed] :is(thead, tbody, tfoot)"
+    ],
+    "rows": [
+      "[data-placed] tr"
+    ],
+    "heads": [
+      "[data-placed] th"
+    ],
+    "cells": [
+      "[data-placed] td"
+    ],
+    "texts": [
+      "[data-placed] [data-text]"
+    ],
+    "controls": [
+      "[data-placed] :is([role=checkbox], button)"
+    ],
+    "caption": [
+      "[data-placed] caption"
+    ],
+    "widest": [
+      "[data-probe-max-content]"
+    ],
+    "narrowest": [
+      "[data-probe-min-content]"
+    ]
+  }
+}

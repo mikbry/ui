@@ -81,6 +81,8 @@ pub mod measured {
         pub mod skeleton;
         pub mod slider;
         pub mod switch;
+        pub mod table_cell;
+        pub mod table_row;
     }
 }
 pub mod menubar;

@@ -1,0 +1,83 @@
+{
+  "page": "table-specimens",
+  "rendered": false,
+  "specimen": "[data-specimen-cell={section}][data-specimen-checkbox={checkbox}]",
+  "axes": {
+    "section": [
+      "body",
+      "footer"
+    ],
+    "checkbox": [
+      "false",
+      "true"
+    ]
+  },
+  "states": [
+    "rest"
+  ],
+  "parts": {
+    "table-cell/table": {
+      "selector": "{specimen} [data-slot=table]",
+      "web": ".table",
+      "target": {
+        "tag": "table"
+      },
+      "keep": {
+        "font-size": "the Table's own text size, which the reference's page happens to have too"
+      }
+    },
+    "table-cell/head": {
+      "selector": "{specimen} th[data-measured]",
+      "web": ".table-head",
+      "target": {
+        "tag": "th"
+      },
+      "keep": {
+        "color": "the head's own text colour, which the reference's page happens to have too",
+        "height": "the head's own height: a bare head in its place is stretched to it by the head beside it"
+      }
+    },
+    "table-cell/cell": {
+      "selector": "{specimen} td[data-measured]",
+      "web": ".table-cell",
+      "target": {
+        "tag": "td"
+      }
+    },
+    "table-cell/caption": {
+      "selector": "{specimen} [data-slot=table-caption]",
+      "web": "[data-slot=table-caption]",
+      "target": {
+        "tag": "caption"
+      },
+      "keep": {
+        "font-size": "the caption's own text size, which it also inherits from the Table",
+        "line-height": "the caption's own text size, which it also inherits from the Table"
+      }
+    }
+  },
+  "on": {
+    "section": {
+      "body": ":is(tbody *)",
+      "footer": ":is(tfoot *)"
+    },
+    "checkbox": {
+      "true": ":has([role=checkbox], input[type=checkbox]:not([role]))"
+    }
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing",
+  "webOnly": {
+    "text-wrap-mode": "whether a cell's text wraps is layout, which each renderer builds itself",
+    "text-align": "the side a head's text starts on is layout, which each renderer builds itself",
+    "caption-side": "where the caption goes is layout, which each renderer builds itself"
+  },
+  "excluded": {
+    "caret-color": "follows the text colour, as currentColor",
+    "-webkit-text-fill-color": "follows the text colour, as currentColor",
+    "-webkit-text-stroke-color": "follows the text colour, as currentColor",
+    "column-rule-color": "follows the text colour, as currentColor",
+    "row-rule-color": "follows the text colour, as currentColor",
+    "text-decoration-color": "follows the text colour, as currentColor",
+    "text-emphasis-color": "follows the text colour, as currentColor"
+  }
+}
