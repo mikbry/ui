@@ -4890,14 +4890,9 @@ mod tests {
             // against — walker's own current value only, same convention
             // as `toggle-row`/`slider-row` above.
             ("menu-triggers", RowParity::KnownGap(36.0)),
-            // #274: `render_table_row`'s hairline border + `render_view`'s
-            // plain flex-column stacking of 5 rows (header + 3 body + 1
-            // footer) is the walker's own internally-consistent value, not
-            // verified against `mikui-web`'s real `.table-head`/
-            // `.table-cell` (`h-10 px-2` / `p-2`) CSS recipe — same
-            // "walker-only regression guard" posture as `toggle-row`/
-            // `slider-row` above, not a DOM-parity claim.
-            ("table-row", RowParity::KnownGap(100.0)),
+            // The height of the DOM pane's table: a head row of 40, four rows
+            // of 36, and the lines between them, 3.5 in collapsed borders.
+            ("table-row", RowParity::DomMatch(187.5)),
             // #581 added seven new rows total (checkbox/radio-group/
             // separator/label/textarea/tabs/select). Five of those seven
             // (every one except separator and select, which get their own
@@ -4976,7 +4971,7 @@ mod tests {
         // The sum of the pinned rows and their margins.
         let natural_height = mikui_graphics::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 2847.0).abs() < 0.5,
+            (natural_height - 2934.5).abs() < 0.5,
             "natural content height must reflect every pinned row height \
              above plus its own mt-6 margin, plus the #483 p-6 top/bottom \
              page margin — got {natural_height}"

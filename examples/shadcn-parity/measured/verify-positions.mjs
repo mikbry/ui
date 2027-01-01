@@ -11,11 +11,11 @@ import { CANVAS_API } from '../canvas-paint.mjs';
 import { evaluate, port, withPage } from '../measure-input-text.mjs';
 import { fill } from './measure.mjs';
 
-// "ours" lists the boxes that ours mirrors on purpose in one direction: they
-// are expected at the mirror, in the first part, of the other direction's.
 // How far a box may be from the measured one, in CSS pixels.
 const NEAR = 0.5;
 
+// "ours" lists the boxes that ours mirrors on purpose in one direction: they
+// are expected at the mirror, in the first part, of the other direction's.
 // Whether `ours` mirrors this box, which is as measured in the other direction.
 function mirrors(entry, name, box, one, other, origin) {
   if (name.split(' ')[0] !== entry.part || Object.entries(entry.when ?? {}).some(([key, value]) => one[key] !== value)) return false;

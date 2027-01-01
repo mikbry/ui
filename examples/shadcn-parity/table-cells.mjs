@@ -20,8 +20,9 @@ import { apart, bytes, over, parse, settle, steps, still, wanted } from './measu
 const BOX = 0.05;
 // A glyph's advances against the browser's box of the same text.
 const ACROSS = 0.1;
-// The middle of a line box against that of the browser's inline box.
-const DOWN = 0.5;
+// The middle of a line box against that of the browser's inline box: half a
+// pixel, which is met exactly, and the rounding of its sum.
+const DOWN = 0.51;
 // How far, in 8 bits, a colour may be from what CSS shows.
 const PAINTED = 1;
 const PIXEL = 1;

@@ -1161,6 +1161,12 @@ jobs:
           WASM_BINDGEN_USE_BROWSER: '1'
           WASM_BINDGEN_TEST_WEBDRIVER_JSON: webdriver-canvas.json
         run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::reveal
+      # These mount a canvas too.
+      - name: Run the canvas Table hover tests
+        env:
+          WASM_BINDGEN_USE_BROWSER: '1'
+          WASM_BINDGEN_TEST_WEBDRIVER_JSON: webdriver-canvas.json
+        run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::table_hover_tests
       - name: Run the canvas declared-transform tests
         env:
           WASM_BINDGEN_USE_BROWSER: '1'
@@ -1183,10 +1189,10 @@ jobs:
         env:
           WASM_BINDGEN_USE_BROWSER: "1"
         run: wasm-pack test --headless --chrome crates/web --locked --lib -- button_style_tests
-      - name: Run the Table caption tests inside the library in the browser
+      - name: Run the Table tests inside the library in the browser
         env:
           WASM_BINDGEN_USE_BROWSER: "1"
-        run: wasm-pack test --headless --chrome crates/web --locked --lib -- table_caption_tests
+        run: wasm-pack test --headless --chrome crates/web --locked --lib -- render::table_
       - name: Run the Scroll Area tests inside the library in the browser
         env:
           WASM_BINDGEN_USE_BROWSER: "1"
