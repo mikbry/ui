@@ -545,7 +545,10 @@ try {
     'RadioGroup',
     'Textarea: filled',
     'Textarea: empty',
-    'Tabs',
+    // The shown panel is a stop too, also in a disabled group.
+    'tab: Account',
+    'tabpanel: Account',
+    'tabpanel: Account',
     'Select',
     'Disclosure: Can I use this in my project?',
     'Disclosure: Is it accessible?',

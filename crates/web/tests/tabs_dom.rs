@@ -458,7 +458,10 @@ fn a_run_changes_disabled_variant_and_orientation() {
             .variant(TabsVariant::Line)
             .orientation(TabsOrientation::Vertical),
     );
-    assert!(!trigger.has_attribute("aria-disabled"));
+    assert_eq!(
+        trigger.get_attribute("aria-disabled").as_deref(),
+        Some("false")
+    );
     assert_eq!(focused(), Some(trigger.clone().into()));
     let list = page.one("[role=tablist]");
     assert_eq!(list.get_attribute("data-variant").as_deref(), Some("line"));

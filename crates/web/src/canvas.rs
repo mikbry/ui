@@ -8635,6 +8635,17 @@ impl CanvasHandle {
             }
             NodeKind::TextField(field) => format!("TextField: {}", field.placeholder),
             NodeKind::ScrollArea(_) => "ScrollArea".into(),
+            NodeKind::View(_)
+                if mikui_core::components::tabs::part(app.core.tree(), node.id).is_some() =>
+            {
+                let tree = app.core.tree();
+                let role = view_input::attribute_ref(tree, node.id, "role").unwrap_or("View");
+                let said = mikui_runtime::tree_access_semantics(tree, node);
+                let name = mikui_runtime::declared_access_semantics(tree, node, said)
+                    .and_then(|said| said.name)
+                    .unwrap_or_default();
+                format!("{role}: {name}")
+            }
             NodeKind::View(_) if view_input::may_hold_focus(app.core.tree(), node.id) => {
                 let tree = app.core.tree();
                 let role = view_input::attribute_ref(tree, node.id, "role").unwrap_or("View");
