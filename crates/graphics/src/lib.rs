@@ -84,6 +84,8 @@ pub mod appkit_host;
 pub mod appkit_platform;
 pub mod bridge;
 pub mod components;
+#[cfg(any(uikit_shell, all(test, native_shell)))]
+mod uikit_platform;
 // A real, hand-rolled caller of `input_router::InputRouter`'s modal-stack
 // contract (#385 PR review, expanding scope rather than deferring to a new
 // issue — see that module's own doc comment for why) — unlike every other

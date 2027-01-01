@@ -15,28 +15,41 @@ use crate::types::Point;
 pub(super) type FingerPan = ((DeviceId, u64), Pan);
 
 impl WgpuApp {
+    /// A touch of a host that has no window events of winit.
+    #[cfg(any(uikit_shell, test))]
+    pub(super) fn handle_touch(&mut self, touch: &Touch) {
+        self.bind_interaction();
+        self.note_finger(touch);
+        if self.route_toast_touch(touch) || self.route_resizable_touch(touch) {
+            self.forget_ended_finger(touch);
+        } else {
+            self.route_finger(touch);
+        }
+    }
+
     /// Returns whether the event is of a finger that pans.
     #[cfg(winit_shell)]
     pub(super) fn route_touch(&mut self, event: &WindowEvent) -> bool {
         match event {
             WindowEvent::Touch(touch) => self.route_finger(touch),
             WindowEvent::Focused(false) => {
-                self.touch_pan = None;
-                self.fingers_down.clear();
-                self.drop_tap();
+                self.forget_fingers();
                 false
             }
             _ => false,
         }
     }
 
+    /// The window left, and the ends of its fingers may never come.
+    pub(super) fn forget_fingers(&mut self) {
+        self.touch_pan = None;
+        self.fingers_down.clear();
+        self.drop_tap();
+    }
+
     /// A divider that is dragged takes every touch, also the end of a finger
     /// that went down on the content. That finger is gone, and pressed nothing.
-    #[cfg(winit_shell)]
-    pub(super) fn forget_ended_finger(&mut self, event: &WindowEvent) {
-        let WindowEvent::Touch(touch) = event else {
-            return;
-        };
+    pub(super) fn forget_ended_finger(&mut self, touch: &Touch) {
         if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
             let finger = (touch.device_id, touch.id);
             self.touch_pan = self.touch_pan.filter(|&(held, _)| held != finger);
@@ -119,6 +132,6 @@ impl WgpuApp {
             self.list_wheeled();
         }
         self.rebuild_scene_from_tree();
-        self.redraw_window();
+        self.request_redraw();
     }
 }

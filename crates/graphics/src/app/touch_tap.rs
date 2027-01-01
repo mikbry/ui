@@ -34,7 +34,6 @@ pub(super) struct FingerTap {
 }
 
 impl FingerTap {
-    #[cfg(winit_shell)]
     pub(super) fn is_of(&self, finger: (DeviceId, u64)) -> bool {
         self.finger == finger
     }
@@ -50,7 +49,7 @@ impl WgpuApp {
 
     /// Every touch comes here first, whoever takes it: a finger on a Toast or a
     /// divider is down too.
-    #[cfg(winit_shell)]
+    #[cfg(any(winit_shell, uikit_shell, test))]
     pub(super) fn note_finger(&mut self, touch: &Touch) {
         // Only a start puts a finger down: on Windows a pen that hovers moves too.
         if touch.phase == TouchPhase::Moved {

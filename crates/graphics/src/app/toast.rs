@@ -301,7 +301,11 @@ impl WgpuApp {
 
     // Touch coordinates belong to this contact, independent of the mouse
     // cursor. Only a start on displayed pixels can claim the sequence.
-    fn route_toast_touch(&mut self, touch: &Touch) -> bool {
+    pub(super) fn route_toast_touch(&mut self, touch: &Touch) -> bool {
+        // Without a presented Toast there is no scale to read a place with.
+        if self.toasts.presented.is_empty() && self.toasts.touches.is_empty() {
+            return false;
+        }
         let key = (touch.device_id, touch.id);
         match touch.phase {
             TouchPhase::Moved => return self.toasts.touches.contains_key(&key),
