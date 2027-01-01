@@ -12,9 +12,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_int, c_void, CString};
+use std::marker::PhantomData;
 use std::ptr::{self, NonNull};
 use std::sync::Arc;
 use std::time::Instant;
+
+use crate::uikit_scene::{delay, ShownScene, NEVER};
 
 type Id = *mut c_void;
 type Sel = *const c_void;
@@ -59,6 +62,9 @@ extern "C" {
 
 #[link(name = "UIKit", kind = "framework")]
 extern "C" {
+    /// The role of a session that shows the application on a screen of the
+    /// device, an `NSString`.
+    static UIWindowSceneSessionRoleApplication: Id;
     fn UIApplicationMain(
         argc: c_int,
         argv: *mut *mut c_char,
@@ -105,9 +111,6 @@ extern "C" {
 }
 
 const BEFORE_WAITING: usize = 1 << 5;
-/// Seconds no timer lives to see. A timer that does not repeat is gone once it
-/// fires, so the one timer repeats this far apart and is moved instead.
-const NEVER: f64 = 1.0e10;
 /// `UIUserInterfaceStyleDark`.
 const STYLE_DARK: isize = 2;
 
@@ -253,9 +256,9 @@ pub struct UIKitWindow {
     controller: Id,
     /// The `UIWindow` of the scene connected now.
     window: Cell<Id>,
-    /// The scene is in the foreground. The system ends an application that
-    /// uses the GPU while it is not.
-    foreground: Cell<bool>,
+    /// That scene, and whether it is in the foreground. The system ends an
+    /// application that uses the GPU while it is not.
+    scene: Cell<ShownScene>,
     redraw: Cell<bool>,
     touches: RefCell<Vec<UIKitTouch>>,
     wake: UIKitWake,
@@ -286,7 +289,7 @@ impl UIKitWindow {
                 view: NonNull::new(view).expect("a view"),
                 controller,
                 window: Cell::new(ptr::null_mut()),
-                foreground: Cell::new(false),
+                scene: Cell::default(),
                 redraw: Cell::new(true),
                 touches: RefCell::default(),
                 wake,
@@ -313,7 +316,7 @@ impl UIKitWindow {
 
     /// Whether the system may show a frame, and lets one be drawn.
     pub fn is_foreground(&self) -> bool {
-        self.foreground.get()
+        self.scene.get().is_foreground()
     }
 
     /// Whether the system shows the application in dark colours.
@@ -338,11 +341,7 @@ impl UIKitWindow {
     /// Have the loop take a turn at `at`. One time is pending: this replaces
     /// it, and `None` clears it.
     pub fn wake_at(&self, at: Option<Instant>) {
-        let delay = at.map_or(NEVER, |at| {
-            at.saturating_duration_since(Instant::now())
-                .as_secs_f64()
-                .min(NEVER)
-        });
+        let delay = delay(at, Instant::now());
         unsafe { CFRunLoopTimerSetNextFireDate(self.timer, CFAbsoluteTimeGetCurrent() + delay) }
     }
 
@@ -351,22 +350,40 @@ impl UIKitWindow {
         self.wake.wake();
     }
 
-    /// Show the view in `scene`, a `UIWindowScene`.
-    fn show_in(&self, scene: Id) {
-        unsafe {
-            let window: Id = send0(class("UIWindow"), "alloc");
-            let window: Id = send1(window, "initWithWindowScene:", scene);
-            let old = self.window.replace(window);
-            if !old.is_null() {
+    /// Change what is known of the shown scene. No borrow is left behind, so
+    /// UIKit can call back at any time.
+    fn update_scene<R>(&self, change: impl FnOnce(&mut ShownScene) -> R) -> R {
+        let mut scene = self.scene.get();
+        let result = change(&mut scene);
+        self.scene.set(scene);
+        result
+    }
+
+    /// Take the view out of its `UIWindow`, if it has one, and release that.
+    fn close_window(&self) {
+        let old = self.window.replace(ptr::null_mut());
+        if !old.is_null() {
+            unsafe {
                 send1::<Id, ()>(old, "setRootViewController:", ptr::null_mut());
                 send0::<()>(old, "release");
             }
+        }
+    }
+
+    /// Show the view in `scene`, a `UIWindowScene`.
+    fn show_in(&self, scene: Id) {
+        // Before UIKit is called, which can call back about this scene.
+        self.update_scene(|shown| shown.connect(scene as usize));
+        unsafe {
+            let window: Id = send0(class("UIWindow"), "alloc");
+            let window: Id = send1(window, "initWithWindowScene:", scene);
+            self.close_window();
+            self.window.set(window);
             send1::<_, ()>(window, "setRootViewController:", self.controller);
             send0::<()>(window, "makeKeyAndVisible");
             // Before the first frame, which else has neither size nor scale.
             send0::<()>(window, "layoutIfNeeded");
         }
-        self.foreground.set(true);
         self.ask_redraw();
     }
 }
@@ -380,7 +397,11 @@ thread_local! {
 }
 
 /// The one application of the process.
-pub struct UIKitApplication(UIKitWake);
+pub struct UIKitApplication {
+    wake: UIKitWake,
+    /// The application stays on the main thread: neither `Send` nor `Sync`.
+    main_thread: PhantomData<*const ()>,
+}
 
 impl UIKitApplication {
     /// Register the classes and make the wake. Nothing of UIKit runs yet.
@@ -397,15 +418,22 @@ impl UIKitApplication {
         register_classes();
         let wake = UIKitWake::new();
         WAKE.set(Some(wake.clone()));
-        Self(wake)
+        Self {
+            wake,
+            main_thread: PhantomData,
+        }
     }
 
     pub fn wake_handle(&self) -> UIKitWake {
-        self.0.clone()
+        self.wake.clone()
     }
 
     /// Hand the process to UIKit. `turn` runs each time the loop is about to
     /// sleep, from the connection of the first scene on.
+    ///
+    /// # Panics
+    ///
+    /// Off the main thread.
     pub fn run(self, turn: impl FnMut(&'static UIKitWindow) + 'static) -> ! {
         unsafe extern "C" fn waiting(_: Cf, _: usize, _: Id) {
             let Some(window) = WINDOW.get() else { return };
@@ -419,6 +447,7 @@ impl UIKitApplication {
                 }
             });
         }
+        assert_main_thread();
         TURN.set(Some(Box::new(turn)));
         let _pool = Pool::new();
         unsafe {
@@ -463,9 +492,22 @@ unsafe extern "C" fn configuration(_: Id, _: Sel, _: Id, session: Id, _: Id) -> 
     }
 }
 
-unsafe extern "C" fn scene_connected(_: Id, _: Sel, scene: Id, _: Id, _: Id) {
+unsafe extern "C" fn scene_connected(_: Id, _: Sel, scene: Id, session: Id, _: Id) {
     let shows: ObjcBool = unsafe { send1(scene, "isKindOfClass:", class("UIWindowScene")) };
     if !shows {
+        return;
+    }
+    // The one view belongs on the device, not on another screen that the
+    // system offers.
+    let of_application: ObjcBool = unsafe {
+        let role: Id = send0(session, "role");
+        send1(
+            role,
+            "isEqualToString:",
+            UIWindowSceneSessionRoleApplication,
+        )
+    };
+    if !of_application {
         return;
     }
     let window = WINDOW.get().unwrap_or_else(|| {
@@ -480,16 +522,25 @@ unsafe extern "C" fn scene_connected(_: Id, _: Sel, scene: Id, _: Id, _: Id) {
     window.show_in(scene);
 }
 
-unsafe extern "C" fn scene_left(_: Id, _: Sel, _: Id) {
+unsafe extern "C" fn scene_left(_: Id, _: Sel, scene: Id) {
     if let Some(window) = WINDOW.get() {
-        window.foreground.set(false);
+        window.update_scene(|shown| shown.left(scene as usize));
     }
 }
 
-unsafe extern "C" fn scene_returned(_: Id, _: Sel, _: Id) {
+unsafe extern "C" fn scene_returned(_: Id, _: Sel, scene: Id) {
     if let Some(window) = WINDOW.get() {
-        window.foreground.set(true);
-        window.ask_redraw();
+        if window.update_scene(|shown| shown.returned(scene as usize)) {
+            window.ask_redraw();
+        }
+    }
+}
+
+unsafe extern "C" fn scene_disconnected(_: Id, _: Sel, scene: Id) {
+    if let Some(window) = WINDOW.get() {
+        if window.update_scene(|shown| shown.disconnected(scene as usize)) {
+            window.close_window();
+        }
     }
 }
 
@@ -497,8 +548,8 @@ unsafe extern "C" fn layer_class(_: Id, _: Sel) -> Id {
     class("CAMetalLayer")
 }
 
-/// The size, the safe area or the screen changed.
-unsafe extern "C" fn layout_subviews(view: Id, _: Sel) {
+/// Draw `view` with the pixels of its screen.
+unsafe fn follow_scale(view: Id) {
     unsafe {
         let traits: Id = send0(view, "traitCollection");
         let scale: f64 = send0(traits, "displayScale");
@@ -507,12 +558,19 @@ unsafe extern "C" fn layout_subviews(view: Id, _: Sel) {
             send1::<_, ()>(view, "setContentScaleFactor:", scale);
         }
     }
+}
+
+/// The size, the safe area or the screen changed.
+unsafe extern "C" fn layout_subviews(view: Id, _: Sel) {
+    unsafe { follow_scale(view) }
     if let Some(window) = WINDOW.get() {
         window.ask_redraw();
     }
 }
 
-unsafe extern "C" fn traits_changed(_: Id, _: Sel, _: Id) {
+/// The scale can change while the size stays.
+unsafe extern "C" fn traits_changed(view: Id, _: Sel, _: Id) {
+    unsafe { follow_scale(view) }
     if let Some(window) = WINDOW.get() {
         window.ask_redraw();
     }
@@ -615,7 +673,11 @@ fn register_classes() {
                 scene_left as *const c_void,
                 "v@:@",
             ),
-            ("sceneDidDisconnect:", scene_left as *const c_void, "v@:@"),
+            (
+                "sceneDidDisconnect:",
+                scene_disconnected as *const c_void,
+                "v@:@",
+            ),
             (
                 "sceneWillEnterForeground:",
                 scene_returned as *const c_void,
