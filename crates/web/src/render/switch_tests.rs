@@ -200,7 +200,7 @@ fn a_disabled_control_stays_dimmed_as_its_opacity_changes() {
     let node = page.nodes[0];
     let output = {
         let tree = page.tree.borrow();
-        Output::mount(&tree, node, &input, node).unwrap()
+        Output::mount(&tree, &page.tree, node, &input, node).unwrap()
     };
     let dim = opacity(&input);
     assert!(dim < 1., "a disabled control is dimmed");
@@ -259,7 +259,7 @@ fn a_skeleton_pulses_around_its_live_opacity() {
     let node = page.nodes[0];
     let output = {
         let tree = page.tree.borrow();
-        Output::mount(&tree, node, &element, node).unwrap()
+        Output::mount(&tree, &page.tree, node, &element, node).unwrap()
     };
     // The opacity at the start and in the middle of one pulse.
     let pulse = js_sys::Function::new_with_args(

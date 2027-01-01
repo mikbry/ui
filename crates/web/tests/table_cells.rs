@@ -4,7 +4,13 @@
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
 
-use mikui_core::components::{Mikui as CoreMikui, Table, TableCell, TableRow, Text};
+use mikui_core::components::{Mikui as CoreMikui, Table, TableCaption, TableCell, TableRow, Text};
+use mikui_runtime::TextVariant;
+use mikui_style::element::Paint;
+use mikui_style::measured::shadcn_nova::table_cell::{
+    CAPTION_FONT_SIZE, CAPTION_LINE_HEIGHT, CAPTION_MARGIN, CAPTION_TEXT_COLOR,
+};
+use mikui_style::recipe::{Color, Token};
 use mikui_web::measure::table_column_pixel_widths;
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
@@ -1167,10 +1173,10 @@ async fn a_cell_over_several_columns_has_a_colspan_that_follows_the_tree() {
     wrapper.remove();
 }
 
-/// The DOM does not show a caption yet. Its empty element must not move the
+/// A caption is the table's own `<caption>`, and takes no place among the
 /// columns or the rows.
 #[wasm_bindgen_test]
-async fn a_caption_shows_nothing_and_leaves_the_columns_and_rows_alone() {
+async fn a_caption_leaves_the_columns_and_rows_alone() {
     let core = CoreMikui::new().child(
         Table::new()
             .row(
@@ -1187,13 +1193,264 @@ async fn a_caption_shows_nothing_and_leaves_the_columns_and_rows_alone() {
     let find = |selector: &str| wrapper.query_selector(selector).expect("query_selector");
     let table = find("table").expect("a table");
     assert_eq!(col_count(&table), 2);
-    assert!(!wrapper
-        .text_content()
-        .unwrap_or_default()
-        .contains("Invoices"));
-    let caption = find("table > template").expect("a placeholder");
-    assert_eq!(caption.get_bounding_client_rect().height(), 0.0);
+    assert_eq!(children(&table), ["CAPTION", "COLGROUP", "TBODY"]);
+    let caption = find("table > caption[data-slot=table-caption]").expect("a caption");
+    assert_eq!(caption.text_content().as_deref(), Some("Invoices"));
     let cells = wrapper.query_selector_all("tbody td").expect("cells");
     assert_eq!(cells.length(), 2);
+    wrapper.remove();
+}
+
+fn children(el: &web_sys::Element) -> Vec<String> {
+    let all = el.children();
+    (0..all.length())
+        .filter_map(|i| all.item(i))
+        .map(|child| child.tag_name())
+        .collect()
+}
+
+#[wasm_bindgen_test]
+fn a_caption_stays_first_through_every_change_of_a_mounted_table() {
+    let (tree, _) = CoreMikui::new()
+        .child(
+            Table::new()
+                .header(TableRow::new().cell(TableCell::text("head")))
+                .row(TableRow::new().cell(TableCell::text("body"))),
+        )
+        .into_parts();
+    let tree = Rc::new(RefCell::new(tree));
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper =
+        render_tree(&tree.borrow(), &document(), &registry, "", &tree).expect("render_tree");
+    document().body().unwrap().append_child(&wrapper).unwrap();
+    let table = wrapper.query_selector("table").unwrap().expect("a table");
+    let root = tree.borrow().root();
+    let table_id = tree.borrow().get(root).unwrap().children[0];
+
+    let plain = ["COLGROUP", "THEAD", "TBODY"];
+    let captioned = ["CAPTION", "COLGROUP", "THEAD", "TBODY"];
+    let caption = || table.query_selector(":scope > caption").unwrap();
+    let replan = |expected: &[&str], step: &str| {
+        // Twice: the second plan meets what the first one left.
+        for _ in 0..2 {
+            dispatch_window_resize();
+            assert_eq!(children(&table), expected, "{step}");
+        }
+        assert_eq!(col_count(&table), 1, "{step}");
+        for section in ["thead", "tbody"] {
+            let row = table.query_selector(&format!("{section} > tr")).unwrap();
+            assert!(!row.expect("a row").has_attribute("hidden"), "{step}");
+        }
+    };
+    replan(&plain, "no caption");
+
+    let id = {
+        let mut tree = tree.borrow_mut();
+        // Pushed last, so the tree has it behind the sections.
+        let id = tree.push_table_caption(table_id, "").unwrap();
+        tree.push_text(id, "added", TextVariant::Body, "").unwrap();
+        id
+    };
+    replan(&captioned, "added");
+    let element = caption().expect("a caption");
+    assert_eq!(element.text_content().as_deref(), Some("added"));
+
+    tree.borrow_mut().set_class(id, "text-lg").unwrap();
+    replan(&captioned, "class changed");
+    assert_eq!(
+        caption().unwrap().get_attribute("class").as_deref(),
+        Some("text-lg")
+    );
+
+    tree.borrow_mut().set_class(id, "hidden").unwrap();
+    replan(&captioned, "hidden");
+    assert!(caption().unwrap().has_attribute("hidden"));
+
+    tree.borrow_mut().set_class(id, "").unwrap();
+    replan(&captioned, "shown");
+    let element = caption().unwrap();
+    assert!(!element.has_attribute("hidden") && !element.has_attribute("class"));
+
+    tree.borrow_mut().remove_node(id);
+    replan(&plain, "removed");
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_table_with_only_a_caption_has_it_first() {
+    let wrapper = render(CoreMikui::new().child(Table::new().caption("alone")));
+    let table = wrapper.query_selector("table").unwrap().expect("a table");
+    for _ in 0..2 {
+        dispatch_window_resize();
+        assert_eq!(children(&table), ["CAPTION"]);
+    }
+    assert_eq!(table.text_content().as_deref(), Some("alone"));
+    wrapper.remove();
+}
+
+/// What an application's utility layer says, which follows `mikui-defaults`.
+const UTILITIES: &str = "@layer utilities {
+  .mt-2 { margin-top: 8px; }
+  .text-left { text-align: left; }
+  .text-right { text-align: right; }
+  .whitespace-normal { white-space: normal; }
+  .whitespace-nowrap { white-space: nowrap; }
+  .font-normal { font-weight: 400; }
+  .font-bold { font-weight: 700; }
+  .text-lg { font-size: 18px; line-height: 28px; }
+  .text-primary { color: rgb(7, 8, 9); }
+}";
+
+fn computed(el: &web_sys::Element, property: &str) -> String {
+    web_sys::window()
+        .unwrap()
+        .get_computed_style(el)
+        .unwrap()
+        .expect("a style")
+        .get_property_value(property)
+        .unwrap()
+}
+
+/// Table classes, caption classes, and what differs from a plain caption.
+type Case = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+#[wasm_bindgen_test]
+fn a_caption_has_the_measured_style_and_its_own_classes_win() {
+    assert!(matches!(
+        CAPTION_TEXT_COLOR,
+        Paint::Themed {
+            light: Color::Token(Token::MutedForeground),
+            dark: Color::Token(Token::MutedForeground),
+        }
+    ));
+    let doc = document();
+    inject_default_css(&doc);
+
+    // The sheet's own size rule, before an application says anything.
+    let wrapper = render(
+        CoreMikui::new()
+            .child(Table::new().caption(TableCaption::text("caption").class("text-lg"))),
+    );
+    for selector in ["caption", "caption p"] {
+        let el = wrapper.query_selector(selector).unwrap().expect(selector);
+        assert_eq!(computed(&el, "font-size"), "18px", "{selector}");
+        assert_eq!(computed(&el, "line-height"), "28px", "{selector}");
+    }
+    wrapper.remove();
+
+    let utilities = doc.create_element("style").unwrap();
+    utilities.set_text_content(Some(UTILITIES));
+    doc.head().unwrap().append_child(&utilities).unwrap();
+
+    let size = format!("{CAPTION_FONT_SIZE}px");
+    let line = format!("{CAPTION_LINE_HEIGHT}px");
+    let gap = format!("{}px", CAPTION_MARGIN.top);
+    let cases: &[Case] = &[
+        ("", "", &[]),
+        ("text-lg text-left text-primary", "", &[]),
+        ("text-right", "", &[]),
+        (
+            "font-bold whitespace-normal",
+            "",
+            &[("font-weight", "700"), ("white-space", "normal")],
+        ),
+        (
+            "font-bold whitespace-nowrap",
+            "mt-2 text-left font-normal whitespace-normal",
+            &[
+                ("margin-top", "8px"),
+                ("text-align", "left"),
+                ("white-space", "normal"),
+            ],
+        ),
+        ("", "text-right", &[("text-align", "right")]),
+        (
+            "",
+            "text-lg text-primary",
+            &[
+                ("font-size", "18px"),
+                ("line-height", "28px"),
+                ("color", "rgb(7, 8, 9)"),
+            ],
+        ),
+    ];
+    for (theme, muted) in [("", "rgb(1, 2, 3)"), ("dark", "rgb(4, 5, 6)")] {
+        for (table_class, class, differs) in cases {
+            let wrapper = render(
+                CoreMikui::new().child(
+                    Table::new()
+                        .class(*table_class)
+                        .row(TableRow::new().cell(TableCell::text("cell")))
+                        .caption(TableCaption::text("caption").class(*class)),
+                ),
+            );
+            wrapper.set_class_name(theme);
+            wrapper
+                .set_attribute("style", &format!("--muted-foreground: {muted}"))
+                .unwrap();
+            let caption = wrapper.query_selector("caption").unwrap().expect("caption");
+            let text = wrapper.query_selector("caption p").unwrap().expect("text");
+            let plain = [
+                ("margin-top", gap.as_str()),
+                ("font-size", size.as_str()),
+                ("line-height", line.as_str()),
+                ("color", muted),
+                ("text-align", "-webkit-center"),
+                ("font-weight", "400"),
+                ("white-space", "normal"),
+            ];
+            for (property, value) in plain {
+                let value = differs
+                    .iter()
+                    .find(|(name, _)| *name == property)
+                    .map_or(value, |(_, other)| other);
+                let case = format!("{theme} {table_class:?} {class:?} {property}");
+                assert_eq!(computed(&caption, property), value, "{case}");
+                if property != "margin-top" {
+                    assert_eq!(computed(&text, property), value, "text of {case}");
+                }
+            }
+            for property in ["margin-right", "margin-bottom", "margin-left"] {
+                assert_eq!(computed(&caption, property), "0px", "{property}");
+            }
+            assert_eq!(computed(&text, "margin-top"), "0px");
+            wrapper.remove();
+        }
+    }
+    utilities.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_caption_is_under_the_rows_as_wide_as_the_table_and_names_it() {
+    inject_default_css(&document());
+    let wrapper = render(
+        CoreMikui::new().child(
+            Table::new()
+                .header(TableRow::new().cell(TableCell::text("a head of some width")))
+                .row(TableRow::new().cell(TableCell::text("a cell")))
+                .caption("Invoices"),
+        ),
+    );
+    let find = |selector: &str| wrapper.query_selector(selector).unwrap().expect(selector);
+    let [table, caption, row] = ["table", "caption", "tbody tr"].map(find);
+    let table_box = table.get_bounding_client_rect();
+    let caption_box = caption.get_bounding_client_rect();
+    let row_box = row.get_bounding_client_rect();
+    let below = caption_box.top() - row_box.bottom();
+    assert!(
+        (below - f64::from(CAPTION_MARGIN.top)).abs() <= 0.5,
+        "{below}"
+    );
+    assert_eq!(caption_box.height(), f64::from(CAPTION_LINE_HEIGHT));
+    assert_eq!(caption_box.width(), table_box.width());
+    assert_eq!(caption_box.left(), table_box.left());
+
+    let named = js_sys::Reflect::get(&table, &"caption".into()).unwrap();
+    assert!(js_sys::Object::is(&named, &caption), "{named:?}");
+    assert!(!table.has_attribute("aria-label") && !table.has_attribute("aria-labelledby"));
     wrapper.remove();
 }

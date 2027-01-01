@@ -1177,6 +1177,10 @@ jobs:
         env:
           WASM_BINDGEN_USE_BROWSER: "1"
         run: wasm-pack test --headless --chrome crates/web --locked --lib -- button_style_tests
+      - name: Run the Table caption tests inside the library in the browser
+        env:
+          WASM_BINDGEN_USE_BROWSER: "1"
+        run: wasm-pack test --headless --chrome crates/web --locked --lib -- table_caption_tests
       - name: Run the Scroll Area tests inside the library in the browser
         env:
           WASM_BINDGEN_USE_BROWSER: "1"

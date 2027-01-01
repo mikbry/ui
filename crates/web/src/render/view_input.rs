@@ -544,7 +544,7 @@ pub(super) fn wire(
         .iter()
         .copied()
         .map(|target| {
-            let output = Output::mount(tree, id, root, target)
+            let output = Output::mount(tree, owner, id, root, target)
                 .ok_or_else(|| JsValue::from_str("View output missing"))?;
             // Apply managed visibility before the first measurement. Utility
             // display rules can otherwise expose an initially hidden control.

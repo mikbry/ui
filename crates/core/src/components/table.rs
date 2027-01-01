@@ -87,7 +87,7 @@ impl Table {
     /// let styled = Table::new().caption(TableCaption::text("Invoices").class("mt-2"));
     /// ```
     ///
-    /// The canvas and native windows show it. The DOM, the console and
+    /// The canvas, native windows and the DOM show it. The console and native
     /// accessibility do not yet.
     pub fn caption(mut self, caption: impl Into<TableCaption>) -> Self {
         self.caption = Some(caption.into());

@@ -357,13 +357,22 @@
      a host page's own line height never changes a component's height. These
      three dialogs are mounted on the body, outside the root. */
   :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) { line-height: 1.5; }
+  /* A Table's caption, ahead of the size classes so that they win. The browser
+     centres it. */
+  :where([data-slot="table-caption"]) {
+    margin: var(--mikui-caption-margin);
+    font-size: var(--mikui-caption-font-size);
+    line-height: var(--mikui-caption-line-height);
+    color: var(--mikui-caption-color);
+  }
+  :where([data-slot="table-caption"] p) { margin: 0; }
   :where(.table) { font-size: .875rem; }
   /* The size of the text around the containers: the page's, or the table's. */
   :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) {
     --mikui-page-font-size: 1em;
     /* A sized container sizes plain text. The browser sizes headings in em, and a
        select inherits; without a size of their own both keep the one around it. */
-    & :where(div, nav, ol, ul, li, span, label, a, form, fieldset, dialog, button[data-mikui-press]):where(.text-xs, .text-sm, .text-base, .text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl) {
+    & :where(div, nav, ol, ul, li, span, label, a, form, fieldset, dialog, caption, button[data-mikui-press]):where(.text-xs, .text-sm, .text-base, .text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl) {
       --mikui-field-font-size: var(--mikui-page-font-size);
       & :where(h1) { font-size: calc(2 * var(--mikui-page-font-size)); }
       & :where(h2) { font-size: calc(1.5 * var(--mikui-page-font-size)); }
@@ -401,24 +410,24 @@
       line-height: calc(1.25 / .875);
       --mikui-page-font-size: 1em;
     }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-xs) { font-size: .75rem; }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-sm) { font-size: .875rem; }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-base) { font-size: 1rem; }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-lg) { font-size: 1.125rem; }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-xl) { font-size: 1.25rem; }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-2xl) { font-size: 1.5rem; }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-3xl) { font-size: 1.875rem; }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-4xl) { font-size: 2.25rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-xs) { font-size: .75rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-sm) { font-size: .875rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-base) { font-size: 1rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-lg) { font-size: 1.125rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-xl) { font-size: 1.25rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-2xl) { font-size: 1.5rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-3xl) { font-size: 1.875rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-4xl) { font-size: 2.25rem; }
   }
   :where(p.text-4xl, p.text-3xl, p.text-2xl) { margin: 0; }
   :where(p.text-4xl) { font-size: 2.25rem; }
   :where(p.text-3xl) { font-size: 1.875rem; }
   :where(p.text-2xl) { font-size: 1.5rem; }
-  :where(p.font-semibold) { font-weight: 600; }
+  :where(p.font-semibold, caption.font-semibold) { font-weight: 600; }
   :where(p.text-center) { text-align: center; }
-  :where(span.text-muted-foreground, p.text-muted-foreground) { color: var(--muted-foreground, oklch(0.556 0 0)); }
-  :where(span.text-destructive, p.text-destructive) { color: var(--destructive); }
-  :where(span.font-medium, p.font-medium, label.font-medium) { font-weight: 500; }
+  :where(span.text-muted-foreground, p.text-muted-foreground, caption.text-muted-foreground) { color: var(--muted-foreground, oklch(0.556 0 0)); }
+  :where(span.text-destructive, p.text-destructive, caption.text-destructive) { color: var(--destructive); }
+  :where(span.font-medium, p.font-medium, label.font-medium, caption.font-medium) { font-weight: 500; }
   :where(span.text-xs, p.text-xs) { font-size: .75rem; }
   :where(span.text-sm, p.text-sm, label.text-sm) { font-size: .875rem; }
   :where(p.text-base, span.text-base) { font-size: 1rem; }

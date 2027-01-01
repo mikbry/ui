@@ -62,7 +62,7 @@ fn a_retained_button_turns_invalid_and_back() {
         let computed = computed.unwrap().unwrap();
         computed.get_property_value("box-shadow").unwrap()
     };
-    let output = live_view::Output::mount(&owner.borrow(), node, &button, node).unwrap();
+    let output = live_view::Output::mount(&owner.borrow(), &owner, node, &button, node).unwrap();
     assert_eq!(ring(), "none");
     for invalid in [true, false, true] {
         if invalid {

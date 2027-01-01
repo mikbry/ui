@@ -34,6 +34,9 @@
 //! }
 //! ```
 
+use mikui_style::measured::shadcn_nova::table_cell::{
+    CAPTION_FONT_SIZE, CAPTION_LINE_HEIGHT, CAPTION_MARGIN, CAPTION_TEXT_COLOR,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -74,6 +77,9 @@ mod slider;
 #[cfg(all(test, target_arch = "wasm32"))]
 #[path = "render/switch_tests.rs"]
 mod switch_tests;
+#[cfg(all(test, target_arch = "wasm32"))]
+#[path = "render/table_caption_tests.rs"]
+mod table_caption_tests;
 mod toggle_group;
 mod view_geometry;
 mod view_input;
@@ -1001,7 +1007,12 @@ fn render_node(
             // positionally, so those children must be appended first.
             for child_id in &node.children {
                 let child = render_node(tree, *child_id, document, registry, owner, tables)?;
-                el.append_child(&child)?;
+                // A browser expects the caption first, wherever the tree has it.
+                if is_table_caption(tree, *child_id) {
+                    el.insert_before(&child, el.first_child().as_ref())?;
+                } else {
+                    el.append_child(&child)?;
+                }
             }
             // #274 review round 8: "Route column width distribution for
             // ALL backends through the shared layout engine (F1)... where
@@ -1039,13 +1050,43 @@ fn render_node(
             // follow-up that found and fixed that). [`observe_table_resize`]
             // installs the correction mechanism: see its own doc for why
             // it watches this table's *parent*, not the table itself.
-            apply_table_plan(tree, id, &el, document)?;
+            apply_table_plan(tree, id, &el, document, owner)?;
             tables.push((id, el.clone()));
             el
         }
-        // The DOM does not show a Table's caption yet. The empty element keeps
-        // the table's children in step with the tree's.
-        NodeKind::TableCaption(_) => document.create_element("template")?,
+        NodeKind::TableCaption(_) => {
+            let el = document.create_element("caption")?;
+            if let Some(class) = plain_class_attribute(node.class.raw()) {
+                el.set_attribute("class", class)?;
+            }
+            el.set_attribute("data-slot", "table-caption")?;
+            let style = table_element_style(&el)?;
+            let margin = CAPTION_MARGIN;
+            style.set_property(
+                "--mikui-caption-margin",
+                &format!(
+                    "{}px {}px {}px {}px",
+                    margin.top, margin.right, margin.bottom, margin.left
+                ),
+            )?;
+            style.set_property(
+                "--mikui-caption-font-size",
+                &format!("{CAPTION_FONT_SIZE}px"),
+            )?;
+            style.set_property(
+                "--mikui-caption-line-height",
+                &format!("{CAPTION_LINE_HEIGHT}px"),
+            )?;
+            style.set_property(
+                "--mikui-caption-color",
+                &element_presentation::paint(CAPTION_TEXT_COLOR),
+            )?;
+            for child_id in &node.children {
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
+                el.append_child(&child)?;
+            }
+            el
+        }
         NodeKind::TableSection(s) => {
             // `TableSectionKind` is `#[non_exhaustive]` (cross-crate) — a
             // future section kind degrades to `tbody`, the least surprising
@@ -1697,6 +1738,29 @@ fn element_children(el: &Element) -> Vec<Element> {
         .collect()
 }
 
+fn is_table_caption(tree: &AppTree, id: NodeId) -> bool {
+    tree.get(id)
+        .is_some_and(|node| matches!(node.kind, NodeKind::TableCaption(_)))
+}
+
+/// A table's section nodes with their elements. The caption and the
+/// `<colgroup>` are no sections.
+fn table_sections<'a>(
+    tree: &'a AppTree,
+    id: NodeId,
+    table: &Element,
+) -> impl Iterator<Item = (&'a NodeId, Element)> {
+    tree.get(id)
+        .into_iter()
+        .flat_map(|node| node.children.iter())
+        .filter(|&&child| !is_table_caption(tree, child))
+        .zip(
+            element_children(table)
+                .into_iter()
+                .filter(|el| !matches!(el.tag_name().as_str(), "CAPTION" | "COLGROUP")),
+        )
+}
+
 fn table_element_style(el: &Element) -> Result<web_sys::CssStyleDeclaration, JsValue> {
     if el.namespace_uri().as_deref() != Some(HTML_NAMESPACE) {
         return Err(JsValue::from_str("table element is not an HtmlElement"));
@@ -1740,12 +1804,15 @@ pub(crate) fn set_col_span(cell: &mikui_runtime::Node, el: &Element) -> Result<(
 /// once, right after `table_el`'s section/row/cell children are all
 /// appended, and again from [`observe_table_resize`]'s `ResizeObserver`.
 ///
+/// A caption added or removed since the last call is rendered or dropped here.
+///
 /// `table_el` must already have every section/row/cell child appended —
 /// this zips the tree's own structure against `table_el`'s live DOM
 /// children *positionally* (`element_children`), not by any `NodeId`-to-
 /// `Element` lookup, which only works because `render_node`'s own
-/// recursive construction makes the two exactly isomorphic: one DOM
-/// element per section/row/cell node, in the same order, always emitted
+/// recursive construction makes the two match: one DOM element per
+/// section/row/cell node, in the same order (the caption and the
+/// `<colgroup>` aside, see [`table_sections`]), always emitted
 /// regardless of visibility (visibility is expressed as `display: none`
 /// here, never by omitting the element) — so that correspondence survives
 /// every later call of this same function unchanged.
@@ -1754,6 +1821,7 @@ fn apply_table_plan(
     table_id: NodeId,
     table_el: &Element,
     document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
 ) -> Result<(), JsValue> {
     let Some(table_node) = tree.get(table_id) else {
         return Ok(());
@@ -1800,19 +1868,44 @@ fn apply_table_plan(
     let viewport_width = viewport_width_px(window.as_ref());
     let root_width = mikui_root_available_width_px(table_el, window.as_ref());
 
-    let section_els: Vec<Element> = element_children(table_el)
-        .into_iter()
-        .filter(|el| el.tag_name().to_lowercase() != "colgroup")
-        .collect();
-    for (&section_id, section_el) in table_node.children.iter().zip(section_els.iter()) {
+    let mut caption_el = table_el.query_selector(":scope > caption")?;
+    let caption = table_node
+        .children
+        .iter()
+        .filter(|&&id| is_table_caption(tree, id))
+        .find_map(|&id| tree.get(id));
+    match caption {
+        Some(caption) => {
+            let el = match caption_el.take() {
+                Some(el) => el,
+                None => {
+                    let el = render_ordinary_child(tree, caption.id, document, owner)?;
+                    table_el.insert_before(&el, table_el.first_child().as_ref())?;
+                    el
+                }
+            };
+            match plain_class_attribute(caption.class.raw()) {
+                Some(class) => el.set_attribute("class", class)?,
+                None => el.remove_attribute("class")?,
+            }
+            set_hidden_display(&el, caption.resolved.at_viewport(viewport_width).hidden)?;
+        }
+        None => {
+            if let Some(el) = caption_el {
+                el.remove();
+            }
+        }
+    }
+
+    for (&section_id, section_el) in table_sections(tree, table_id, table_el) {
         let Some(section_node) = tree.get(section_id) else {
             continue;
         };
         set_hidden_display(
-            section_el,
+            &section_el,
             section_node.resolved.at_viewport(viewport_width).hidden,
         )?;
-        let row_els = element_children(section_el);
+        let row_els = element_children(&section_el);
         for (&row_id, row_el) in section_node.children.iter().zip(row_els.iter()) {
             let Some(row_node) = tree.get(row_id) else {
                 continue;
@@ -1868,7 +1961,8 @@ fn apply_table_plan(
         // `<colgroup>` is only a valid direct child of `<table>` in the
         // position before `<thead>`/`<tbody>`/`<tfoot>`, and the browser
         // silently drops it anywhere else.
-        table_el.insert_before(&colgroup, table_el.first_child().as_ref())?;
+        let first_section = table_sections(tree, table_id, table_el).next();
+        table_el.insert_before(&colgroup, first_section.as_ref().map(|(_, el)| el.as_ref()))?;
         // #274 review round 9: CSS2.2's fixed-table-layout algorithm
         // (§17.5.2.1) redistributes any leftover width — the table's own
         // used width (left at `.table`'s `width: 100%` otherwise) minus
@@ -2266,7 +2360,7 @@ fn observe_table_resize(
                 }
                 observed_parent = parent;
             }
-            let _ = apply_table_plan(&owner.borrow(), table_id, &table, &document);
+            let _ = apply_table_plan(&owner.borrow(), table_id, &table, &document, &owner);
         }
     });
     let observer = match web_sys::ResizeObserver::new(on_resize.as_ref().unchecked_ref()) {
@@ -2290,7 +2384,7 @@ fn observe_table_resize(
             let document = document.clone();
             move |_event: web_sys::Event| {
                 if table.is_connected() {
-                    let _ = apply_table_plan(&owner.borrow(), table_id, &table, &document);
+                    let _ = apply_table_plan(&owner.borrow(), table_id, &table, &document, &owner);
                 }
             }
         });
