@@ -467,6 +467,9 @@ pub struct WgpuApp {
     /// The member of a marked group that the left button holds.
     #[cfg(not(target_arch = "wasm32"))]
     member_press: Option<NodeId>,
+    /// Where Tab goes on from while nothing has the focus.
+    #[cfg(not(target_arch = "wasm32"))]
+    tab_place: Option<NodeId>,
     #[cfg(native_shell)]
     touch_tap: Option<touch_tap::FingerTap>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1209,6 +1212,8 @@ impl WgpuApp {
             touch_tap: None,
             #[cfg(not(target_arch = "wasm32"))]
             member_press: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            tab_place: None,
             #[cfg(not(target_arch = "wasm32"))]
             skipped_frames: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -5169,6 +5174,9 @@ impl WgpuApp {
         let closed_a_menu =
             self.menubars.close(self.interaction.focused_node) | self.dismiss_context_popup();
         self.interaction.focused_node = new_focus;
+        if new_focus.is_some() {
+            self.tab_place = None;
+        }
         if let (Some(thumb), Some(core)) = (new_focus, &self.core) {
             let mut core = core.borrow_mut();
             if crate::slider_input::is_thumb(core.tree(), thumb) {
@@ -7303,6 +7311,7 @@ impl WgpuApp {
         self.left_press = LeftPress::Active;
         self.text_gesture = None;
         self.member_press = None;
+        self.tab_place = None;
         self.navigation_pointer_press = false;
         // #672 round 2: a press outside an open `AlertDialog`'s own
         // trigger-plus-content subtree cannot arm a pointer gesture — checked
@@ -7430,6 +7439,7 @@ impl WgpuApp {
         if let Some(member) = self.member_press {
             self.press_member(member);
         }
+        let dropped = self.member_press.is_none() && self.press_blank(cursor);
         // #571: a 2nd/3rd press within the double-click interval/radius
         // of the last one that landed on this same `TextField` selects
         // the whole word/entire value under the pointer instead of just
@@ -7482,6 +7492,7 @@ impl WgpuApp {
             || textarea_hit.is_some()
             || text.changed
             || self.member_press.is_some()
+            || dropped
             || needs_redraw
             || navigation_closed
     }

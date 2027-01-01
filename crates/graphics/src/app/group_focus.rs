@@ -48,6 +48,26 @@ impl WgpuApp {
         self.member_owner(core.tree(), id).map(|_| id)
     }
 
+    /// A press that nothing takes. See [`crate::tab_place`].
+    pub(super) fn press_blank(&mut self, cursor: Point) -> bool {
+        if crate::pointer::hit_entry(&self.hit_tests, cursor).is_some()
+            || self.has_open_alert_dialog()
+            || self.popovers.top().is_some()
+        {
+            return false;
+        }
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let drops = {
+            let core = core.borrow();
+            self.tab_place = crate::tab_place::under(core.tree(), &self.layouts, cursor);
+            let focused = self.interaction.focused_node;
+            focused.is_some_and(|id| crate::tab_place::drops(core.tree(), id))
+        };
+        drops && self.sync_focused_node_on_click(None)
+    }
+
     /// A press on a member: it takes the focus, or drops it when disabled.
     pub(super) fn press_member(&mut self, member: NodeId) {
         let target = self.core.as_ref().and_then(|core| {
@@ -57,6 +77,8 @@ impl WgpuApp {
         self.sync_focused_node_on_click(target);
         if let Some(target) = target {
             self.focus_member(target);
+        } else if let Some(core) = self.core.as_ref() {
+            self.tab_place = crate::tab_place::group(core.borrow().tree(), member);
         }
     }
 

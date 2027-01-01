@@ -550,6 +550,24 @@ impl CanvasApp {
         }
     }
 
+    /// A press that nothing takes. See [`mikui_graphics::tab_place`].
+    pub(super) fn press_blank(&mut self, cursor: Point, touch: bool) {
+        if mikui_graphics::pointer::hit_entry(&self.hit_tests, cursor).is_some()
+            || self.overlay_modal_open()
+            || self.inside_focused_anchor(cursor)
+            || self.popovers.top().is_some()
+        {
+            return;
+        }
+        let tree = self.core.tree();
+        self.tab_place = mikui_graphics::tab_place::under(tree, &self.layouts, cursor);
+        // A finger that goes down may only be scrolling.
+        let focused = self.interaction.focused_node.filter(|_| !touch);
+        if focused.is_some_and(|id| mikui_graphics::tab_place::drops(tree, id)) {
+            self.set_focused_node(None);
+        }
+    }
+
     /// A mouse goes down on a member: it takes the focus, or drops it when it
     /// is disabled.
     pub(super) fn press_view_member(&mut self, member: NodeId) {
@@ -559,6 +577,8 @@ impl CanvasApp {
         if let Some(target) = target {
             self.inputs.focus_canvas = true;
             self.focus_view_member(target);
+        } else {
+            self.tab_place = mikui_graphics::tab_place::group(self.core.tree(), member);
         }
     }
 

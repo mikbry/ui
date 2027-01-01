@@ -888,6 +888,8 @@ struct CanvasApp {
     live_views: Vec<NodeId>,
     view_notifications: Vec<Box<dyn FnOnce()>>,
     member_press: Option<view_input::MemberPress>,
+    /// Where Tab goes on from while nothing has the focus.
+    tab_place: Option<NodeId>,
     swipe_start: Option<(NodeId, Point, i32)>,
     view_drag: Option<view_input::Drag>,
     cancelled_view_pointer: Option<i32>,
@@ -2555,6 +2557,7 @@ impl CanvasApp {
             return;
         }
         self.key_pressed_button = None;
+        self.tab_place = None;
         if !self.input_views.is_empty() {
             self.begin_swipe(precheck_cursor, pointer_id);
         }
@@ -2600,6 +2603,9 @@ impl CanvasApp {
         if armed.is_some_and(|hit| self.begin_view_drag(hit, cursor, pointer_id)) {
             self.rebuild_and_render();
             return;
+        }
+        if self.member_press.is_none() {
+            self.press_blank(cursor, touch);
         }
         let now = now_ms();
         let click_count = self.text_field_click_count(armed, cursor, now);
@@ -3167,6 +3173,9 @@ impl CanvasApp {
                 }
             }
         }
+        if new_focus.is_some() {
+            self.tab_place = None;
+        }
         set_focused_node(
             self.core.tree_mut(),
             &mut self.interaction.focused_node,
@@ -3262,6 +3271,14 @@ impl CanvasApp {
                 && (links::control_link(tree, id).is_none() || self.links.anchor(id).is_some())
         });
         order
+    }
+
+    /// Where a Tab key goes on to from a press on a blank place.
+    fn resumed_tab(&self, reverse: bool) -> Option<Option<NodeId>> {
+        let place = self
+            .tab_place
+            .filter(|_| self.interaction.focused_node.is_none())?;
+        mikui_graphics::tab_place::next(self.core.tree(), &self.tab_order(), place, reverse)
     }
 
     fn tab_target(owner: &RefCell<Self>, current: Option<NodeId>, reverse: bool) -> Option<NodeId> {
@@ -4856,6 +4873,7 @@ impl CanvasApp {
         let menu_closed = self.dropdowns.close();
         let preview_closed = self.cancel_timed_anchors();
         let anchored_closed = self.close_anchored_overlays_on_blur();
+        self.tab_place = None;
         if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.interaction.focused_node)
             || menu_closed
             || anchored_closed
@@ -9105,6 +9123,7 @@ pub async fn mount_with_render_mode(
         live_views: Vec::new(),
         view_notifications: Vec::new(),
         member_press: None,
+        tab_place: None,
         swipe_start: None,
         view_drag: None,
         cancelled_view_pointer: None,
@@ -9262,8 +9281,14 @@ fn key_down(app: &Rc<RefCell<CanvasApp>>, event: &web_sys::KeyboardEvent) {
                 let app = app.borrow();
                 (app.interaction.focused_node, app.overlay_modal_open())
             };
-            let moved = CanvasApp::tab_target(app, current, event.shift_key())
-                .is_some_and(|target| CanvasApp::tab_to(app, target));
+            let reverse = event.shift_key();
+            let resumed = app.borrow().resumed_tab(reverse);
+            let target = match resumed {
+                // With no stop that way, the browser leaves the canvas.
+                Some(found) if found.is_some() || !trapped => found,
+                _ => CanvasApp::tab_target(app, current, reverse),
+            };
+            let moved = target.is_some_and(|target| CanvasApp::tab_to(app, target));
             if moved || trapped {
                 event.prevent_default();
             }

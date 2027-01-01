@@ -577,3 +577,6 @@ fn a_tap_focuses_and_activates_and_a_touch_that_moves_away_does_nothing() {
     assert_eq!(plain.focus().0, Some(2));
     assert_eq!(heard(), ["activate 2"]);
 }
+
+#[path = "app_blank_press_tests.rs"]
+mod blank_press;

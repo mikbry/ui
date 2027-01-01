@@ -127,6 +127,8 @@ pub mod select_host;
 pub mod sheet;
 pub mod sidebar;
 pub mod slider_input;
+#[doc(hidden)]
+pub mod tab_place;
 pub mod text_edit;
 pub mod theme;
 #[cfg(native_shell)]
