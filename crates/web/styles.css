@@ -6402,9 +6402,11 @@
 }
 /* generated: card, end */
 
-/* An exception to the rules above, which weigh the same, so it comes after. */
+/* Exceptions to the rules above, which weigh the same, so they come after. */
 @layer mikui-defaults {
   :where(.card .card-body.card-edge) { padding-inline: 0; }
+  /* The measured `display` must not show a hidden card or footer. */
+  :where(.card[data-slot=card], .card[data-slot=card] [data-slot=card-footer]):where(.hidden, [hidden]) { display: none; }
   /* A caller's text size on a composed card. `text-sm` is the card's own. */
   :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) {
     & :where(.card[data-slot=card].text-xs) { font-size: .75rem; line-height: calc(1 / .75); }

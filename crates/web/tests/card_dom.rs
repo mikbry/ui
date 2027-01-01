@@ -406,6 +406,42 @@ fn a_card_in_a_drawer_keeps_its_look() {
 }
 
 #[wasm_bindgen_test]
+fn a_hidden_card_or_footer_stays_out_of_the_layout() {
+    let with_footer = |class: &str| {
+        composed().footer(
+            CardFooter::new()
+                .class(class)
+                .child(Button::new("In the footer")),
+        )
+    };
+    let page = one(with_footer("").class("hidden"), "");
+    assert_eq!(computed(&page.one(COMPOSED), "display"), "none");
+    drop(page);
+
+    let page = one(with_footer("hidden"), "");
+    assert_eq!(computed(&page.one(COMPOSED), "display"), "flex");
+    let footer = page.one("[data-slot=card-footer]");
+    assert_eq!(computed(&footer, "display"), "none");
+    // What is not laid out cannot take the focus.
+    let button: HtmlElement = page.one("button").dyn_into().unwrap();
+    button.focus().unwrap();
+    assert_ne!(document().active_element(), Some(button.into()));
+}
+
+#[wasm_bindgen_test]
+fn an_applications_display_shows_a_hidden_card_again() {
+    let page = one(
+        composed()
+            .class("hidden shown")
+            .footer(CardFooter::new().class("hidden shown")),
+        ".shown { display: flex }",
+    );
+    for part in [COMPOSED, "[data-slot=card-footer]"] {
+        assert_eq!(computed(&page.one(part), "display"), "flex", "{part}");
+    }
+}
+
+#[wasm_bindgen_test]
 fn a_card_in_a_hover_card_keeps_its_look() {
     let page = Page::new(
         Mikui::new()
