@@ -327,11 +327,11 @@ async function verifyLines(cdp) {
     }
   }
   // A page without row titles.
-  await evaluate(cdp, "document.querySelector('nav [data-component=table]').click()");
-  await panesReady(cdp, 'table', 'dark');
+  await evaluate(cdp, "document.querySelector('nav [data-component=typography]').click()");
+  await panesReady(cdp, 'typography', 'dark');
   await size(cdp, 1512, 900);
   await settle(cdp);
-  await verifyLinesAt(cdp, '1512 table', []);
+  await verifyLinesAt(cdp, '1512 typography', []);
   const state = await geometry(cdp);
   check(Math.abs(state.cells[0].x - state.scroll.x) <= 0.5 && await evaluate(cdp,
     "getComputedStyle(document.querySelector('.frame-cell')).borderLeftColor === 'rgba(0, 0, 0, 0)'"),

@@ -311,7 +311,7 @@ async function verify(cdp) {
     if (id === 'table') {
       const tables = await evaluate(cdp, `[...document.querySelectorAll('iframe')].slice(0, 2).map(f =>
         [...f.contentDocument.querySelectorAll('tr')].map(tr => [...tr.cells].map(cell => cell.textContent)))`);
-      assert.equal(tables[0].length, 5);
+      assert.equal(tables[0].length, 27);
       assert.deepEqual(tables[0], tables[1]);
       await snapshot(cdp, 'table');
     }
