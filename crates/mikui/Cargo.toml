@@ -10,10 +10,13 @@ repository.workspace = true
 readme = "../../README.md"
 keywords = ["ui", "gui", "tui", "wasm", "components"]
 categories = ["gui", "wasm", "command-line-interface", "graphics"]
-include = ["/src/**", "/build.rs", "/renderer.rs", "/README.md", "/LICENSE-*"]
+# Of examples/, the package holds what examples/examples.toml lists, and it.
+include = ["/src/**", "/build.rs", "/renderer.rs", "/README.md", "/LICENSE-*", "/examples/examples.toml", "/examples/hello.rs", "/examples/counter.rs", "/examples/live_table.rs", "/examples/text_input.rs", "/examples/user.rs"]
 
 [dependencies]
 mikui-core = { version = "0.10.0", path = "../core" }
+# `mikui-core` parses no SVG (ADR 0020), so `mikui` exports the parser itself.
+mikui-svg = { version = "0.10.0", path = "../svg" }
 
 # Optional dependencies based on features
 mikui-web = { version = "0.10.0", path = "../web", optional = true }

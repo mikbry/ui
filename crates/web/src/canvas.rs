@@ -176,6 +176,7 @@ use web_sys::HtmlCanvasElement;
 #[path = "canvas/attachment.rs"]
 mod attachment;
 mod calendar;
+mod card_report;
 mod combobox;
 #[cfg(test)]
 #[path = "canvas/declared_transform_tests.rs"]
@@ -288,9 +289,11 @@ const PAINT_REACH: f32 = 8.0;
 
 /// Every quad and vector path painted on or just around `within`, as
 /// [`CanvasHandle::debug_painted_shapes`] returns them.
-fn painted_shapes(primitives: &[Primitive], within: Rect) -> Vec<serde_json::Value> {
+/// With `strokes`, also each stroked path, by its geometry and stroke colour.
+fn painted_shapes(primitives: &[Primitive], within: Rect, strokes: bool) -> Vec<serde_json::Value> {
     let mut transforms = vec![ActiveTransform::IDENTITY];
     let mut layers = Vec::new();
+    let mut clips: Vec<Rect> = Vec::new();
     let mut shapes = Vec::new();
     for primitive in primitives {
         let active = transforms[transforms.len() - 1];
@@ -315,6 +318,15 @@ fn painted_shapes(primitives: &[Primitive], within: Rect) -> Vec<serde_json::Val
                 layers.pop();
                 None
             }
+            Primitive::PushClip(rect) | Primitive::PushClipRounded(rect, _) => {
+                let rect = active.affine.transform_rect_bounds(*rect);
+                clips.push(clips.last().map_or(rect, |outer| outer.intersect(rect)));
+                None
+            }
+            Primitive::PopClip => {
+                clips.pop();
+                None
+            }
             Primitive::Quad(quad) => {
                 let corners = quad.corner_radii;
                 Some(PaintedShape {
@@ -328,6 +340,11 @@ fn painted_shapes(primitives: &[Primitive], within: Rect) -> Vec<serde_json::Val
                     ]),
                     border: quad.stroke.map(|stroke| (stroke.color, stroke.width)),
                 })
+            }
+            Primitive::VectorPath(path) if strokes && path.stroke.is_some() => {
+                let mut outline = path.clone();
+                outline.fill_color = Some(path.stroke_color);
+                PaintedShape::path(&outline)
             }
             Primitive::VectorPath(path) => PaintedShape::path(path),
             Primitive::VectorPathWithBorder {
@@ -364,6 +381,10 @@ fn painted_shapes(primitives: &[Primitive], within: Rect) -> Vec<serde_json::Val
             }),
             "opacity": active.opacity,
             "layers": layers,
+            // What of it shows, where something clips it.
+            "clip": clips.last().map(|clip| {
+                [clip.origin.x, clip.origin.y, clip.size.width, clip.size.height]
+            }),
         }));
     }
     shapes
@@ -8158,7 +8179,7 @@ impl CanvasHandle {
                         "box": json(layout.rect),
                         "hits": hits,
                         "focused": app.interaction.focused_node == Some(layout.node),
-                        "shapes": painted_shapes(&scene.primitives, layout.rect),
+                        "shapes": painted_shapes(&scene.primitives, layout.rect, false),
                     });
                     (layout.node, value)
                 })
@@ -8210,9 +8231,52 @@ impl CanvasHandle {
                         "props": control.1,
                         "hits": hits,
                         "focused": app.interaction.focused_node == Some(control.0),
-                        "shapes": painted_shapes(&scene.primitives, layout.rect),
+                        "shapes": painted_shapes(&scene.primitives, layout.rect, false),
                     });
                     Some((layout.node, value))
+                })
+                .collect()
+        })
+    }
+
+    /// Test/debug: each Button in the tree's order, with its box, its hit rects,
+    /// whether it is disabled or has the focus, and every shape painted on or
+    /// around it.
+    pub fn debug_painted_buttons(&self) -> Vec<serde_json::Value> {
+        CanvasApp::update(&self.inner, |app| {
+            let Some((scene, _)) = app.rebuild_scene() else {
+                return Vec::new();
+            };
+            let json = |rect: Rect| {
+                [
+                    rect.origin.x,
+                    rect.origin.y,
+                    rect.size.width,
+                    rect.size.height,
+                ]
+            };
+            // In the tree's order: the layouts follow the painting, which
+            // draws a focused segment last.
+            let tree = app.core.tree();
+            tree.nodes()
+                .filter_map(|node| {
+                    let layout = app.layouts.iter().find(|layout| layout.node == node.id)?;
+                    let NodeKind::Button(button) = &node.kind else {
+                        return None;
+                    };
+                    let hits: Vec<_> = app
+                        .hit_tests
+                        .iter()
+                        .filter(|hit| hit.node == layout.node)
+                        .map(|hit| json(hit.rect))
+                        .collect();
+                    Some(serde_json::json!({
+                        "box": json(layout.rect),
+                        "hits": hits,
+                        "disabled": button.disabled,
+                        "focused": app.interaction.focused_node == Some(layout.node),
+                        "shapes": painted_shapes(&scene.primitives, layout.rect, true),
+                    }))
                 })
                 .collect()
         })
@@ -8248,7 +8312,7 @@ impl CanvasHandle {
                     "box": json(layout.rect),
                     "hits": hits,
                     "focused": app.interaction.focused_node == Some(id),
-                    "shapes": painted_shapes(&scene.primitives, layout.rect),
+                    "shapes": painted_shapes(&scene.primitives, layout.rect, false),
                 }))
             };
             app.layouts
@@ -8294,6 +8358,17 @@ impl CanvasHandle {
                     }))
                 })
                 .collect()
+        })
+    }
+
+    /// Test/debug: for each Card, its box, the boxes of its parts and every
+    /// shape painted for it, with the clips in effect.
+    pub fn debug_painted_cards(&self) -> Vec<serde_json::Value> {
+        CanvasApp::update(&self.inner, |app| {
+            let Some((scene, _)) = app.rebuild_scene() else {
+                return Vec::new();
+            };
+            card_report::painted_cards(app.core.tree(), &app.layouts, &scene.primitives)
         })
     }
 
@@ -8560,7 +8635,13 @@ impl CanvasHandle {
                     .as_ref()
                     .and_then(|d| d.accessible_name.as_deref())
                     .unwrap_or(&button.label);
-                format!("Button: {label}")
+                if view_input::attribute_ref(app.core.tree(), node.id, "aria-invalid")
+                    == Some("true")
+                {
+                    format!("Invalid Button: {label}")
+                } else {
+                    format!("Button: {label}")
+                }
             }
             NodeKind::TextField(field) if field.invalid => {
                 format!("Invalid TextField: {}", field.placeholder)

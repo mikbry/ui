@@ -40,6 +40,11 @@ run clippy: cargo clippy -p mikui-graphics --target wasm32-unknown-unknown --no-
 run clippy: cargo clippy -p mikui-web --target wasm32-unknown-unknown --features webgpu --lib --locked -- -D warnings
 run clippy: cargo clippy -p mikui-text --target wasm32-unknown-unknown --features opentype-shaping --all-targets --locked -- -D warnings
 run clippy: cargo clippy -p mikui-color --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
+run clippy: set -euo pipefail
+run clippy: rustup target add aarch64-apple-ios aarch64-linux-android
+run clippy: for target in aarch64-apple-ios aarch64-linux-android; do
+run clippy: cargo clippy --locked -p mikui --target "$target" --lib -- -D warnings
+run clippy: done
 run test: sudo apt-get update
 run test: sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libatspi2.0-dev dbus-daemon
 run test: node .github/scripts/run-test-legs.mjs --group ${{ matrix.group }}
@@ -208,6 +213,9 @@ run mikui-backend-matrix: fi
 run mikui-backend-matrix: bash scripts/check-two-crates.sh
 run mikui-backend-matrix: node .github/scripts/packages.mjs
 run mikui-backend-matrix: node .github/scripts/public-names.mjs
+run mikui-backend-matrix: set -euo pipefail
+run mikui-backend-matrix: node scripts/check-examples.mjs list
+run mikui-backend-matrix: node scripts/check-examples.mjs compile
 run publish-rehearsal: node scripts/check-publish.mjs
 run outside-project: sudo apt-get update
 run outside-project: sudo apt-get install -y --no-install-recommends xvfb xauth libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers
@@ -255,6 +263,7 @@ run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::device
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --test scrollbars_canvas
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- switch_tests
+run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- button_style_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- render::scroll_area::browser_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- long_press::tests
 run shadcn-parity-tools: examples/shadcn-parity/block-reference-hosts.sh
@@ -263,27 +272,25 @@ run shadcn-parity-tools: node examples/shadcn-parity/check-reference.mjs
 run shadcn-parity-build: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-build: examples/shadcn-parity/build.sh
 run shadcn-parity-build: .github/actions/parity-setup/artifact.sh pack "$RUNNER_TEMP/build.tar.gz"
-run shadcn-parity-browser: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/8 --budget-minutes 38
-run shadcn-parity-measured: node --test examples/shadcn-parity/measured/generate.test.mjs
-run shadcn-parity-measured: node examples/shadcn-parity/measured/generate.mjs --check
-run shadcn-parity-measured: node --test examples/shadcn-parity/measured/measure.test.mjs examples/shadcn-parity/measured/stylesheet.test.mjs
-run shadcn-parity-measured: set -euo pipefail
-run shadcn-parity-measured: cd examples/shadcn-parity/measured
-run shadcn-parity-measured: for spec in */*.spec.json; do
-run shadcn-parity-measured: system="${spec%/*}"
-run shadcn-parity-measured: component="$(basename "$spec" .spec.json)"
-run shadcn-parity-measured: case "$component" in
-run shadcn-parity-measured: select-list) part=1 ;;
-run shadcn-parity-measured: slider | switch) part=2 ;;
-run shadcn-parity-measured: select-motion) part=3 ;;
-run shadcn-parity-measured: select-trigger) part=4 ;;
-run shadcn-parity-measured: *) part=5 ;;
-run shadcn-parity-measured: esac
-run shadcn-parity-measured: [ "$part" = "${{ matrix.part }}" ] || continue
-run shadcn-parity-measured: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json"
-run shadcn-parity-measured: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json" --check
-run shadcn-parity-measured: done
-run shadcn-parity-measured: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/5
+run shadcn-parity-browser: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/10 --budget-minutes 38
+run shadcn-parity-measured: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/10
+run shadcn-parity-reference: node --test examples/shadcn-parity/measured/generate.test.mjs
+run shadcn-parity-reference: node examples/shadcn-parity/measured/generate.mjs --check
+run shadcn-parity-reference: node --test examples/shadcn-parity/measured/measure.test.mjs examples/shadcn-parity/measured/stylesheet.test.mjs
+run shadcn-parity-reference: set -euo pipefail
+run shadcn-parity-reference: cd examples/shadcn-parity/measured
+run shadcn-parity-reference: for spec in */*.spec.json; do
+run shadcn-parity-reference: system="${spec%/*}"
+run shadcn-parity-reference: component="$(basename "$spec" .spec.json)"
+run shadcn-parity-reference: case "$component" in
+run shadcn-parity-reference: button | switch) part=1 ;;
+run shadcn-parity-reference: button-link | select-trigger | slider) part=2 ;;
+run shadcn-parity-reference: *) part=3 ;;
+run shadcn-parity-reference: esac
+run shadcn-parity-reference: [ "$part" = "${{ matrix.part }}" ] || continue
+run shadcn-parity-reference: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json"
+run shadcn-parity-reference: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json" --check
+run shadcn-parity-reference: done
 run shadcn-parity-compare: node examples/shadcn-parity/compare-viewer.mjs --part ${{ matrix.part }}/10 --budget-minutes 35 --pictures differing
 run shadcn-parity-compare-table: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-compare-table: node examples/shadcn-parity/compare-viewer.mjs --join "$RUNNER_TEMP"/parts/* --out examples/shadcn-parity/dist/viewer-comparison
@@ -291,6 +298,7 @@ run shadcn-parity-compare-table: table=examples/shadcn-parity/dist/viewer-compar
 run shadcn-parity-compare-table: if [ -f "$table" ]; then cat "$table" >> "$GITHUB_STEP_SUMMARY"; fi
 run shadcn-parity-compare-table: node examples/shadcn-parity/viewer-lock.mjs structure --from examples/shadcn-parity/dist/viewer-comparison/result.json --out examples/shadcn-parity/dist/viewer-comparison
 run shadcn-parity-lock: node examples/shadcn-parity/viewer-lock.mjs growth --base "$BASE"
+run shadcn-parity-lock: node scripts/check-examples.mjs growth --base "$BASE"
 run shadcn-parity-lock: node examples/shadcn-parity/viewer-lock.mjs check --renderer "$RENDERER"
 run shadcn-parity-lock: report=examples/shadcn-parity/dist/viewer-lock/lock.md
 run shadcn-parity-lock: if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
@@ -451,6 +459,16 @@ check avatar: node verify-avatar.mjs [webgpu]
 check breadcrumb: node verify-breadcrumb.mjs [webgpu]
 check bubble: node verify-bubble.mjs [webgpu]
 check button-canvas: node verify-button-canvas.mjs [webgpu]
+check button-mix-light-ltr-1: node verify-button-mix.mjs light ltr 1/2 [webgpu-pointer]
+check button-mix-light-ltr-2: node verify-button-mix.mjs light ltr 2/2 [webgpu-pointer]
+check button-mix-light-rtl-1: node verify-button-mix.mjs light rtl 1/2 [webgpu-pointer]
+check button-mix-light-rtl-2: node verify-button-mix.mjs light rtl 2/2 [webgpu-pointer]
+check button-mix-dark-ltr-1: node verify-button-mix.mjs dark ltr 1/2 [webgpu-pointer]
+check button-mix-dark-ltr-2: node verify-button-mix.mjs dark ltr 2/2 [webgpu-pointer]
+check button-mix-dark-rtl-1: node verify-button-mix.mjs dark rtl 1/2 [webgpu-pointer]
+check button-mix-dark-rtl-2: node verify-button-mix.mjs dark rtl 2/2 [webgpu-pointer]
+check button-group-places: node verify-button-group-places.mjs [webgpu]
+check button-disabled-pointer: node verify-button-disabled-pointer.mjs [viewer]
 check canvas-focus: node verify-canvas-focus.mjs [webgpu]
 check canvas-focus-areas: node verify-canvas-focus.mjs areas [webgpu]
 check canvas-focus-caret: node verify-canvas-focus.mjs caret [webgpu]
@@ -507,7 +525,28 @@ check message-scroller-motion-dom: node verify-message-scroller.mjs dom --motion
 check message-scroller-motion-reference: node verify-message-scroller.mjs reference --motion [webgpu]
 check message-scroller-motion-gpu: node verify-message-scroller.mjs gpu --motion [webgpu]
 check invalid: node verify-invalid.mjs edges colours ink light [webgpu]
-check motion: node verify-motion.mjs [webgpu-pointer]
+check motion: node verify-motion.mjs switch switch-focus switch-rtl switch-dark trigger still [webgpu-pointer]
+check motion-list: node verify-motion.mjs list-below list-above list-below-direct list-above-direct slider slider-dark [webgpu-pointer]
+check motion-button: node verify-motion.mjs button button-link button-ring-dark [webgpu-pointer]
+check motion-button-dark: node verify-motion.mjs button-dark button-still [webgpu-pointer]
+check motion-button-focus: node verify-motion.mjs button-focus button-focus-dark [webgpu-pointer]
+check motion-input-group-1: node verify-motion.mjs input-group:1/3 [webgpu-pointer]
+check motion-input-group-2: node verify-motion.mjs input-group:2/3 [webgpu-pointer]
+check motion-input-group-3: node verify-motion.mjs input-group:3/3 [webgpu-pointer]
+check motion-input-group-dark-1: node verify-motion.mjs input-group-dark:1/3 [webgpu-pointer]
+check motion-input-group-dark-2: node verify-motion.mjs input-group-dark:2/3 [webgpu-pointer]
+check motion-input-group-dark-3: node verify-motion.mjs input-group-dark:3/3 [webgpu-pointer]
+check motion-input-group-rtl-1: node verify-motion.mjs input-group-rtl:1/3 [webgpu-pointer]
+check motion-input-group-rtl-2: node verify-motion.mjs input-group-rtl:2/3 [webgpu-pointer]
+check motion-input-group-rtl-3: node verify-motion.mjs input-group-rtl:3/3 [webgpu-pointer]
+check motion-button-group-1: node verify-motion.mjs button-group:1/2 [webgpu-pointer]
+check motion-button-group-2: node verify-motion.mjs button-group:2/2 [webgpu-pointer]
+check motion-button-group-dark-1: node verify-motion.mjs button-group-dark:1/2 [webgpu-pointer]
+check motion-button-group-dark-2: node verify-motion.mjs button-group-dark:2/2 [webgpu-pointer]
+check motion-button-group-rtl-1: node verify-motion.mjs button-group-rtl:1/2 [webgpu-pointer]
+check motion-button-group-rtl-2: node verify-motion.mjs button-group-rtl:2/2 [webgpu-pointer]
+check motion-button-group-dark-direct-1: node verify-motion.mjs button-group-dark-direct:1/2 [webgpu-pointer]
+check motion-button-group-dark-direct-2: node verify-motion.mjs button-group-dark-direct:2/2 [webgpu-pointer]
 check native-select: node verify-native-select.mjs [webgpu]
 check navigation-menu: node verify-navigation-menu.mjs [webgpu]
 check pagination: node verify-pagination.mjs [webgpu]

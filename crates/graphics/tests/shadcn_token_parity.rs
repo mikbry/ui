@@ -553,12 +553,6 @@ const MAPPING: &[Row] = &[
         prop: "borderTopLeftRadius",
         theme: |t| t.card_elevated().corner_radius,
     },
-    Row {
-        id: "card.border-width",
-        target: "card",
-        prop: "borderTopWidth",
-        theme: |t| t.card_elevated().stroke_width,
-    },
     // Badge (default variant, default size).
     Row {
         id: "badge-default.radius",
@@ -936,6 +930,15 @@ fn measure_report(report: &Value) -> Vec<Measured> {
 fn wgpu_theme_geometry_matches_shadcn_ground_truth() {
     let p = problems(&measure(), KNOWN_GAPS);
     assert!(p.is_empty(), "WgpuTheme vs shadcn:\n{}", p.join("\n"));
+}
+
+/// Not a row: the captured page gave the Card a 1 px border, and the measured
+/// surface (`measured::shadcn_nova::card`) has a ring outside the box instead.
+#[test]
+fn the_card_has_no_border_inside_its_box() {
+    for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+        assert_eq!(theme.card_elevated().stroke_width, 0.0);
+    }
 }
 
 #[test]

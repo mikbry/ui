@@ -20,16 +20,15 @@
 //! so a future edit can't silently shrink it back down.
 //!
 //! Renders the real `components::card` entry point (not a hand-built
-//! `Shadow`) with `WgpuTheme::card_elevated()` — the same style
-//! `walker.rs`'s `render_card` resolves for a real `Card` node — through
+//! `Shadow`) with the two-layer card of `card_shadow_fixture` through
 //! #106's offscreen Lavapipe harness, over a white clear (the light-theme
 //! contrast case `WgpuTheme::light()` paints, and the one where #430's fix
 //! is actually measurable — see `card_shadow`'s own doc comment for why a
 //! dark theme's near-black `surface` makes a *black* shadow a much weaker
 //! signal no matter the alpha).
 //!
-//! #442 adds the dark-theme counterpart: `WgpuTheme::card_elevated` now
-//! re-derives the shadow's color from `surface`'s own luma
+//! #442 adds the dark-theme counterpart: the shadow's color is derived
+//! from `surface`'s own luma
 //! (`theme.rs`'s `elevation_shadow_color`), so
 //! `card_shadow_never_ties_or_exceeds_the_card_on_the_dark_default_surface`
 //! clears to the real dark `surface` color and asserts the halo is never
@@ -78,6 +77,7 @@
 //! `card()`'s own fill/border is still slug-only `VectorPath` geometry;
 //! only the shadow half of what this file renders is feature-independent.
 
+use super::card_shadow_fixture::shadowed_card;
 use super::offscreen::OffscreenRenderer;
 use super::shadow::{
     build_shadow_pipeline, shadow_vertex_buffer, shadow_vertices, shadow_vertices_for_range,
@@ -203,16 +203,16 @@ fn render_scene(scene: &Scene, clear: wgpu::Color) -> Vec<u8> {
     render_scene_with(&harness(), scene, clear)
 }
 
-/// Renders the real `components::card` entry point with `theme.card_elevated()`
+/// Renders the real `components::card` entry point with the fixture's card
 /// over `clear`. Used by the dark-theme (#442) pixel test below — the
 /// light-theme (#430/#507) tests render the `Shadow` primitive in
 /// isolation instead (via `render_shadow_only`), to avoid the real card's
 /// own fill/border AA fringe contaminating a probe row right at its edge.
-fn render_real_card_elevated(theme: &WgpuTheme, rect: Rect, clear: wgpu::Color) -> Vec<u8> {
-    let style = theme.card_elevated();
+fn render_real_shadowed_card(theme: &WgpuTheme, rect: Rect, clear: wgpu::Color) -> Vec<u8> {
+    let style = shadowed_card(theme);
     style
         .shadow
-        .expect("card_elevated() must always set a shadow (#415) — this test's whole premise");
+        .expect("the fixture must have a shadow (#415) — this test's whole premise");
 
     let mut scene = Scene::new(Size::new(W as f32, H as f32));
     components::card(&mut scene, rect, style);
@@ -237,7 +237,7 @@ fn render_real_card_elevated(theme: &WgpuTheme, rect: Rect, clear: wgpu::Color) 
     render_scene(&scene, clear)
 }
 
-/// Starts from `WgpuTheme::dark()` (#442 made `card_elevated()`'s shadow
+/// Starts from `WgpuTheme::dark()` (#442 made the elevation shadow's
 /// color depend on `surface`'s own luma, so a light-theme pixel test can
 /// no longer reuse a plain theme as a stand-in the way it could when the
 /// shadow was always a static black literal) and overrides only `surface`
@@ -292,10 +292,9 @@ fn card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_symmetric_halo()
     // surface" premise; `light_surface_theme()` overrides just that one
     // field.
     let theme = light_surface_theme();
-    let shadows = theme
-        .card_elevated()
+    let shadows = shadowed_card(&theme)
         .shadow
-        .expect("card_elevated always sets a shadow");
+        .expect("the fixture has a shadow");
 
     // #516: two layers now — each must individually stay well inside the
     // #430 overtune ceiling (`expand_amount` 5.5px, `effective_alpha`
@@ -419,7 +418,7 @@ fn card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_symmetric_halo()
 /// #442: `WgpuTheme::dark()`'s `surface` is near-black (`rgb(10, 10, 10)`)
 /// — a black shadow over it is structurally invisible no matter how
 /// opaque (see `theme.rs`'s `card_shadow` doc and
-/// `elevation_shadow_color`), so `card_elevated()` must now resolve to a
+/// `elevation_shadow_color`), so the shadow must resolve to a
 /// **lighter**-than-background overlay there. Mirrors
 /// `card_shadow_paints_a_measurable_multi_pixel_halo` exactly, but clears
 /// to the real `WgpuTheme::dark()` `surface` color instead of white, and
@@ -428,10 +427,9 @@ fn card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_symmetric_halo()
 fn card_shadow_never_ties_or_exceeds_the_card_on_the_dark_default_surface() {
     let rect = test_rect();
     let theme = WgpuTheme::dark();
-    let shadows = theme
-        .card_elevated()
+    let shadows = shadowed_card(&theme)
         .shadow
-        .expect("card_elevated always sets a shadow");
+        .expect("the fixture has a shadow");
     // #516: two layers now — each must independently resolve to a light
     // overlay, and the "how far out could the halo reach" distance used
     // below is the larger of the two.
@@ -439,7 +437,7 @@ fn card_shadow_never_ties_or_exceeds_the_card_on_the_dark_default_surface() {
     for shadow in &shadows {
         assert!(
             shadow.color.r > 0.5 && shadow.color.g > 0.5 && shadow.color.b > 0.5,
-            "card_elevated()'s shadow must resolve to a light overlay against \
+            "the shadow must resolve to a light overlay against \
              the dark default surface (#442) — got {:?}",
             shadow.color
         );
@@ -459,7 +457,7 @@ fn card_shadow_never_ties_or_exceeds_the_card_on_the_dark_default_surface() {
         b: sb as f64,
         a: 1.0,
     };
-    let pixels = render_real_card_elevated(&theme, rect, clear);
+    let pixels = render_real_shadowed_card(&theme, rect, clear);
 
     // Far corner of the target, untouched by the card or its shadow halo —
     // the real dark `surface` background to compare the halo against.
@@ -1041,10 +1039,9 @@ fn layered_card_shadow_never_reads_fainter_in_the_spread_core_on_the_light_surfa
     // each layer is checked independently (same property: the analytic
     // shader must never read fainter than the pre-#481 single-flat-layer
     // equivalent at its own `blur_radius`/`spread`/`color`).
-    let tokens = theme
-        .card_elevated()
+    let tokens = shadowed_card(&theme)
         .shadow
-        .expect("card_elevated always sets a shadow");
+        .expect("the fixture has a shadow");
     let [r, g, b, _] = theme.tokens.surface.to_linear_rgba();
     let clear = wgpu::Color {
         r: r as f64,
@@ -1064,10 +1061,9 @@ fn layered_card_shadow_never_reads_fainter_in_the_spread_core_on_the_light_surfa
 #[test]
 fn layered_card_shadow_never_reads_fainter_in_the_spread_core_on_the_dark_surface() {
     let theme = WgpuTheme::dark();
-    let tokens = theme
-        .card_elevated()
+    let tokens = shadowed_card(&theme)
         .shadow
-        .expect("card_elevated always sets a shadow");
+        .expect("the fixture has a shadow");
     let [r, g, b, _] = theme.tokens.surface.to_linear_rgba();
     let clear = wgpu::Color {
         r: r as f64,
@@ -1157,10 +1153,9 @@ fn card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
     // it's the same analytic falloff function with different numbers,
     // already covered generically by the `layered_*_never_reads_fainter_
     // ...` and `shadow_falloff_sweep_...` tests elsewhere in this file.
-    let token = theme
-        .card_elevated()
+    let token = shadowed_card(&theme)
         .shadow
-        .expect("card_elevated always sets a shadow")[0];
+        .expect("the fixture has a shadow")[0];
     assert_eq!(
         token.spread, 0.0,
         "this test's own probe distances assume card_shadow[0]'s current spread"
@@ -1348,10 +1343,9 @@ fn shadow_falloff_sweep_is_continuous_and_monotonic_across_blur_offset_theme_and
 
         // #516: two layers now — both get their own `TokenCase` so this
         // sweep still covers each one's own spread/blur/color combination.
-        let card_tokens = theme
-            .card_elevated()
+        let card_tokens = shadowed_card(theme)
             .shadow
-            .expect("card_elevated always sets a shadow");
+            .expect("the fixture has a shadow");
         let panel_token = theme.panel_style().shadow;
         let tokens = [
             TokenCase {

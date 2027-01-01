@@ -86,6 +86,9 @@ pub fn tessellate_primitives(
 /// browser does: each edge goes to the nearest one, halves upwards. Without it
 /// a 1 px border at a fractional place covers two rows of pixels, each in part.
 ///
+/// A ring of a moving width ends on a box's edge. Where that inner edge was on
+/// a whole pixel, the width follows the outer edge so that it stays there.
+///
 /// Fills without a stroke keep their place, so that what moves stays smooth,
 /// and so does everything under a transform.
 pub(crate) fn snap_stroked_quads<'a>(
@@ -112,8 +115,21 @@ pub(crate) fn snap_stroked_quads<'a>(
                 if !(width > 0. && height > 0.) {
                     return primitive.clone();
                 }
+                let stroke = quad.stroke.map(|mut stroke| {
+                    let inner_x = (rect.origin.x + stroke.width) * ratio_x;
+                    let inner_y = (rect.origin.y + stroke.width) * ratio_y;
+                    let whole = |value: f32| (value - value.round()).abs() < 0.01;
+                    let kept = inner_x.round() / ratio_x - left;
+                    // At rest a width is whole, and equal boxes keep equal borders.
+                    let moving = !whole(stroke.width);
+                    if moving && whole(inner_x) && whole(inner_y) && kept > 0. {
+                        stroke.width = kept;
+                    }
+                    stroke
+                });
                 Primitive::Quad(Quad {
                     rect: Rect::new(Point::new(left, top), Size::new(width, height)),
+                    stroke,
                     ..*quad
                 })
             }
@@ -1212,6 +1228,43 @@ mod tests {
     use super::*;
     use crate::theme::WgpuTheme;
     use crate::types::{Scene, Size, Stroke, Text};
+
+    #[test]
+    fn a_ring_of_a_moving_width_stays_off_the_box_it_surrounds() {
+        let ring = Primitive::Quad(Quad {
+            rect: Rect::new(Point::new(21.67, 45.67), Size::new(68.66, 36.66)),
+            fill: Color::TRANSPARENT,
+            corner_radii: CornerRadii::all(12.33),
+            stroke: Some(Stroke {
+                color: Color::TRANSPARENT,
+                width: 2.33,
+            }),
+        });
+        let snapped = snap_stroked_quads(std::slice::from_ref(&ring), 1., 1., None);
+        let Primitive::Quad(quad) = &snapped[0] else {
+            panic!("a quad");
+        };
+        assert_eq!(quad.rect.origin, Point::new(22., 46.));
+        // It ends where the box begins, at 24 and 48.
+        assert_eq!(quad.stroke.unwrap().width, 2.);
+        // Equal borders stay equal wherever they are, at 150 % too.
+        for at in [1., 2.] {
+            let border = Primitive::Quad(Quad {
+                rect: Rect::new(Point::new(at, at), Size::new(40., 20.)),
+                fill: Color::TRANSPARENT,
+                corner_radii: CornerRadii::all(0.),
+                stroke: Some(Stroke {
+                    color: Color::TRANSPARENT,
+                    width: 1.,
+                }),
+            });
+            let snapped = snap_stroked_quads(std::slice::from_ref(&border), 1.5, 1.5, None);
+            let Primitive::Quad(quad) = &snapped[0] else {
+                panic!("a quad");
+            };
+            assert_eq!(quad.stroke.unwrap().width, 1., "at {at}");
+        }
+    }
 
     /// The set of occupied pixel cells a tessellated icon's triangles
     /// cover, normalized to the icon's own local coordinate frame (its

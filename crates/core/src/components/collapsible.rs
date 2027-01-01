@@ -366,11 +366,9 @@ impl LowerToTree for CollapsibleTrigger {
         _: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let _origin = self.origin.enter();
-        let (button, class) = self
-            .button
-            .take()
-            .unwrap_or_else(|| Button::new(""))
-            .into_presentation();
+        let button = self.button.take().unwrap_or_else(|| Button::new(""));
+        let invalid = button.is_invalid();
+        let (button, class) = button.into_presentation();
         let expanded = self
             .expanded
             .take()
@@ -385,12 +383,17 @@ impl LowerToTree for CollapsibleTrigger {
             "expanded_button": expanded,
             "indicator": self.indicator.take(),
         });
-        tree.push_custom(
+        let id = tree.push_custom(
             parent,
             "disclosure_trigger",
             props,
             format!("collapsible-trigger {class}"),
-        )
+        )?;
+        if invalid {
+            let attributes = vec![("aria-invalid", "true".into())];
+            super::button::set_owner_attributes(tree, id, attributes);
+        }
+        Ok(id)
     }
 }
 

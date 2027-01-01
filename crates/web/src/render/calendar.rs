@@ -76,19 +76,6 @@ fn sync_control(node: &Node, element: &Element) -> Result<(), JsValue> {
                 _ => "btn-ghost",
             };
             element.set_class_name(&format!("btn {variant} {}", node.class.raw()));
-            // A day that changes its variant changes its colours too.
-            if let Some(details) = &props.details {
-                let size = details.size.map(mikui_runtime::ButtonSize::as_str);
-                if let Some(metrics) = mikui_style::button::sized(size, details.has_adornments()) {
-                    super::apply_sized_button_style(
-                        element,
-                        props.variant,
-                        size.unwrap_or("default"),
-                        metrics,
-                        details,
-                    )?;
-                }
-            }
             button.set_disabled(props.disabled);
             button.set_tab_index(if !props.disabled && calendar::is_tab_stop(node) {
                 0

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
 import { generate } from './generate.mjs';
 import { STATES, boxes, cellValues, drive, expand, round } from './measure.mjs';
+import { apart, bytes, fadedBorder } from './verify-canvas.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const temporary = mkdtempSync(join(tmpdir(), 'mikui-measured-'));
@@ -130,6 +131,46 @@ together('a keyframe the reference does not set is stored as the own value', asy
   assert.match(css, /0% \{ opacity: calc\(var\(--mikui-node-opacity, 1\) \* 1\);/);
   assert.match(css, /50% \{ opacity: calc\(var\(--mikui-node-opacity, 1\) \* 0\.2\);/);
   assert.doesNotMatch(css, /100% \{/);
+});
+
+together('what is inherited, mixed or unequal by side is said so, and held back until it is rendered', async () => {
+  const { specs, data, tool, editSpec } = await open('tile');
+  const root = data.parts['tile/root'];
+  const style = (tone, place) => expand(root)
+    .find(([key]) => key.startsWith('theme=light,dir=ltr') && key.includes(`tone=${tone},place=${place}`))[1].style;
+  assert.equal(style('plain', 'upper').color, 'inherit');
+  assert.equal(style('loud', 'upper').color.token, '--wash');
+  const { mix, share, space } = style('loud', 'upper')['background-color'];
+  assert.deepEqual([mix, share, space], [['--wash', '--ink'], 0.2, 'oklch']);
+
+  const output = stylesheetFor('tile');
+  const sheetOf = files => files.get('crates/web/styles.css');
+  const excluded = { display: 'box type', 'text-decoration': 'says the line again',
+    '-webkit-text-decorations-in-effect': 'says the line again',
+    ...Object.fromEntries(['-webkit-text-fill-color', '-webkit-text-stroke-color', 'caret-color', 'column-rule-color',
+      'outline-color', 'row-rule-color', 'text-decoration-color', 'text-emphasis-color']
+      .map(name => [name, 'follows the text colour'])),
+    ...Object.fromEntries(['top', 'right', 'bottom', 'left', 'block-start', 'block-end', 'inline-start', 'inline-end']
+      .map(side => [`border-${side}-style`, 'a solid line'])) };
+  editSpec('tile', spec => Object.assign(spec.webOnly, { position: 'lets the z-index work' }));
+  editSpec('tile', spec => Object.assign(spec.excluded, excluded));
+  assert.equal((await tool('tile')).status, 0);
+  const files = generate(specs, output);
+  const rust = files.get('crates/style/src/measured/acme/tile.rs');
+  assert.match(rust, /Inheritable::Inherited/);
+  assert.match(rust, /Color::Mix\(Token::Wash, Token::Ink, 0\.2\)/);
+  assert.match(rust, /ROOT_RADIUS|fn root_radius/);
+  assert.match(rust, /Corners \{/);
+  assert.match(rust, /fn root_border_width\([^)]*\) -> Edges/);
+  assert.match(rust, /fn root_z_index\([^)]*\) -> Option<i32>/);
+  assert.match(rust, /MARK_RADIUS_SOURCE: Option<ScaledRadius> = Some\(ScaledRadius \{\s+factor: 0\.5,\s+max: Some\(6\.0\)/);
+  // Nothing is written for a component that no renderer draws yet.
+  assert.equal(sheetOf(files), '/* generated: tile, start */\n/* generated: tile, end */\n');
+  editSpec('tile', spec => { spec.rendered = true; });
+  const css = sheetOf(generate(specs, output));
+  assert.match(css, /color: inherit;/);
+  assert.match(css, /color-mix\(in oklch, var\(--wash, [^;]+\), var\(--ink, [^;]+\) 20%\)/);
+  assert.match(css, /\.tile > b:is\(\[data-tone=loud\] > \*\)/);
 });
 
 together('a property nothing explains fails until it is excluded with a reason', async () => {
@@ -592,6 +633,141 @@ together('a panel that never opens, or a press that would not open one, is an er
   assert.equal((await tool('sheet')).status, 0);
 });
 
+const region = 'crates/web/styles.css';
+
+together('lengths that follow a variable, and boxes that are not alike on every side', async () => {
+  const { specs, data, editSpec } = await open('tray');
+  const cell = (part, size) => new Map(expand(data.parts[part])).get(`theme=light,dir=ltr,state=rest,size=${size}`);
+  const follows = (factor, value) => ({ follows: '--gutter', factor, value });
+  assert.deepEqual(data.lengths, { '--gutter': { part: 'tray/root', web: '--mikui-tray-gutter' } });
+  assert.deepEqual([cell('tray/root', 'big').lengths, cell('tray/root', 'small').lengths],
+    [{ '--gutter': '16px' }, { '--gutter': '12px' }]);
+  assert.equal(cell('tray/head', 'big').lengths, undefined);
+  assert.deepEqual(cell('tray/root', 'small').style['row-gap'], follows(1, '12px'));
+  assert.deepEqual(cell('tray/foot', 'big').style['padding-top'], follows(0.5, '8px'));
+  assert.equal(cell('tray/foot', 'small').style['padding-bottom'], '0px');
+  // The content decides the height, which moves with the variable too.
+  assert.ok(cell('tray/head', 'big').style.height.result);
+  assert.ok(cell('tray/root', 'big').style.height.result);
+
+  const root = stylesheetFor('tray');
+  const files = generate(specs, root);
+  const rust = files.get('crates/style/src/measured/acme/tray.rs');
+  for (const line of [
+    'pub const fn root_gutter_length(size: Size) -> f32 {',
+    'Size::Big => 16.0,',
+    'Size::Small => 12.0,',
+    '/// Multiples of [`root_gutter_length`].\npub const ROOT_PADDING_SCALE: Edges = Edges {\n    top: 1.0,\n    right: 0.0,',
+    '/// Multiples of [`root_gutter_length`].\npub const ROOT_GAP_SCALE: f32 = 1.0;',
+    'pub const fn foot_padding_scale(size: Size) -> Edges {',
+    'bottom: 0.0,',
+    'pub const HEAD_PADDING_SCALE: Edges',
+    'pub const ROOT_RADIUS: Radius = Radius::Px(12.0);',
+    'pub const HEAD_RADIUS: Corners = Corners {\n    top_left: Radius::Px(12.0),\n    top_right: Radius::Px(12.0),\n    bottom_right: Radius::Px(0.0),',
+    'pub const FOOT_BORDER_WIDTH: Edges = Edges {\n    top: 1.0,\n    right: 0.0,',
+    'pub const FOOT_BORDER_COLOR: Paint',
+    'light: Color::Token(Token::Wash)',
+    'pub const HEAD_FONT_WEIGHT: f32 = 500.0;',
+    'use crate::element::{Corners, Edges, Paint, Radius, Shadow};',
+  ]) assert.ok(rust.includes(line), `${line}\n${rust}`);
+  assert.doesNotMatch(rust, /_PADDING: |_GAP: |HEIGHT|BORDER_WIDTH: f32/);
+
+  const css = files.get(region);
+  assert.match(css, /--mikui-tray-gutter: 16px;/);
+  assert.match(css, /--mikui-tray-gutter: 12px;/);
+  assert.match(css, /padding-top: calc\(var\(--mikui-tray-gutter, 16px\) \* 0\.5\);/);
+  assert.match(css, /gap: var\(--mikui-tray-gutter, 16px\);/);
+
+  // The rules alone give every measured length, and the followers move when a
+  // caller changes the variable.
+  const markup = ['big', 'small'].map(size => `<div data-mikui-root data-tray="${size}" style="${Object.entries(data.variables.light)
+    .map(([name, value]) => `${name}: ${value}`).join(';')}"><div class="tray" id="${size}"><div class="tray-head">Title</div>`
+    + '<div class="tray-foot">x</div></div></div>').join('');
+  await browsers(() => withPage(`http://127.0.0.1:${port}/measured/fixture/page.html?flow=ltr`, async cdp => {
+    const lengths = (size, own) => evaluate(cdp, `(() => {
+      const tray = document.getElementById('${size}');
+      tray.style.cssText = '${own}';
+      return [['', ['row-gap', 'padding-top']], ['.tray-head', ['padding-left', 'font-weight', 'border-top-left-radius']],
+        ['.tray-foot', ['padding-top', 'padding-right', 'padding-bottom', 'border-top-width', 'border-top-style',
+          'border-left-width']]].map(([part, names]) => {
+        const style = getComputedStyle(part ? tray.querySelector(part) : tray);
+        return names.map(name => style.getPropertyValue(name));
+      });
+    })()`);
+    await evaluate(cdp, `document.head.innerHTML = '<style></style>'; document.body.innerHTML = ${JSON.stringify(markup)};
+      document.querySelector('style').textContent = ${JSON.stringify(css)}; true`);
+    assert.deepEqual(await lengths('big', ''),
+      [['16px', '16px'], ['16px', '500', '12px'], ['8px', '16px', '16px', '1px', 'solid', '0px']]);
+    assert.deepEqual(await lengths('small', ''),
+      [['12px', '12px'], ['12px', '500', '12px'], ['6px', '12px', '0px', '1px', 'solid', '0px']]);
+    assert.deepEqual(await lengths('big', '--mikui-tray-gutter: 40px'),
+      [['40px', '40px'], ['40px', '500', '12px'], ['20px', '40px', '40px', '1px', 'solid', '0px']]);
+  }));
+
+  // A component that no renderer draws yet has its values and no rules.
+  editSpec('tray', spec => { spec.rendered = false; });
+  const unrendered = stylesheetFor('other');
+  const without = generate(specs, unrendered);
+  assert.equal(without.get(region), readFileSync(join(unrendered, region), 'utf8'));
+  assert.ok(without.get('crates/style/src/measured/acme/tray.rs').includes('HEAD_RADIUS'));
+
+  // A reference that colours every border gives a bare element that colour
+  // too: it is said with the widths all the same.
+  const uncoloured = structuredClone(data);
+  for (const base of Object.values(uncoloured.parts['tray/foot'].base)) {
+    const cell = uncoloured.parts['tray/foot'].cells[base];
+    cell.differs = cell.differs.filter(property => !/^border-.+-color$/.test(property));
+  }
+  writeFileSync(join(specs, 'acme/tray.json'), JSON.stringify(uncoloured));
+  assert.match(generate(specs, unrendered).get('crates/style/src/measured/acme/tray.rs'),
+    /FOOT_BORDER_COLOR: Paint = Paint::Themed \{\n    light: Color::Token\(Token::Wash\)/);
+
+  // A fixed length beside a factor cannot be said, drawn or not.
+  const file = join(specs, 'acme/tray.json');
+  for (const base of Object.values(data.parts['tray/head'].base)) data.parts['tray/head'].cells[base].style['padding-top'] = '7px';
+  writeFileSync(file, JSON.stringify(data));
+  assert.throws(() => generate(specs, unrendered), /tray\/head: padding with "7px" beside a factor of --gutter cannot be generated/);
+});
+
+together('a length that is no multiple of its variable, or has two sources, is refused', async () => {
+  const { specs, tool, editSpec } = invented();
+  const path = join(specs, 'acme/tray.spec.json');
+  const original = readFileSync(path, 'utf8');
+  const changed = async change => {
+    writeFileSync(path, original);
+    editSpec('tray', change);
+    return tool('tray');
+  };
+  const extra = name => spec => { spec.parts[`tray/${name}`] = { selector: `[data-tray={size}] .tray-${name}`, web: `.tray-${name}` }; };
+  const refused = async change => {
+    const run = await changed(change);
+    assert.notEqual(run.status, 0);
+    return run.stderr;
+  };
+  assert.match(await refused(extra('odd')), /padding\S*: \d+px \(is not a multiple of --gutter\)/);
+  assert.match(await refused(extra('torn')), /margin\S*: \d+px \(follows two sources\)/);
+  assert.match(await refused(spec => { spec.lengths['--idle'] = { part: 'tray/root', web: '--mikui-tray-idle' }; }),
+    /does not set --idle/);
+
+  // It is measured, and only a padding or a gap can be said as a multiple.
+  const margin = await changed(extra('aside'));
+  assert.equal(margin.status, 0, margin.stderr);
+  assert.throws(() => generate(specs, stylesheetFor('tray')), /tray\/aside: a length that follows --gutter here cannot be generated/);
+});
+
 suite('the measured values', { concurrency: true }, () => {
   for (const [name, run] of cases) test(name, run);
+});
+
+test('a faded border is held to what its CSS says where the browser rounds twice', () => {
+  const white = [1, 1, 1], border = 'red';
+  const colors = new Map([['red', [231 / 255, 0, 11 / 255, 1]], ['thin', [1, 0, 0, 0.2]]]);
+  const style = { opacity: '0.5', 'border-top-color': border };
+  const css = fadedBorder(style, colors, white);
+  assert.equal(bytes(css), '243 128 133');
+  // The software browser's own pixel, and one that would be wrong.
+  assert.equal(apart(css, [242 / 255, 126 / 255, 132 / 255]), 2);
+  assert.ok(apart(css, [240 / 255, 124 / 255, 130 / 255]) > 2);
+  assert.equal(fadedBorder({ ...style, opacity: '1' }, colors, white), undefined);
+  assert.equal(fadedBorder({ ...style, 'border-top-color': 'thin' }, colors, white), undefined);
 });

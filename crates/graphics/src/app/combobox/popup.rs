@@ -22,6 +22,15 @@ pub(in crate::app) struct Press {
     revision: u64,
 }
 
+/// A row, and the state of the options it belongs to.
+#[cfg(native_shell)]
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::app) struct PopupRow {
+    row: Row,
+    editor: NodeId,
+    revision: u64,
+}
+
 pub(super) struct Popup {
     pub editor: NodeId,
     pub rect: Rect,
@@ -58,6 +67,15 @@ impl Popup {
             .iter()
             .copied()
             .find(|row| rect_contains(row.rect, point))
+    }
+
+    #[cfg(native_shell)]
+    pub fn identified_row(&self, point: Point) -> Option<PopupRow> {
+        self.row_at(point).map(|row| PopupRow {
+            row,
+            editor: self.editor,
+            revision: self.revision,
+        })
     }
 
     pub fn press(&self, point: Point) -> Press {

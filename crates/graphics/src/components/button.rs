@@ -259,6 +259,46 @@ pub(crate) fn disabled_dim(
     group_opacity_lerp(visible, backdrop)
 }
 
+/// [`disabled_dim`] for a label drawn by the outline text lane.
+///
+/// On a linear-light target that lane guesses the ground from the text's
+/// colour, and a colour already faded to a middle grey is guessed wrong. So
+/// the label keeps a colour near its own, at the group's alpha, and a covered
+/// pixel stays close to [`disabled_dim`]'s value. Where no such colour exists,
+/// as for white on a filled button, this is [`disabled_dim`].
+pub(crate) fn disabled_text(
+    color: Color,
+    painted_over: Color,
+    backdrop: Color,
+    space: BlendSpace,
+    outline_text: bool,
+) -> Color {
+    let faded = disabled_dim(color, painted_over, backdrop, space);
+    let ground = disabled_dim(painted_over, backdrop, backdrop, space);
+    if space != BlendSpace::Linear || !outline_text || faded.a < 1.0 || ground.a < 1.0 {
+        return faded;
+    }
+    let alpha = DISABLED_CSS_ALPHA_FACTOR;
+    let [r, g, b] = [
+        (faded.r, ground.r),
+        (faded.g, ground.g),
+        (faded.b, ground.b),
+    ]
+    .map(|(faded, ground)| ground + (faded - ground) / alpha);
+    // Half a byte of rounding is not out of range.
+    let range = -0.002..=1.002;
+    if [r, g, b].iter().all(|v| range.contains(v)) {
+        Color::rgba(
+            r.clamp(0.0, 1.0),
+            g.clamp(0.0, 1.0),
+            b.clamp(0.0, 1.0),
+            alpha,
+        )
+    } else {
+        faded
+    }
+}
+
 /// [`disabled_dim`]'s own final step (#506 review round 10), factored out so
 /// [`disabled_dim_border`] (#533) can reuse it after computing `visible` its
 /// own, non-[`composite_over`] way. See [`disabled_dim`]'s doc for why this
@@ -697,7 +737,31 @@ pub(crate) fn emit_focus_ring_with_radii(
     radii: CornerRadii,
     color: Color,
 ) {
-    emit_ring(scene, rect, radii, FOCUS_RING_HALO_WIDTH_PX, color);
+    emit_halo(scene, rect, radii, 0.0, color);
+}
+
+/// The focus or invalid halo, which also reaches `under` px inward, below a
+/// border that is painted after it.
+pub(crate) fn emit_halo(
+    scene: &mut Scene,
+    rect: Rect,
+    radii: CornerRadii,
+    under: f32,
+    color: Color,
+) {
+    emit_halo_of(scene, rect, radii, FOCUS_RING_HALO_WIDTH_PX, under, color);
+}
+
+/// [`emit_halo`] of another width, as one that moves has.
+pub(crate) fn emit_halo_of(
+    scene: &mut Scene,
+    rect: Rect,
+    radii: CornerRadii,
+    width: f32,
+    under: f32,
+    color: Color,
+) {
+    emit_outset(scene, rect, radii, width, width + under, color);
 }
 
 /// A CSS `box-shadow: 0 0 0 width color` around a box with `radii`.
@@ -708,14 +772,26 @@ pub(crate) fn emit_ring(
     width: f32,
     color: Color,
 ) {
+    emit_outset(scene, rect, radii, width, width, color);
+}
+
+/// A stroke of `width` whose outer edge is `outset` outside `rect`.
+fn emit_outset(
+    scene: &mut Scene,
+    rect: Rect,
+    radii: CornerRadii,
+    outset: f32,
+    width: f32,
+    color: Color,
+) {
     scene.quad(Quad {
-        rect: rect.expand(width),
+        rect: rect.expand(outset),
         fill: Color::TRANSPARENT,
         corner_radii: CornerRadii {
-            top_left: radii.top_left + width,
-            top_right: radii.top_right + width,
-            bottom_left: radii.bottom_left + width,
-            bottom_right: radii.bottom_right + width,
+            top_left: radii.top_left + outset,
+            top_right: radii.top_right + outset,
+            bottom_left: radii.bottom_left + outset,
+            bottom_right: radii.bottom_right + outset,
         },
         stroke: Some(Stroke { color, width }),
     });
@@ -920,6 +996,32 @@ mod tests {
             Primitive::VectorPath(v) if v.stroke.is_some() => Some(v.stroke_color),
             _ => None,
         })
+    }
+
+    #[test]
+    fn a_label_no_colour_can_stand_for_stays_faded() {
+        let (white, black) = (
+            Color::from_srgb(1.0, 1.0, 1.0),
+            Color::from_srgb(0.0, 0.0, 0.0),
+        );
+        let linear = BlendSpace::Linear;
+        // White on a filled black button on a white page.
+        assert_eq!(
+            disabled_text(white, black, white, linear, true),
+            disabled_dim(white, black, white, linear)
+        );
+        // Black on the page keeps its colour, at the group's alpha.
+        assert_eq!(
+            disabled_text(black, white, white, linear, true),
+            black.with_alpha(DISABLED_CSS_ALPHA_FACTOR)
+        );
+        // Other text lanes and targets have no coverage curve.
+        for (space, outline) in [(linear, false), (BlendSpace::SrgbDirect, true)] {
+            assert_eq!(
+                disabled_text(black, white, white, space, outline),
+                disabled_dim(black, white, white, space)
+            );
+        }
     }
 
     #[test]

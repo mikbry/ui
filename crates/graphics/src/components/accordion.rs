@@ -10,7 +10,9 @@ use crate::types::{
 };
 use crate::walker::HitTestEntry;
 
-use super::button::{disabled_dim, emit_focus_ring, halo_color, FOCUS_RING_HALO_ALPHA};
+use super::button::{
+    disabled_dim, disabled_text, emit_focus_ring, halo_color, FOCUS_RING_HALO_ALPHA,
+};
 
 use mikui_style::accordion::accordion;
 
@@ -138,7 +140,17 @@ pub(crate) fn trigger(ctx: &mut WgpuRenderCtx<'_>, node: &Node, props: &Value, l
         } else {
             TextAlign::Start
         },
-        color: disabled_color(ctx.current_foreground),
+        color: if disabled {
+            disabled_text(
+                ctx.current_foreground,
+                ctx.current_background,
+                ctx.current_background,
+                ctx.blend_space,
+                ctx.slug_font_id.is_some(),
+            )
+        } else {
+            ctx.current_foreground
+        },
         ..ctx.theme.body_style()
     };
     let chevron_color = disabled_color(ctx.theme.tokens.muted_foreground);

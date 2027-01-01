@@ -466,8 +466,9 @@ const OPENS_UNPRESSED = /(tooltip|hover-card|navigation-menu)-trigger/;
 // Fewer changed pixels than these, away from the control, and nothing has opened.
 const OPENED_PIXELS = 400;
 // A shadow reaches this far around its panel, and a panel that grows or fades changes this much of
-// its inside at its edge. Further in, its content may change on its own.
-const SHADOW = 16, EDGE = 4, RING = 6, NEAR = 400;
+// its inside at its edge. Further in, its content may change on its own. The control's ring of 3 px
+// moves too, and under a backdrop its blur of 4 px spreads it three times as far.
+const SHADOW = 16, EDGE = 4, RING = 3 + 3 * 4, NEAR = 400;
 
 /** How many pixels of `b` differ from `a`, of those that `keep` takes. */
 function changedPixels(a, b, keep) {

@@ -1,0 +1,147 @@
+{
+  "page": "button-specimens",
+  "panels": true,
+  "verify": {
+    "renderers": ["dom", "webgpu"],
+    "control": "{specimen} [data-measured]",
+    "canvasCheck": "button-cells.mjs",
+    "family": "data-specimen-position",
+    "node": "{position} {orientation}",
+    "shapes": {
+      "button-group/root": 0
+    },
+    "points": {
+      "inside": [0, 0.5, 3.5, 0],
+      "the border": [0.5, 0, 0, 0.5],
+      "the ring above": { "when": { "orientation": "horizontal" }, "at": [0.5, 0, 0, -1.5] },
+      "the ring beside": { "when": { "orientation": "vertical" }, "at": [0, 0.5, -1.5, 0] },
+      "the background": [0, 0.5, -8, 0]
+    },
+    "canvasContent": {
+      "label": {
+        "reference": "{specimen} [data-measured]::text",
+        "text": "Button"
+      }
+    }
+  },
+  "specimen": "[data-specimen-position={position}][data-specimen-orientation={orientation}]",
+  "axes": {
+    "position": [
+      "first",
+      "middle",
+      "last",
+      "only"
+    ],
+    "orientation": [
+      "horizontal",
+      "vertical"
+    ]
+  },
+  "states": [
+    "rest",
+    "focus"
+  ],
+  "drive": {
+    "focus": "{specimen} [data-measured]",
+    "pointer": "{specimen} [data-measured]"
+  },
+  "parts": {
+    "button-group/root": {
+      "selector": "{specimen} [data-measured]",
+      "web": ":is([data-slot=button-group] > .btn[data-size]:not([data-size=inline]), [data-slot=button-group] > * > [data-slot=dropdown-menu-trigger].btn[data-size]:not([data-size=inline]))",
+      "dom": "[data-measured]",
+      "unlayered": ":is(button, a).btn:not([data-size=inline])",
+      "target": {
+        "tag": "button",
+        "type": "button"
+      },
+      "also": {
+        "focus": [
+          "[data-slot=button-group] > button:not(.btn[data-size]:not([data-size=inline])):focus-visible",
+          "[data-slot=button-group] > [data-group-member]:focus-within",
+          "[data-slot=button-group] > [data-slot=dropdown] > [data-slot=dropdown-trigger]:focus-visible",
+          "[data-slot=button-group] > * > [data-slot=dropdown-menu-trigger]:not(.btn[data-size]:not([data-size=inline])):focus-visible"
+        ]
+      }
+    }
+  },
+  "on": {
+    "position": {
+      "first": ":is([data-slot=button-group] > :first-child:not(:last-child), [data-slot=button-group] > :first-child:not(:last-child) > [data-slot=dropdown-menu-trigger])",
+      "middle": ":is([data-slot=button-group] > :not(:first-child, :last-child), [data-slot=button-group] > :not(:first-child, :last-child) > [data-slot=dropdown-menu-trigger])",
+      "last": ":is([data-slot=button-group] > :last-child:not(:first-child), [data-slot=button-group] > :last-child:not(:first-child) > [data-slot=dropdown-menu-trigger])",
+      "only": ":is([data-slot=button-group] > :only-child, [data-slot=button-group] > :only-child > [data-slot=dropdown-menu-trigger])"
+    },
+    "orientation": {
+      "horizontal": ":is([data-orientation=horizontal] > *, [data-orientation=horizontal] > * > [data-slot=dropdown-menu-trigger])",
+      "vertical": ":is([data-orientation=vertical] > *, [data-orientation=vertical] > * > [data-slot=dropdown-menu-trigger])"
+    },
+    "focus": {
+      "true": ":focus-visible"
+    }
+  },
+  "excluded": {
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
+    "caret-color": "follows the text colour, as currentColor",
+    "-webkit-text-fill-color": "follows the text colour, as currentColor",
+    "-webkit-text-stroke-color": "follows the text colour, as currentColor",
+    "column-rule-color": "follows the text colour, as currentColor",
+    "row-rule-color": "follows the text colour, as currentColor",
+    "text-decoration-color": "follows the text colour, as currentColor",
+    "text-emphasis-color": "follows the text colour, as currentColor",
+    "background-color": "the colour or look: button holds it",
+    "box-shadow": "the colour or look: button holds it",
+    "color": "the colour or look: button holds it",
+    "outline-color": "the colour or look: button holds it",
+    "outline-style": "the colour or look: button holds it",
+    "outline-width": "the colour or look: button holds it",
+    "background-clip": "the colour or look: button holds it",
+    "transition-duration": "the colour or look: button holds it",
+    "transition-timing-function": "the colour or look: button holds it",
+    "border-top-color": "the colour or look: button holds it",
+    "border-right-color": "the colour or look: button holds it",
+    "border-bottom-color": "the colour or look: button holds it",
+    "border-left-color": "the colour or look: button holds it",
+    "border-block-start-color": "the colour or look: button holds it",
+    "border-block-end-color": "the colour or look: button holds it",
+    "border-inline-start-color": "the colour or look: button holds it",
+    "border-inline-end-color": "the colour or look: button holds it",
+    "height": "a measure of the size: button-size holds it",
+    "block-size": "a measure of the size: button-size holds it",
+    "width": "a measure of the size: button-size holds it",
+    "inline-size": "a measure of the size: button-size holds it",
+    "column-gap": "a measure of the size: button-size holds it",
+    "row-gap": "a measure of the size: button-size holds it",
+    "font-size": "a measure of the size: button-size holds it",
+    "line-height": "a measure of the size: button-size holds it",
+    "font-weight": "a measure of the size: button-size holds it",
+    "font-family": "a measure of the size: button-size holds it",
+    "perspective-origin": "a measure of the size: button-size holds it",
+    "transform-origin": "a measure of the size: button-size holds it",
+    "padding-top": "a measure of the size: button-size holds it",
+    "padding-right": "a measure of the size: button-size holds it",
+    "padding-bottom": "a measure of the size: button-size holds it",
+    "padding-left": "a measure of the size: button-size holds it",
+    "padding-block-start": "a measure of the size: button-size holds it",
+    "padding-block-end": "a measure of the size: button-size holds it",
+    "padding-inline-start": "a measure of the size: button-size holds it",
+    "padding-inline-end": "a measure of the size: button-size holds it",
+    "top": "follow position: relative, which offsets nothing",
+    "right": "follow position: relative, which offsets nothing",
+    "bottom": "follow position: relative, which offsets nothing",
+    "left": "follow position: relative, which offsets nothing",
+    "inset-block-start": "follow position: relative, which offsets nothing",
+    "inset-block-end": "follow position: relative, which offsets nothing",
+    "inset-inline-start": "follow position: relative, which offsets nothing",
+    "inset-inline-end": "follow position: relative, which offsets nothing"
+  },
+  "webOnly": {
+    "align-items": "layout inside the part, which each renderer builds itself",
+    "justify-content": "layout inside the part, which each renderer builds itself",
+    "display": "box type in the document, which the other renderers have no use for",
+    "flex-shrink": "keeps the box from shrinking in a flex row; the other renderers give it a fixed size",
+    "position": "lets z-index raise the focused button",
+    "text-wrap-mode": "a single line, which the other renderers draw as such",
+    "user-select": "text selection in the document; the other renderers select no text here"
+  }
+}

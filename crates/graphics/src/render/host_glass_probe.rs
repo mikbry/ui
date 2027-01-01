@@ -1053,7 +1053,7 @@ fn profile_full_resolution_host_glass() {
     );
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_features: wgpu::Features::TIMESTAMP_QUERY,
-        ..crate::render::device_descriptor()
+        ..crate::render::device_descriptor(crate::render::device_limits(&adapter))
     }))
     .expect("#250 timestamp device");
     let period = queue.get_timestamp_period();

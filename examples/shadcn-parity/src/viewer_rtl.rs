@@ -1,24 +1,14 @@
 //! The interactive language example from the Base UI Button page.
 
-use mikui_core::components::{
-    ButtonIconPosition, ButtonSize, Component, Select, SelectOption, View,
-};
-use mikui_core::headless::ButtonVariant;
+use mikui_core::components::{Component, Select, SelectOption, View};
 use mikui_core::layout::Direction;
 
-use super::viewer_button::{button, icon_button, with_icon, ARROW_LEFT, PLUS};
-
-const ARROW_RIGHT: &str = r#"<path d="M5 12h14m-7-7 7 7-7 7"/>"#;
 const DEFAULT_LANGUAGE: usize = 1;
 
 struct Language {
     code: &'static str,
     name: &'static str,
     direction: Direction,
-    button: &'static str,
-    delete: &'static str,
-    submit: &'static str,
-    loading: &'static str,
 }
 
 const LANGUAGES: [Language; 3] = [
@@ -26,28 +16,16 @@ const LANGUAGES: [Language; 3] = [
         code: "en",
         name: "English",
         direction: Direction::Ltr,
-        button: "Button",
-        delete: "Delete",
-        submit: "Submit",
-        loading: "Loading",
     },
     Language {
         code: "ar",
         name: "Arabic (العربية)",
         direction: Direction::Rtl,
-        button: "زر",
-        delete: "حذف",
-        submit: "إرسال",
-        loading: "جاري التحميل",
     },
     Language {
         code: "he",
         name: "Hebrew (עברית)",
         direction: Direction::Rtl,
-        button: "כפתור",
-        delete: "מחק",
-        submit: "שלח",
-        loading: "טוען",
     },
 ];
 
@@ -209,34 +187,11 @@ pub(super) fn localized_with_query<C: Component + 'static>(
 }
 
 fn examples(index: usize) -> View {
-    use ButtonIconPosition::{End, Start};
-    use ButtonSize::{Default, Icon};
-    use ButtonVariant::{Destructive, Outline, Secondary};
-
-    let language = &LANGUAGES[index];
-    let arrow = match language.direction {
-        Direction::Ltr => ARROW_RIGHT,
-        Direction::Rtl => ARROW_LEFT,
-    };
-    let selector = selector(index, "button-language-selector", select_language);
     View::new()
         .class("flex flex-col items-center gap-2")
         .direction(Direction::Ltr)
-        .child(selector)
-        .child(
-            View::new()
-                .direction(language.direction)
-                .class("flex flex-wrap items-center justify-center gap-2")
-                .child(button(language.button, Outline, Default))
-                .child(button(language.delete, Destructive, Default))
-                .child(with_icon(
-                    button(language.submit, Outline, Default),
-                    End,
-                    arrow,
-                ))
-                .child(icon_button("Add", Icon, PLUS))
-                .child(button(language.loading, Secondary, Default).loading(Start)),
-        )
+        .child(selector(index, "button-language-selector", select_language))
+        .child(super::viewer_button_examples::rtl(LANGUAGES[index].code))
 }
 
 pub(super) fn rtl() -> View {
@@ -255,6 +210,17 @@ mod tests {
         Mikui,
     };
     use mikui_runtime::NodeKind;
+
+    /// The label of one button of the Button example in a language.
+    #[cfg(feature = "webgpu-canvas")]
+    fn button_label(code: &str, index: usize) -> String {
+        let app = Mikui::new().child(super::super::viewer_button_examples::rtl(code));
+        let mut labels = app.tree().nodes().filter_map(|node| match &node.kind {
+            NodeKind::Button(props) => Some(props.label.clone()),
+            _ => None,
+        });
+        labels.nth(index).unwrap()
+    }
 
     #[cfg(feature = "webgpu-canvas")]
     #[test]
@@ -276,8 +242,8 @@ mod tests {
             line_height_px: 20.0,
             ..LayoutSpec::default()
         };
-        let arabic = LANGUAGES[1].submit;
-        let runs = system.layout(arabic, &spec, None);
+        let arabic = button_label("ar", 2);
+        let runs = system.layout(&arabic, &spec, None);
         let [run] = runs.as_slice() else {
             panic!("expected one shaped Arabic run")
         };
@@ -335,10 +301,10 @@ mod tests {
             assert_eq!(visual.last(), Some(&(label.chars().count() as u32 - 1)));
         }
 
-        let hebrew = LANGUAGES[2].button;
-        let intrinsic = system.layout(hebrew, &spec, None);
+        let hebrew = button_label("he", 0);
+        let intrinsic = system.layout(&hebrew, &spec, None);
         let centered = system.layout(
-            hebrew,
+            &hebrew,
             &LayoutSpec {
                 align: TextAlign::Center,
                 max_lines: Some(1),
@@ -457,16 +423,12 @@ mod tests {
                 }
             }
             assert_eq!(selected, Some(language.code));
-            assert_eq!(
-                labels,
-                [
-                    language.button,
-                    language.delete,
-                    language.submit,
-                    "",
-                    language.loading
-                ]
-            );
+            let expected = match language.code {
+                "ar" => ["زر", "حذف", "إرسال", "", "جاري التحميل"],
+                "he" => ["כפתור", "מחק", "שלח", "", "טוען"],
+                _ => ["Button", "Delete", "Submit", "", "Loading"],
+            };
+            assert_eq!(labels, expected);
         }
     }
 }

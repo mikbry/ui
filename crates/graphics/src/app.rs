@@ -107,8 +107,10 @@ pub(crate) mod device_loss;
 mod skipped_frames;
 #[cfg(not(target_arch = "wasm32"))]
 mod toast;
-#[cfg(winit_shell)]
+#[cfg(native_shell)]
 mod touch_pan;
+#[cfg(native_shell)]
+mod touch_tap;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_owner_frame_tests.rs"]
@@ -449,8 +451,13 @@ pub struct WgpuApp {
     resizable_input: resizable::ResizableInput,
     #[cfg(not(target_arch = "wasm32"))]
     toasts: toast::RetainedToasts,
-    #[cfg(winit_shell)]
+    #[cfg(native_shell)]
     touch_pan: Option<touch_pan::FingerPan>,
+    #[cfg(native_shell)]
+    touch_tap: Option<touch_tap::FingerTap>,
+    /// The fingers that are on the window.
+    #[cfg(native_shell)]
+    fingers_down: Vec<(crate::platform::DeviceId, u64)>,
     #[cfg(not(target_arch = "wasm32"))]
     skipped_frames: skipped_frames::SkippedFrames,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1186,8 +1193,12 @@ impl WgpuApp {
             resizable_input: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             toasts: Default::default(),
-            #[cfg(winit_shell)]
+            #[cfg(native_shell)]
             touch_pan: None,
+            #[cfg(native_shell)]
+            touch_tap: None,
+            #[cfg(native_shell)]
+            fingers_down: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             skipped_frames: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -9810,11 +9821,14 @@ impl WgpuApp {
         {
             self.end_cleared_preedit(std::env::consts::OS);
         }
-        if self.route_toast(&event)
-            || self.route_resizable(&event)
-            || self.route_touch_pan(&event)
-            || self.route_menubar_event(&event)
-        {
+        if let WindowEvent::Touch(touch) = &event {
+            self.note_finger(touch);
+        }
+        if self.route_toast(&event) || self.route_resizable(&event) {
+            self.forget_ended_finger(&event);
+            return;
+        }
+        if self.route_touch(&event) || self.route_menubar_event(&event) {
             return;
         }
         match event {
@@ -10758,7 +10772,6 @@ mod tests {
         let mut app = WgpuApp::new(Scene::new(Size::new(640.0, 480.0)));
         assert!(app.renderer().is_none());
 
-        let device_descriptor = crate::render::device_descriptor();
         let instance = wgpu::Instance::default();
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()));
@@ -10766,6 +10779,8 @@ mod tests {
             eprintln!("skipping: no GPU adapter available in this test environment");
             return;
         };
+        let limits = crate::render::device_limits(&adapter);
+        let device_descriptor = crate::render::device_descriptor(limits);
         let Ok((device, _queue)) = pollster::block_on(adapter.request_device(&device_descriptor))
         else {
             return;
@@ -14700,6 +14715,8 @@ mod tests {
 
     #[cfg(winit_shell)]
     mod scroll_touch;
+    #[cfg(winit_shell)]
+    mod touch_tap;
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

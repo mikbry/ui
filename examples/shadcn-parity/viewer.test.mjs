@@ -132,9 +132,14 @@ test('source excerpts are exact slices of the build inputs, including each Butto
   }
   for (const { id } of readJson('./viewer-button-rows.json')) {
     const { rust, ref } = examples['button/' + id];
-    const call = sources[rust.Example].code;
-    assert.ok(call.includes('"' + id + '"'));
-    assert.equal(call.match(/\.child\(row\(/g).length, 1);
+    const example = sources[rust.Example];
+    assert.equal(example.path, 'examples/shadcn-parity/src/viewer_button_examples.rs');
+    const [signature, ...body] = example.code.split('\n');
+    assert.match(signature, new RegExp('^pub fn ' + id.replaceAll('-', '_') + '\\(.*\\) -> mikui::\\w+ \\{$'));
+    assert.match(body[0], /^    use mikui::/);
+    const code = body.join('\n');
+    assert.doesNotMatch(code, /\b(?:button|icon_button|with_icon|svg_source|pair)\(|pub\(super\)|super::|crate::|::\*/);
+    assert.doesNotMatch(code, /\.variant\((?!ButtonVariant::)|\.loading\((?!ButtonIconPosition::)|\.size\((?!ButtonSize::|size\)|icon_size\))/);
     assert.ok(sources[ref.Example].path.includes('viewer-reference/examples/button-'));
     assert.ok(sources[ref.Example].code.includes(id === 'as-link' ? 'buttonVariants(' : '<Button'));
     for (const label of ['DOM styles', 'DOM renderer', 'WebGPU renderer', 'Size metrics']) {
@@ -159,6 +164,27 @@ test('source excerpts are exact slices of the build inputs, including each Butto
     if (!id.includes('/')) assert.ok(sources[rust.Example].code.includes('"' + id + '" =>'));
     for (const key of [...Object.values(rust), ...Object.values(ref)]) assert.ok(sources[key], key);
   }
+});
+
+test('an example with a file of its own is shown whole', () => {
+  const { examples, sources } = collectSources();
+  let files = 0;
+  for (const component of documented) {
+    const folder = `src/viewer_${component.replaceAll('-', '_')}/`;
+    if (!existsSync(new URL(folder, import.meta.url))) continue;
+    for (const { id } of readJson(`./viewer-${component}-rows.json`)) {
+      const name = id.replaceAll('-', '_');
+      const file = new URL(folder + name + '.rs', import.meta.url);
+      if (!existsSync(file)) continue;
+      const { path, code } = sources[examples[component + '/' + id].rust.Example];
+      assert.equal(path, 'examples/shadcn-parity/' + folder + name + '.rs');
+      assert.equal(code, readFileSync(file, 'utf8').trimEnd());
+      assert.ok(code.startsWith('use mikui::'), path);
+      assert.match(code, new RegExp(`^pub fn ${name}\\(`, 'm'));
+      files += 1;
+    }
+  }
+  assert.ok(files > 0);
 });
 
 test('the interactive Mik/ui viewer has no capture styles or Button-specific CSS', () => {
@@ -337,7 +363,12 @@ test('Pagination maps each row to its production links, field and upstream templ
     assert.doesNotMatch(sources[rust.Example].code, /\.(?:class|size|style)\(/);
     assert.equal(sources[rust['Pagination parts']].path, 'crates/core/src/components/pagination/links.rs');
     assert.match(sources[rust['Headless links']].code, /struct Destination/);
-    assert.match(sources[rust['Button colors']].code, /"outline" if dark/);
+    // An outline link's colours in dark: the variant, its measured module, the value.
+    assert.match(sources[rust['Button colors']].code, /measured_colors!\(measured_link, variant, dark\)/);
+    assert.match(sources[rust['Button color mapping']].code, /"outline" => Variant::Outline/);
+    assert.match(sources[rust['Button color mapping']].code, /themed\(\$measured::root_fill\(/);
+    assert.equal(sources[rust['Generated link values']].path, 'crates/style/src/measured/shadcn_nova/button_link.rs');
+    assert.match(sources[rust['Generated link values']].code, /fn root_fill[\s\S]*?\(Variant::Outline, false, false\) => Paint::Themed \{[^}]*dark: Color::/);
     assert.equal(sources[rust['Pagination recipe']].path, 'crates/style/src/pagination.rs');
     assert.ok(sources[ref.Example].path.endsWith('/examples/pagination-' + id + '.tsx'));
     assert.match(sources[ref.Component].code, /aria-current/);

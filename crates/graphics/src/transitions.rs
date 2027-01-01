@@ -25,6 +25,7 @@ pub(crate) struct Channel {
     node: NodeId,
     part: &'static str,
     property: &'static str,
+    replayable: bool,
 }
 
 impl Channel {
@@ -40,6 +41,17 @@ impl Channel {
             node,
             part,
             property,
+            replayable: false,
+        }
+    }
+
+    /// Let the walk cache replay what asks here once the value is settled.
+    /// Only for a target that follows from what the cache keys an entry on,
+    /// evicts it for or is flushed for.
+    pub(crate) fn replayable(self) -> Self {
+        Self {
+            replayable: true,
+            ..self
         }
     }
 }
@@ -114,6 +126,13 @@ impl Run {
     }
 }
 
+/// A settled value that a cache entry asks for again when it is replayed.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Asked {
+    channel: Channel,
+    run: Run,
+}
+
 /// The list of a Select, as the last frame showed it.
 #[derive(Clone, Copy, Debug)]
 struct Shown {
@@ -166,8 +185,10 @@ pub(crate) struct Transitions {
     shown: Kept,
     next: Kept,
     running: bool,
-    /// How many values were ever asked for.
+    /// How many asks ever need their subtree walked again.
     asked: u64,
+    /// The other asks of the walk, in paint order.
+    log: Vec<Asked>,
 }
 
 impl Transitions {
@@ -176,6 +197,11 @@ impl Transitions {
     pub(crate) fn begin(&mut self, now: Duration) {
         self.frame = Some(now);
         self.next = Kept::default();
+    }
+
+    /// The log holds one walk, with or without a frame.
+    pub(crate) fn start_walk(&mut self) {
+        self.log.clear();
     }
 
     /// The last walk is the frame that shows. What it did not paint is gone.
@@ -205,15 +231,52 @@ impl Transitions {
         *self = Self::default();
     }
 
-    /// Grows with every value asked for. What asked has to be walked again for
-    /// the next frame, not replayed, or its value is forgotten.
+    /// Grows with every value that is moving or not replayable. What asked
+    /// for one has to be walked again for the next frame, not replayed.
     pub(crate) fn asked(&self) -> u64 {
         self.asked
     }
 
-    fn value(&mut self, channel: Channel, target: Value, timing: &Transition) -> Value {
-        self.asked += 1;
+    /// Where the asks of a subtree begin.
+    pub(crate) fn mark(&self) -> usize {
+        self.log.len()
+    }
+
+    /// What a cache entry has to remember of the asks since `mark`.
+    pub(crate) fn since(&self, mark: usize) -> Vec<Asked> {
+        self.log[mark..].to_vec()
+    }
+
+    /// Ask again for what a cache entry of `tree` asked, or say that it has to
+    /// be walked: it is of another tree, or a walk that did not show made it
+    /// and the value shown is another.
+    pub(crate) fn replay(&mut self, tree: &AppTree, entry: &[Asked]) -> bool {
+        let tree = tree as *const AppTree as usize;
+        let holds = entry.iter().all(|asked| {
+            asked.channel.tree == tree
+                && self.shown.values.get(&asked.channel).is_none_or(|run| {
+                    run.to == asked.run.to && self.frame.is_none_or(|now| !run.running(now))
+                })
+        });
+        if holds {
+            if self.frame.is_some() {
+                let values = entry.iter().map(|asked| (asked.channel, asked.run));
+                self.next.values.extend(values);
+            }
+            self.log.extend_from_slice(entry);
+        }
+        holds
+    }
+
+    fn value(&mut self, mut channel: Channel, target: Value, timing: &Transition) -> Value {
+        // One value is kept, whether or not this ask of it may be replayed.
+        let replayable = std::mem::take(&mut channel.replayable);
         let Some(now) = self.frame else {
+            let asked = Asked {
+                channel,
+                run: Run::settled(target, timing),
+            };
+            self.note(asked, replayable);
             return target;
         };
         let run = match self.shown.values.get(&channel) {
@@ -222,8 +285,25 @@ impl Transitions {
             }
             _ => Run::settled(target, timing),
         };
+        let moving = run.running(now);
+        // A finished move must not play again on a clock that starts again.
+        let run = if moving {
+            run
+        } else {
+            Run::settled(run.to, timing)
+        };
         self.next.values.insert(channel, run);
+        self.note(Asked { channel, run }, replayable && !moving);
         run.at(now)
+    }
+
+    /// Log an ask that a cache entry may replay, or count one that it may not.
+    fn note(&mut self, asked: Asked, replayable: bool) {
+        if replayable {
+            self.log.push(asked);
+        } else {
+            self.asked += 1;
+        }
     }
 
     /// The number to paint for `target`.
@@ -279,6 +359,31 @@ impl Transitions {
             let key = (tree as *const AppTree as usize, placed.layer.trigger);
             self.next.places.insert(key, placed);
         }
+    }
+
+    /// The nodes of `tree` that the last frame showed moved down.
+    pub(crate) fn pressed(&self, tree: &AppTree) -> Vec<NodeId> {
+        let tree = tree as *const AppTree as usize;
+        self.shown
+            .values
+            .iter()
+            .filter(|(channel, run)| {
+                channel.tree == tree
+                    && channel.part == "press"
+                    && (run.from != run.to || run.to[0] != 0.)
+            })
+            .map(|(channel, _)| channel.node)
+            .collect()
+    }
+
+    /// The nodes whose values the last frame showed.
+    #[cfg(test)]
+    pub(crate) fn shown_nodes(&self) -> Vec<NodeId> {
+        self.shown
+            .values
+            .keys()
+            .map(|channel| channel.node)
+            .collect()
     }
 
     /// The lists of `tree` that the last frame showed open, or closing.

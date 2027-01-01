@@ -90,7 +90,23 @@ test('the tool, the generator and the check name nothing of a measured reference
   // As whole words: a name can lie inside another word, as in "selector".
   const word = name => new RegExp(`(?<![a-z0-9])${name.toLowerCase()}(?![a-z0-9])`);
   for (const source of readdirSync(here).filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs'))) {
-    const text = read(join(here, source)).toLowerCase();
+    // The mouse button of an input event is no component, and the panel of a
+    // hover card is one of the places that hold parts outside the root.
+    const text = read(join(here, source)).toLowerCase().replaceAll("button: 'left'", '')
+      .replaceAll('.mikui-hover-card-content', '');
     assert.deepEqual([...names].filter(name => word(name).test(text)), [], source);
   }
+});
+
+test('a line height is a ratio wherever the text size is known', () => {
+  const [, rules] = /\/\* generated: card, start \*\/(.*?)\/\* generated: card, end/s.exec(generate().get(stylesheet));
+  assert.deepEqual([...new Set(rules.match(/line-height: [^;]+/g))].sort(),
+    ['line-height: calc(19.25 / 14)', 'line-height: calc(20 / 14)', 'line-height: calc(22 / 16)']);
+});
+
+test('the rules of a spec with "panels" reach what holds parts outside the root', () => {
+  const [, rules] = /\/\* generated: card, start \*\/(.*?)\/\* generated: card, end/s.exec(generate().get(stylesheet));
+  const selectors = rules.split('\n').filter(line => line.trimStart().startsWith(':where('));
+  assert.notEqual(selectors.length, 0);
+  for (const selector of selectors) assert.match(selector, /^\s*:where\(:is\(\[data-mikui-root\], \.mikui-dialog, /);
 });

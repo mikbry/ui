@@ -212,11 +212,12 @@ test('an error of git is code', async () => {
 // One path for each name and each entry of `PACKAGE_PATHS`.
 const OF_PACKAGES = [
   'Cargo.toml', 'crates/core/Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'build.rs', 'crates/graphics/build.rs',
+  '.github/scripts/examples-list.mjs',
   '.github/scripts/published-crates.mjs',
   '.github/workflows/ci.yml',
   'README.md',
   'crates/graphics/tests/common/visible.rs',
-  'crates/mikui/examples/live_table.rs',
+  'crates/mikui/examples/examples.toml',
   'crates/mikui/renderer.rs',
   'crates/mikui/tests/fixtures/outside-project/main.rs',
   'scripts/check-outside-project.mjs',

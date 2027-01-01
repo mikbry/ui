@@ -11,6 +11,7 @@ import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { checkFollowed, checkLengths, lengthProbes, multiple, ownLengths, readLengths } from './lengths.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const root = resolve(here, '..');
@@ -153,6 +154,14 @@ function finish() {
   });
 }
 
+// Why a driven state is not held: what the page shows where the pointer was sent.
+export function lost(element, selector, state, expected, point) {
+  const { x, y, width, height } = element.getBoundingClientRect();
+  const under = point && document.elementFromPoint(point.x, point.y);
+  const seen = { scrollX, scrollY, box: { x, y, width, height }, point, under: under?.outerHTML.slice(0, 200) };
+  return new Error(`${selector} is${expected ? ' not' : ''} ${state} ${JSON.stringify(seen)}`);
+}
+
 // Every longhand, with `overrides` set on the element and all its ancestors.
 // `bare` reads an element of the same tag and type in its place. `declare`
 // reads what is declared instead, before layout resolves it: a pseudo element
@@ -161,8 +170,8 @@ function finish() {
 // match, before the reads and after them.
 function readStyles(targets, overrides, bare, holds, declare) {
   const assert = () => {
-    for (const [selector, state, expected] of holds) {
-      if (find(selector).matches(state) !== expected) throw new Error(`${selector} is${expected ? ' not' : ''} ${state}`);
+    for (const [selector, state, expected, point] of holds) {
+      if (find(selector).matches(state) !== expected) throw lost(find(selector), selector, state, expected, point);
     }
   };
   assert();
@@ -224,6 +233,35 @@ function readStyles(targets, overrides, bare, holds, declare) {
   return styles;
 }
 
+// Which of `probes` each element takes from its parent: the value is set on the
+// parent alone. A pseudo element's parent is its element.
+function readFollowers(targets, probes) {
+  return targets.map(({ selector, pseudo }) => {
+    const element = find(selector);
+    const holder = pseudo ? element : element.parentElement;
+    const before = holder.getAttribute('style');
+    const animations = finish();
+    const followed = Object.entries(probes).filter(([name, value]) => {
+      holder.style.setProperty(name, value);
+      finish();
+      const follows = getComputedStyle(element, pseudo).getPropertyValue(name) === value;
+      before === null ? holder.removeAttribute('style') : holder.setAttribute('style', before);
+      return follows;
+    }).map(([name]) => name);
+    for (const animation of [...animations, ...finish()]) animation.play();
+    return followed;
+  });
+}
+
+// What two colours mixed by these shares compute to.
+function readMix(space, colors, shares) {
+  const probe = document.body.appendChild(document.createElement('div'));
+  probe.style.color = `color-mix(in ${space}, ${colors[0]} ${shares[0]}%, ${colors[1]} ${shares[1]}%)`;
+  const mixed = getComputedStyle(probe).color;
+  probe.remove();
+  return mixed;
+}
+
 // Every longhand of the parent of each element, as a style: what a child of it
 // inherits.
 function readContexts(selectors) {
@@ -272,7 +310,7 @@ function readVariables(colors, radius) {
 }
 
 const inPage = (fn, ...args) =>
-  `(() => { ${find}; ${finish}; return (${fn})(...${JSON.stringify(args)}); })()`;
+  `(() => { ${find}; ${finish}; ${lost}; return (${fn})(...${JSON.stringify(args)}); })()`;
 
 function colorFrom(value, colors) {
   const match = /^oklab\(([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.]+))?\)$/.exec(value);
@@ -281,6 +319,35 @@ function colorFrom(value, colors) {
   const index = Math.round(a * 100) - 1;
   if (Math.abs(lightness - 0.5) > 1e-4 || Math.abs(b) > 1e-4 || Math.abs(a - (index + 1) / 100) > 1e-4) return null;
   return colors[index] ? { token: colors[index], alpha } : null;
+}
+
+// Each sentinel has its own second number, which a mix keeps in proportion:
+// `oklch(0.5 0.07 0)`. Returns it, or null for any other colour.
+function mixed(value) {
+  const match = /^(oklab|oklch)\(([\d.e-]+) ([\d.e-]+) ([\d.e-]+)\)$/.exec(value);
+  if (!match) return null;
+  const [lightness, amount, third] = match.slice(2).map(Number);
+  return Math.abs(lightness - 0.5) < 1e-4 && Math.abs(third) < 1e-4 ? { space: match[1], amount } : null;
+}
+
+// The sentinel that one variable is moved to, to see how much of it is in a mix.
+const MOVED = 90;
+
+// The two variables a colour mixes and the share of the second, the smaller
+// one. `moved` is the recoloured value with each variable moved in turn.
+export function mixOf(recolored, moved, colors) {
+  const whole = mixed(recolored);
+  if (!whole) return null;
+  const parts = [];
+  for (const [i, token] of colors.entries()) {
+    const other = mixed(moved[i]);
+    if (!other) return null;
+    const share = (other.amount - whole.amount) / ((MOVED - i) / 100);
+    if (Math.abs(share) > 1e-3) parts.push({ token, share: Number(share.toFixed(4)) });
+  }
+  if (parts.length !== 2 || Math.abs(parts[0].share + parts[1].share - 1) > 1e-3) return null;
+  const [base, other] = parts.sort((a, b) => b.share - a.share);
+  return { mix: [base.token, other.token], share: other.share, space: whole.space };
 }
 
 const pixels = value => /^-?[\d.]+(e[+-]?\d+)?px$/.test(value) ? parseFloat(value) : NaN;
@@ -293,16 +360,29 @@ function tokenColor(value, recolored, colors) {
 }
 
 // Says where one computed value comes from, or throws.
-function explain(property, [value, declared], recolored, resized, laidOut, { colors, radius, base, instance, inherited }) {
+function explain(property, [value, declared], recolored, resized, laidOut, { colors, radius, base, instance, inherited, follows, mix }, lengths = []) {
   const unexplained = reason => new Error(`unexplained property ${property}: ${value} (${reason}). List it in "excluded" with a reason`);
   const colorMoves = recolored !== value;
   const radiusMoves = resized.some(other => other !== value);
   if (value.includes('://')) throw unexplained('holds an address');
+  if (follows?.includes(property)) return 'inherit';
   if (instance.includes(property)) return { instance: round(value) };
   if (inherited.includes(property)) return { inherited: round(value) };
   // An inset left at `auto` is also a style: that side is not held.
   const left = result => ({ result, ...(declared === 'auto' && INSETS.test(property) && { auto: true }) });
   if (laidOut.some(other => other !== value)) return left(round(value));
+  // A computed value that still holds a percentage is relative to the part
+  // itself and is style. One that layout resolved to a length follows the
+  // container or the content.
+  const byLayout = /\d(px)/.test(value) && !value.includes('%') && /auto|%|-content/.test(declared);
+  const moved = lengths.filter(({ probed }) => probed.some(other => other !== value));
+  if (moved.length) {
+    if (declared === 'auto' && property.startsWith('min-')) return declared;
+    if (byLayout) return left(round(value));
+    if (moved.length > 1 || colorMoves || radiusMoves) throw unexplained('follows two sources');
+    const [{ name, probed, own }] = moved;
+    return multiple(name, round(value), probed, own, unexplained);
+  }
   if (colorMoves && radiusMoves) throw unexplained('follows a colour and the radius');
   if (property === 'box-shadow') {
     if (radiusMoves) throw unexplained('follows the radius');
@@ -316,6 +396,7 @@ function explain(property, [value, declared], recolored, resized, laidOut, { col
       return { ...Object.fromEntries(Object.entries(layer).map(([k, v]) => [k, typeof v === 'string' ? round(v) : v])), color: source };
     });
   }
+  if (colorMoves && mix) return { ...mix, value: round(value) };
   if (colorMoves) {
     const source = tokenColor(value, recolored, colors);
     if (!source) throw unexplained(`follows a colour variable inside ${recolored}`);
@@ -336,10 +417,7 @@ function explain(property, [value, declared], recolored, resized, laidOut, { col
   if (pixels(value) > FULL) return 'full';
   // No minimum is declared: that some elements resolve it to 0px says nothing.
   if (declared === 'auto' && property.startsWith('min-')) return declared;
-  // A computed value that still holds a percentage is relative to the part
-  // itself and is style. One that layout resolved to a length follows the
-  // container or the content.
-  if (/\d(px)/.test(value) && !value.includes('%') && /auto|%|-content/.test(declared)) return left(round(value));
+  if (byLayout) return left(round(value));
   // Layout snaps a declared length to its own grid.
   if (Math.abs(pixels(declared) - pixels(value)) < 0.02) return round(declared);
   return round(value);
@@ -393,7 +471,7 @@ export function expand(part, cells = part.cells) {
       target: list('target'),
       animations: cell.animations ?? base.animations,
       box: cell.box ?? base.box,
-      ...(['highlighted', 'enter', 'leave'].reduce((all, name) => name in base
+      ...(['lengths', 'highlighted', 'enter', 'leave'].reduce((all, name) => name in base
         ? { ...all, [name]: cell[name] ?? base[name] } : all, {})),
     }];
   });
@@ -458,13 +536,18 @@ const settings = selector => inPage(s => {
   return JSON.stringify([element.checked ?? null, element.outerHTML]);
 }, selector);
 
+// A held pointer that moves off a link starts a native drag. A release sent
+// before the browser has begun it leaves a drag that takes all later input.
+export const blockDrag = (cdp, evaluate) => evaluate(cdp,
+  `window.dragBlocked ??= addEventListener('dragstart', event => event.preventDefault(), true) ?? true`);
+
 // Puts each instance into `state` with the pointer or the keyboard and calls
 // `read` with what it must match. `instances` have a `pointer` and a `focus`
 // selector. Returns the instances the state could not be reached on.
 export async function drive(cdp, evaluate, state, instances, read) {
   const { focus, hover, pressed } = STATES[state];
-  const holds = ({ pointer, focus: focused }) => [
-    [pointer, ':hover', hover], [focused, ':focus-visible', focus], [pointer, ':active', pressed],
+  const holds = ({ pointer, focus: focused }, point) => [
+    [pointer, ':hover', hover, point], [focused, ':focus-visible', focus, point], [pointer, ':active', pressed, point],
   ];
   await park(cdp);
   await evaluate(cdp, 'document.activeElement?.blur(); window.scrollTo(0, 0)');
@@ -484,14 +567,15 @@ export async function drive(cdp, evaluate, state, instances, read) {
       if (i < 0) continue;
       if (i === first) break;
       first ??= i;
-      if (hover) await pointAt(cdp, evaluate, instances[i].pointer);
-      await read(instances[i], holds(instances[i]));
+      const point = hover ? await pointAt(cdp, evaluate, instances[i].pointer) : undefined;
+      await read(instances[i], holds(instances[i], point));
       left.delete(i);
       await park(cdp);
     }
     await evaluate(cdp, 'document.activeElement?.blur()');
     return [...left].map(i => instances[i]);
   }
+  if (pressed) await blockDrag(cdp, evaluate);
   for (const instance of instances) {
     let point = await pointAt(cdp, evaluate, instance.pointer);
     const before = pressed && await evaluate(cdp, settings(instance.focus));
@@ -501,7 +585,7 @@ export async function drive(cdp, evaluate, state, instances, read) {
       point = { x: point.x + instance.away[0], y: point.y + instance.away[1] };
       await mouse(cdp, 'mouseMoved', point, { button: 'left', buttons: 1 });
     }
-    await read(instance, holds(instance));
+    await read(instance, holds(instance, point));
     if (pressed) {
       // Released elsewhere, so that nothing is clicked; in place for a part
       // that a held pointer drags.
@@ -686,13 +770,43 @@ async function measurePage(tools, page, system, spec, address, targets, instance
       for (const probe of spec.layout ? layoutProbes : []) {
         laidOut.push(await read(list, Object.fromEntries(spec.layout.map(name => [name, probe])), false, holds));
       }
+      const variables = Object.keys(spec.lengths ?? {});
+      const own = variables.length && await evaluate(cdp, inPage(readLengths, list, variables));
+      const probed = {};
+      for (const name of variables) {
+        probed[name] = [];
+        for (const probe of lengthProbes) probed[name].push(await read(list, { [name]: `${probe}px` }, false, holds));
+      }
       const marks = spec.highlighted && await evaluate(cdp, inPage((list, mark) =>
         list.map(({ selector }) => find(selector).closest(mark) !== null), list, spec.highlighted));
+      const follows = spec.inheritable && await evaluate(cdp, inPage(readFollowers, list, spec.inheritable));
+      // A colour that no one variable explains may be a mix of two.
+      const mixes = list.map(() => ({}));
+      for (const [i, target] of list.entries()) {
+        const open = Object.keys(plain[i]).filter(property => !(property in spec.excluded)
+          && !follows?.[i].includes(property) && recolored[i][property] !== plain[i][property]
+          && mixed(recolored[i][property]) && !colorFrom(recolored[i][property], colors));
+        if (!open.length) continue;
+        const moved = [];
+        for (const name of colors) {
+          const overrides = Object.fromEntries(colors.map((other, n) => [other, sentinel(other === name ? MOVED : n)]));
+          moved.push((await read([target], overrides, false, holds))[0]);
+        }
+        for (const property of open) {
+          const found = mixOf(recolored[i][property], moved.map(style => style[property]), colors);
+          if (!found) continue;
+          const again = await evaluate(cdp, inPage(readMix, found.space, found.mix.map(name => values[name]),
+            [(1 - found.share) * 100, found.share * 100]));
+          if (round(again) === round(plain[i][property])) mixes[i][property] = found;
+        }
+      }
       const rects = await boxes(cdp, list);
       const declared = await read(list, {}, false, holds, true);
       return list.map((target, i) => ({
         target, plain: plain[i], declared: declared[i], recolored: recolored[i], resized: resized.map(r => r[i]),
         laidOut: laidOut.map(r => r[i]), animations: animations[i], rect: rects[i],
+        ...(own && { own: own[i], probed: Object.fromEntries(variables.map(name => [name, probed[name].map(r => r[i])])) }),
+        follows: follows?.[i], mixes: mixes[i],
         ...(marks && { highlighted: marks[i] }),
       }));
     };
@@ -841,7 +955,10 @@ async function measurePage(tools, page, system, spec, address, targets, instance
           if (property in spec.excluded) continue;
           explained[property] = explain(property, [value, read.declared[property] ?? ''], read.recolored[property],
             read.resized.map(r => r[property]), read.laidOut.map(r => r[property]),
-            { colors, radius: system.radius, base, instance: own, inherited });
+            { colors, radius: system.radius, base, instance: own, inherited,
+              follows: read.follows, mix: read.mixes[property] },
+            Object.entries(read.probed ?? {}).map(([name, probed]) =>
+              ({ name, probed: probed.map(r => r[property]), own: read.own[name] })));
           if (value !== bare.get(cell.axis)[i][property]) differs.add(property);
           const unstyledState = ['left', 'pressed-away'].includes(cell.state) ? 'rest'
             : claimed(spec, cell.state) ? LOOKS_LIKE[cell.state] : cell.state;
@@ -872,6 +989,7 @@ async function measurePage(tools, page, system, spec, address, targets, instance
           ...(n >= 0 && { target: [...unsaid].filter(property => !differs.has(property)).sort() }),
           animations: read.animations.map(animation),
           box: relative(read.rect, roots.get(target.name)),
+          ...ownLengths(spec, target, explained, reads),
           ...(read.highlighted !== undefined && { highlighted: read.highlighted }),
           ...(phases && { enter: phases.enter.map(animation), leave: phases.leave.map(animation) }),
         });
@@ -888,7 +1006,7 @@ function difference(cell, first) {
     ...(Object.keys(style).length && { style }),
     ...Object.fromEntries(['differs', 'target'].filter(name => !isDeepStrictEqual(cell[name], first[name]))
       .map(name => [name, changed(cell[name], first[name])])),
-    ...Object.fromEntries(['animations', 'box', 'highlighted', 'enter', 'leave']
+    ...Object.fromEntries(['animations', 'box', 'lengths', 'highlighted', 'enter', 'leave']
       .filter(name => !isDeepStrictEqual(cell[name], first[name])).map(name => [name, cell[name]])),
   };
 }
@@ -899,6 +1017,7 @@ async function measure(systemName, component, directory = here) {
   const spec = read(`${component}.spec.json`);
   const unknown = spec.states.filter(state => !(state in STATES));
   if (unknown.length) throw new Error(`unknown state ${unknown.join(', ')}: it cannot be driven`);
+  checkLengths(spec);
 
   const { closeServer, evaluate, port, served, withPage } = await import('../measure-input-text.mjs');
   // A part's pseudo element on the reference, and on its DOM target.
@@ -943,6 +1062,7 @@ async function measure(systemName, component, directory = here) {
   const idle = Object.keys(spec.webOnly ?? {}).filter(property => !apart.has(property));
   if (idle.length) throw new Error(`in "webOnly" but never apart from a bare element: ${idle.join(', ')}`);
 
+  checkFollowed(spec, measured);
   // What is said to look like another state must.
   for (const [id, cells] of measured) {
     for (const [key, cell] of cells) {
@@ -961,7 +1081,7 @@ async function measure(systemName, component, directory = here) {
   if (pressed) for (const cells of measured.values()) for (const key of cells.keys()) if (isState(key, 'pressed')) cells.delete(key);
 
   const parts = {};
-  for (const [part, { web, motion, unmarked, instance }] of Object.entries(spec.parts)) {
+  for (const [part, { web, motion, unmarked, instance, on }] of Object.entries(spec.parts)) {
     const cells = measured.get(`${part}\n`);
     if (!cells) throw new Error(`no specimen has ${part}`);
     const base = {};
@@ -970,6 +1090,7 @@ async function measure(systemName, component, directory = here) {
     parts[part] = {
       web,
       ...(motion && { motion }),
+      ...(on && { on }),
       ...(unmarked && { unmarked }),
       ...(instance && !Array.isArray(instance) && { instance }),
       base,
@@ -989,6 +1110,7 @@ async function measure(systemName, component, directory = here) {
     excluded: spec.excluded,
     ...(spec.webOnly && { webOnly: spec.webOnly }),
     ...(spec.on && { on: spec.on }),
+    ...(spec.lengths && { lengths: spec.lengths }),
     ...(spec.highlighted && { highlighted: spec.highlighted }),
     ...(spec.impossible && { impossible: spec.impossible }),
     ...(pressed && { pressed: 'the same as hover' }),

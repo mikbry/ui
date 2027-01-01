@@ -442,7 +442,7 @@ fn profile_embedded_half_resolution_format(format: wgpu::TextureFormat) {
     .unwrap();
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_features: wgpu::Features::TIMESTAMP_QUERY,
-        ..crate::render::device_descriptor()
+        ..crate::render::device_descriptor(crate::render::device_limits(&adapter))
     }))
     .unwrap();
     let query_count = 12;

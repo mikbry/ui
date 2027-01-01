@@ -63,8 +63,9 @@ impl WgpuApp {
             }
         }
         let now = self.list_now();
+        let touch = self.finger_presses();
         let press = self
-            .with_tree(|app, tree| app.lists.press(tree, hit, cursor, &frame!(app), now, false))?;
+            .with_tree(|app, tree| app.lists.press(tree, hit, cursor, &frame!(app), now, touch))?;
         match press {
             Press::Pass => None,
             Press::Consumed => Some(false),

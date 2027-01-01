@@ -463,7 +463,7 @@ impl super::CanvasHandle {
                 .open_list()
                 .and_then(|(_, panel)| app.layouts.iter().find(|layout| layout.node == panel));
             let shapes = panel.map_or_else(Vec::new, |panel| {
-                super::painted_shapes(&scene.primitives, panel.rect)
+                super::painted_shapes(&scene.primitives, panel.rect, false)
             });
             serde_json::Value::Array(shapes).to_string()
         })

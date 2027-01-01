@@ -2514,6 +2514,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<HoverUnderline>(source, id, target, new_id);
     copy::<ExpandedFill>(source, id, target, new_id);
     copy::<mikui_style::element::SectionInset>(source, id, target, new_id);
+    copy::<mikui_style::element::SectionBlockInset>(source, id, target, new_id);
     copy::<SectionSpacing>(source, id, target, new_id);
     copy::<mikui_style::avatar::GroupRecipe>(source, id, target, new_id);
     copy::<mikui_style::accordion::AccordionRecipe>(source, id, target, new_id);
@@ -2556,6 +2557,13 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
                 .cloned()
                 .collect();
             target.set_presentation(new_id, ElementAttributes(attributes));
+        }
+    } else if let Some(NodeKind::Button(_)) = source.get(id).map(|node| &node.kind) {
+        let invalid = source
+            .presentation::<ElementAttributes>(id)
+            .and_then(|all| all.0.iter().find(|(name, _)| *name == "aria-invalid"));
+        if let Some(invalid) = invalid {
+            target.set_presentation(new_id, ElementAttributes(vec![invalid.clone()]));
         }
     }
 }

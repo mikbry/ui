@@ -1,0 +1,23 @@
+# The complete examples that the `mikui` package brings, in the order in which
+# they are shown. CONTRIBUTING.md says how to add one.
+format = 1
+
+[[example]]
+name = "hello"
+description = "A window with a line of text and a button that prints a message when it is pressed."
+
+[[example]]
+name = "counter"
+description = "A number and a button that adds one to it."
+
+[[example]]
+name = "live_table"
+description = "A table of 300 rows that changes ten times a second, with a filter."
+
+[[example]]
+name = "text_input"
+description = "Two text fields and a button in a window, to try typing, an input method and resizing."
+
+[[example]]
+name = "user"
+description = "A request that shows loading, then a name or an error, and can be sent again or replaced."

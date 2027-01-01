@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use mikui_runtime::view_geometry::{InlineEndContent, ViewGeometry};
+use mikui_runtime::view_geometry::{ElementAttributes, InlineEndContent, ViewGeometry};
 use mikui_runtime::{
     ActionId, AppTree, ButtonDetails, ButtonVariant, ClassParseError, NodeId, NodeKind, StyleClass,
 };
@@ -19,6 +19,7 @@ pub struct Button {
     variant: ButtonVariant,
     on_press: Option<Rc<dyn Fn()>>,
     disabled: bool,
+    invalid: bool,
     full_width: bool,
     submit: bool,
     placeholder: bool,
@@ -41,6 +42,7 @@ impl Button {
             variant: ButtonVariant::Primary,
             on_press: None,
             disabled: false,
+            invalid: false,
             full_width: false,
             submit: false,
             placeholder: false,
@@ -121,6 +123,24 @@ impl Button {
         self
     }
 
+    /// Keep the padding of a text Button on the sides that hold an icon.
+    ///
+    /// By default an icon makes the padding on its side smaller. With this, the
+    /// icon keeps its place, its size and the gap to the label, and both sides
+    /// keep the full padding. A loading spinner is not affected.
+    ///
+    /// ```
+    /// use mikui_core::components::{icon::glyph, Button, ButtonIconPosition};
+    ///
+    /// let done = Button::new("Done")
+    ///     .icon(ButtonIconPosition::Start, glyph::check_document())
+    ///     .keep_text_padding();
+    /// ```
+    pub fn keep_text_padding(mut self) -> Self {
+        self.details().keep_text_padding = true;
+        self
+    }
+
     /// Display a passive shortcut hint at the inline end of the button.
     pub fn shortcut(mut self, key: Kbd) -> Self {
         self.avatar = None;
@@ -192,6 +212,16 @@ impl Button {
         self
     }
 
+    /// Mark this button invalid: it carries `aria-invalid="true"`, and a
+    /// Button with a size, an icon, a spinner or a shortcut takes the invalid
+    /// border and ring. One with none of these keeps the theme's own look, as
+    /// does [`ButtonSize::Inline`]. A Button inside an invalid
+    /// [Field](super::Field) is not invalid by itself.
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
+        self
+    }
+
     /// `on_press` accepts an `Fn()` for ergonomic parity with the v0.4.1 API.
     /// During lowering the closure is wrapped into an `FnMut(&mut RuntimeCtx)`
     /// that calls the user code and then marks the tree dirty — actions
@@ -255,6 +285,10 @@ impl Button {
         self.disabled || self.details.as_ref().is_some_and(|d| d.loading.is_some())
     }
 
+    pub(super) fn is_invalid(&self) -> bool {
+        self.invalid
+    }
+
     pub(super) fn into_presentation(self) -> (mikui_runtime::ButtonProps, String) {
         let disabled = self.is_disabled();
         let props = mikui_runtime::ButtonProps {
@@ -306,11 +340,15 @@ impl LowerToTree for Button {
         let id = tree.push_button_with_disabled_unchecked(
             parent, content, variant, style, action_id, disabled,
         );
+        let mut attributes = Vec::new();
         if let Some(title) = self.title.take() {
-            tree.set_presentation(
-                id,
-                mikui_runtime::view_geometry::ElementAttributes(vec![("title", title)]),
-            );
+            attributes.push(("title", title));
+        }
+        if self.invalid {
+            attributes.push(("aria-invalid", "true".into()));
+        }
+        if !attributes.is_empty() {
+            tree.set_presentation(id, ElementAttributes(attributes));
         }
         if self.full_width {
             tree.set_presentation(
@@ -354,7 +392,7 @@ impl LowerToTree for Button {
             };
             let details = props.details.as_ref().expect("shortcut uses sized button");
             let size = details.size.unwrap_or_default().as_str();
-            let metrics = mikui_style::button::button(size);
+            let metrics = mikui_style::button::button(size, details.href.is_some());
             let gap = if props.label.is_empty() && !details.has_adornments() {
                 0
             } else {
@@ -378,6 +416,21 @@ impl LowerToTree for Button {
         }
         Ok(id)
     }
+}
+
+/// Set the attributes an owner gives its trigger or close button, keeping the
+/// Button's own `title` and `aria-invalid`.
+pub(crate) fn set_owner_attributes(
+    tree: &mut AppTree,
+    id: NodeId,
+    owner: Vec<(&'static str, String)>,
+) {
+    let mut attributes = tree
+        .presentation::<ElementAttributes>(id)
+        .map_or_else(Vec::new, |own| own.0.clone());
+    attributes.retain(|(name, _)| matches!(*name, "title" | "aria-invalid"));
+    attributes.extend(owner);
+    tree.set_presentation(id, ElementAttributes(attributes));
 }
 
 /// Give an inline link inside a description its underline and hover colour.
@@ -514,6 +567,36 @@ mod tests {
         assert!(!tree.presentation::<CopyState>(id).unwrap().copied);
         tree.remove_node(id).unwrap();
         assert!(!confirm_copy(tree, third));
+    }
+
+    #[test]
+    fn only_an_invalid_button_says_so_and_keeps_its_title() {
+        let app = Mikui::new()
+            .child(Button::new("Bad").title("Why").invalid(true))
+            .child(Button::new("Good").invalid(false))
+            .child(
+                Button::new("Again")
+                    .invalid(true)
+                    .invalid(false)
+                    .title("Why"),
+            );
+        let tree = app.tree();
+        let attributes: Vec<_> = tree
+            .get(tree.root())
+            .unwrap()
+            .children
+            .iter()
+            .map(|&id| {
+                tree.presentation::<ElementAttributes>(id)
+                    .map(|all| all.0.clone())
+            })
+            .collect();
+        let title = ("title", "Why".to_owned());
+        let invalid = ("aria-invalid", "true".to_owned());
+        assert_eq!(
+            attributes,
+            [Some(vec![title.clone(), invalid]), None, Some(vec![title])]
+        );
     }
 
     #[test]

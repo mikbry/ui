@@ -585,6 +585,25 @@ or a new device cannot serve a window, the application is told once
 (`on_graphics_lost`) and the window keeps its last picture. Opening a new
 window tries again.
 
+### GPU limits and large windows (#1475)
+
+A window device, and that of `OffscreenRenderer::with_backends`, asks for
+wgpu's default limits, lowered where the adapter offers less. It never asks for
+more than the defaults. `OffscreenRenderer::with_limits` asks for exactly what
+the caller gives.
+
+A window with a side longer than the largest texture is drawn at a lower
+resolution, both axes by the same factor up to rounding, and the window system
+shows the picture. The sides are rounded to whole pixels, or on Linux to
+multiples of the window's scale where that is an integer, as Wayland requires of
+a buffer. macOS
+and Windows stretch the picture over the window; on Linux this is not verified.
+`SurfaceRenderer::size` stays the window's own size.
+
+An image or a glyph picture larger than the limit is not drawn. An offscreen
+target larger than it is an error. There is no glyph atlas texture, and vector
+geometry is in buffers.
+
 ### Color space + blending (linear-in / sRGB-at-boundary) (#135)
 
 **Contract.** Every native window lane composites in linear light. Eligible
