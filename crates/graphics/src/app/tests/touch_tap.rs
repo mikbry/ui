@@ -448,9 +448,9 @@ fn add_toast(app: &mut WgpuApp) -> Point {
 
 /// Plays a finger on a button and a second one at a place that `add` makes, then
 /// lifts them in both orders, through the events of winit and through the touches
-/// of a host without them. `taken` tells that the place took the second finger,
-/// once it is down and once both are lifted.
-fn a_finger_beside(add: fn(&mut WgpuApp) -> Point, taken: fn(&WgpuApp, bool) -> bool) {
+/// of a host without them. `as_expected` looks at the place, once the second
+/// finger is down and once both are lifted.
+fn a_finger_beside(add: fn(&mut WgpuApp) -> Point, as_expected: fn(&WgpuApp, bool) -> bool) {
     use TouchPhase::{Ended, Started};
     let winit: fn(&mut WgpuApp, TouchPhase, u64, Point) = touch;
     let own: fn(&mut WgpuApp, TouchPhase, u64, Point) = |app, phase, finger, point| {
@@ -467,13 +467,13 @@ fn a_finger_beside(add: fn(&mut WgpuApp) -> Point, taken: fn(&WgpuApp, bool) -> 
             send(&mut app, Started, 1, point);
             assert_eq!(app.armed_node, Some(button));
             send(&mut app, Started, 2, beside);
-            assert!(taken(&app, true), "{host}: the second finger is on it");
+            assert!(as_expected(&app, true), "{host}: both are down");
             let looks_pressed = app.armed_node.is_some();
             for finger in [first_up, 3 - first_up] {
                 let at = if finger == 1 { point } else { beside };
                 send(&mut app, Ended, finger, at);
             }
-            assert!(taken(&app, false), "{host}: the second finger was on it");
+            assert!(as_expected(&app, false), "{host}: both are lifted");
             if looks_pressed || count.get() != 0 {
                 wrong.push((host, first_up, looks_pressed, count.get()));
             }
@@ -503,9 +503,8 @@ fn a_second_finger_on_a_toast_ends_the_tap_of_the_first() {
 
 #[test]
 fn a_second_finger_on_a_divider_ends_the_tap_of_the_first() {
-    a_finger_beside(add_divider, |app, down| {
-        app.resizable_input.press.is_some() == down
-    });
+    // Nor does it drag the divider, as the first one holds a control.
+    a_finger_beside(add_divider, |app, _| app.resizable_input.press.is_none());
 }
 
 #[test]
