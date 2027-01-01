@@ -203,7 +203,8 @@ export const CHECKS = [
   check('select', 72),
   check('select-behaviour', 60),
   check('select-behaviour-canvas', 90, 'webgpu', 'verify-select-behaviour.mjs', ['webgpu']),
-  check('separator', 25),
+  // Expected: it loads three times the pages of the 25 seconds measured before.
+  check('separator', 60),
   check('sheet', 51),
   check('sidebar', 52),
   check('skeleton', 43),

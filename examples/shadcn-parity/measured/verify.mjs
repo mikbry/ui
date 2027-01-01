@@ -33,7 +33,7 @@ import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs
 import { boxes, cellValues, drive, easing, expand, fill, layers, lost, matches as present, pages, round } from './measure.mjs';
 
 import { PLACE, contentOf, targets } from './content.mjs';
-import { canvasPage } from './verify-canvas.mjs';
+import { canvasPage, over } from './verify-canvas.mjs';
 import { verifyPanel } from './verify-panel.mjs';
 import { verifyPositions } from './verify-positions.mjs';
 
@@ -436,7 +436,8 @@ const encode = v => v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055;
 // The CSS opacity that gives the pixel the painter's opacity gives over the
 // reference's backdrop.
 function cssOpacity(quad, backdrop, linear) {
-  if (!linear) return quad.opacity;
+  // A quad that is not faded has no opacity to solve for.
+  if (!linear || quad.opacity === 1) return quad.opacity;
   const behind = backdrop.slice(0, 3).map(v => v / 255);
   const channel = [0, 1, 2].sort((a, b) =>
     Math.abs(quad.fill[b] - behind[b]) - Math.abs(quad.fill[a] - behind[a]))[0];
@@ -451,7 +452,13 @@ function compareQuad(at, cell, quad, backdrop, linear, color) {
   const [, , width, height] = quad.rect;
   if (!(width > 0 && height > 0)) differ(at, 'webgpu', 'painted size', 'more than 0', [width, height]);
   const found = quad.fill.map(v => Math.round(v * 255));
-  if (want.some((v, i) => Math.abs(v - found[i]) > 1)) differ(at, 'webgpu', 'fill', want, found);
+  // A translucent colour is solved for the canvas's target: what it shows over
+  // the reference's backdrop is what has to agree.
+  const under = backdrop.slice(0, 3).map(v => v / 255);
+  const shown = (fill, inLinear) => over(fill, under, inLinear).map(v => Math.round(v * 255));
+  const [expected, painted] = want[3] < 255
+    ? [shown(want.map(v => v / 255), false), shown(quad.fill, linear)] : [want, found];
+  if (expected.some((v, i) => Math.abs(v - painted[i]) > 1)) differ(at, 'webgpu', 'fill', want, found);
   const half = Math.min(quad.rect[2], quad.rect[3]) / 2;
   const clamp = radius => Math.min(radius, half);
   const radii = CORNERS.map(corner => wanted(cell.style[corner]))
@@ -486,10 +493,10 @@ function paired(at, renderer, reference, ours) {
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 const colors = new Map();
 
-async function verifyPart(system, data, id, spec, theme, dir) {
+async function verifyPart(system, data, id, spec, theme, dir, { page, byExample } = {}) {
   const part = data.parts[id];
   const at = { component: data.component, part: id, cell: `theme=${theme},dir=${dir}` };
-  const address = fill(system.url, { component: data.component, ...system.themes[theme], ...system.directions[dir] });
+  const address = fill(system.url, { component: page ?? data.component, ...system.themes[theme], ...system.directions[dir] });
   const query = new URL(address, origin).search;
 
   const all = candidates(part, theme, dir).flatMap(cell => cell.animations);
@@ -520,7 +527,11 @@ async function verifyPart(system, data, id, spec, theme, dir) {
     }, { coldStart: true });
   }
 
-  const domList = dom.styles.map((item, i) => ({ ...item, animation: dom.animations[i], still: dom.still[i] }));
+  // A specimens page can have separators of other components in examples that
+  // the reference's selector finds nothing in.
+  const examples = new Set(referenceList.map(item => item.example));
+  const held = list => byExample ? list.filter(item => examples.has(item.example)) : list;
+  const domList = held(dom.styles.map((item, i) => ({ ...item, animation: dom.animations[i], still: dom.still[i] })));
   for (const [theirs, ours, name] of paired(at, 'dom', referenceList, domList)) {
     const cell = cells.get(theirs);
     const here = { ...at, cell: `${cell.name},${name}` };
@@ -535,7 +546,7 @@ async function verifyPart(system, data, id, spec, theme, dir) {
   }
 
   const nodes = read => read.nodes.map((node, i) => ({ ...node, index: i }));
-  for (const [theirs, ours, name] of paired(at, 'webgpu', referenceList, nodes(canvas.rest))) {
+  for (const [theirs, ours, name] of paired(at, 'webgpu', referenceList, held(nodes(canvas.rest)))) {
     const cell = cells.get(theirs);
     const here = { ...at, cell: `${cell.name},${name}` };
     if (ours.quads.length !== 1) {
@@ -979,7 +990,7 @@ async function main(args) {
     for (const [id, part] of Object.entries(spec.parts)) {
       for (const theme of Object.keys(system.themes)) {
         for (const dir of Object.keys(system.directions)) {
-          const checked = pooled(() => verifyPart(system, data, id, part, theme, dir));
+          const checked = pooled(() => verifyPart(system, data, id, part, theme, dir, spec));
           if (DRAWS_ALONE) await checked;
           else running.push(checked);
         }
