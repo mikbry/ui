@@ -3,7 +3,6 @@
 //! viewer's catalogue.
 use mikui_core::components::combobox::Combobox;
 use mikui_core::components::dropdown_menu::{DropdownMenu, MenuEntry};
-use mikui_core::components::hover_card::HoverCard;
 use mikui_core::components::navigation_menu::{
     NavigationMenu, NavigationMenuGroup, NavigationMenuLink,
 };
@@ -158,20 +157,6 @@ fn popover() -> View {
     )
 }
 
-/// A card that a press opens, with a link as its first control. The two are
-/// side by side: one under the other, the card turns over near the edge.
-fn card() -> View {
-    let row = View::new()
-        .class("flex gap-6")
-        .child(Button::new("inside").link("#inside"))
-        .child(button("more"));
-    around(
-        HoverCard::with_trigger(button("who"))
-            .child(row)
-            .open_on_press(true),
-    )
-}
-
 fn links() -> View {
     let pages = ["one", "two", "three", "four"]
         .map(|name| NavigationMenuLink::new(name, format!("#{name}")));
@@ -239,7 +224,6 @@ pub(super) fn examples() -> View {
         Some("combobox") => combobox(),
         Some("popover") => popover(),
         Some("links") => links(),
-        Some("card") => card(),
         Some("select") => select(false),
         Some("select-last") => select(true),
         Some(content) if content.starts_with("first-") => first(&content["first-".len()..]),

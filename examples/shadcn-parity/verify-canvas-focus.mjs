@@ -456,90 +456,6 @@ async function after(page, label, shape) {
   }
 }
 
-/** A card that a press opens gives its first control, a link, the focus. */
-async function cards(page, label, shape) {
-  const query = `${shape}&content=card&margin=1`;
-  /** The margin that the canvas asks for, and how far inside it the link starts. */
-  const MARGIN = 40, SHORT = 16;
-  let trigger, link;
-  const learn = async () => {
-    if (link) return;
-    await page.load(query);
-    await page.start('before');
-    await page.to('Button: who');
-    trigger = await page.rect();
-    // With room under it: the card does not turn over.
-    await page.place(trigger[1], 100);
-    await page.click(trigger[0] + trigger[2] / 2, trigger[1] + trigger[3] / 2);
-    await page.settles(() => page.focused(), 'Button: inside', 'the press opens the card');
-    link = await page.rect();
-    assert.ok(link[1] > trigger[1], `the card is under its trigger: ${link} ${trigger}`);
-  };
-  /** From the link's lower side to that of what scrolls it. */
-  const room = () => page.inner(`(win, doc) => {
-    const scroller = doc.getElementById('scroller');
-    const end = scroller ? scroller.getBoundingClientRect().top + scroller.clientTop + scroller.clientHeight : doc.documentElement.clientHeight;
-    return end - doc.getElementById('mikui-canvas').getBoundingClientRect().top - ${link[1] + link[3]};
-  }`);
-  /** The link is to stand in the window, but in the margin. */
-  const low = async () => {
-    await page.place(link[1] + link[3], await page.height() - MARGIN + SHORT);
-    await rest(page);
-    const found = await room();
-    assert.ok(found > RING && found < MARGIN, `the link is to stand in the margin: ${found}`);
-    return found;
-  };
-  const mouse = async type => page.cdp.send('Input.dispatchMouseEvent', {
-    type, ...await page.at(trigger[0] + trigger[2] / 2, trigger[1] + trigger[3] / 2), button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1,
-  });
-  /** A press on the trigger and its release, each seen over several frames. */
-  const unmoved = async () => {
-    for (const type of ['mousePressed', 'mouseReleased']) {
-      const recorded = await record(page);
-      await mouse(type);
-      await rest(page);
-      const seen = values(await recorded());
-      assert.ok(seen.every(axis => axis.length === 1), `${type} moved: ${JSON.stringify(seen)}, the link had ${await room()} under it`);
-    }
-  };
-  const opens = async () => {
-    await mouse('mouseMoved');
-    await unmoved();
-    await page.settles(() => page.focused(), 'Button: inside', 'the press opens the card');
-    assert.deepEqual(await page.rect(), link, 'the card is on the same side');
-  };
-  await check(`${label} a press that opens a card with a link moves nothing`, async () => {
-    await learn();
-    await page.load(query);
-    await page.start('before');
-    await low();
-    await opens();
-  });
-  await check(`${label} a second press on the card's trigger moves nothing`, async () => {
-    await learn();
-    await page.load(query);
-    await page.start('before');
-    await low();
-    await opens();
-    await unmoved();
-    // It closes the card.
-    await page.settles(() => page.focused(), 'Button: who', 'the focus goes back to the trigger');
-    assert.equal(await page.inner(`(win, doc) => doc.querySelectorAll('[data-mikui-canvas-link]').length`), 0, 'the card is closed');
-  });
-  await check(`${label} a key that opens the card brings its link out of the margin`, async () => {
-    await learn();
-    await page.load(query);
-    await page.start('before');
-    await page.to('Button: who');
-    const before = await low();
-    await page.press('Enter');
-    await page.settles(() => page.focused(), 'Button: inside', 'the key opens the card');
-    await rest(page);
-    const found = await room();
-    assert.ok(found >= MARGIN - 0.5, `the link has ${found} under it, ${before} before the key`);
-  });
-}
-
 /** Focus that no key of the canvas and no press gave. */
 async function given(page, label, query) {
   const away = async name => {
@@ -1222,7 +1138,6 @@ try {
       for (const [label, shape] of shapes) {
         await firsts(page, label, shape);
         await after(page, label, shape);
-        await cards(page, label, shape);
       }
       return;
     }

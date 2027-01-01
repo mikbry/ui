@@ -22,9 +22,8 @@ pub(super) struct Input {
     restore_trigger: Option<NodeId>,
     hovered_control: Option<NodeId>,
     clock: Option<Wakeup>,
-    /// Where the page's focus goes at the end of [`CanvasApp::update`], and
-    /// whether the pointer asked.
-    page_focus: Option<(NodeId, bool)>,
+    /// Where the page's focus goes at the end of [`CanvasApp::update`].
+    page_focus: Option<NodeId>,
 }
 
 /// One cancellable browser wakeup per canvas. The transition and its
@@ -855,13 +854,11 @@ impl CanvasApp {
     /// The next frame does it again: the browser focuses what was pressed after
     /// the handlers of that press.
     pub(super) fn request_page_focus(&mut self, target: NodeId) {
-        // Noted now: other input may come before the focus moves.
-        let by_pointer = !self.reveal.by_keys();
-        self.overlay.page_focus = Some((target, by_pointer));
+        self.overlay.page_focus = Some(target);
         let owner = self.self_weak.clone();
         let callback = Closure::once_into_js(move || {
             if let Some(owner) = owner.upgrade() {
-                Self::move_page_focus(&owner, target, by_pointer);
+                Self::move_page_focus(&owner, target);
             }
         });
         if let Some(window) = self
@@ -879,12 +876,12 @@ impl CanvasApp {
             Ok(mut app) => app.overlay.page_focus.take(),
             Err(_) => return,
         };
-        if let Some((target, by_pointer)) = target {
-            Self::move_page_focus(owner, target, by_pointer);
+        if let Some(target) = target {
+            Self::move_page_focus(owner, target);
         }
     }
 
-    fn move_page_focus(owner: &RefCell<Self>, target: NodeId, by_pointer: bool) {
+    fn move_page_focus(owner: &RefCell<Self>, target: NodeId) {
         let focus = Self::update(owner, |app| {
             if app.interaction.focused_node != Some(target) {
                 return None;
@@ -897,7 +894,7 @@ impl CanvasApp {
             }
             // The new scene can ask for the move that is under way here. Left
             // for the end of this update, it would start over instead.
-            if app.overlay.page_focus.map(|(node, _)| node) == Some(target) {
+            if app.overlay.page_focus == Some(target) {
                 app.overlay.page_focus = None;
             }
             Some((app.links.anchor(target).cloned(), app.canvas.clone()))
@@ -907,17 +904,7 @@ impl CanvasApp {
         };
         if let Some(anchor) = anchor {
             if !anchor.matches(":focus").unwrap_or(false) {
-                // The anchor's focus listener reads this: no borrow is held.
-                if by_pointer {
-                    if let Ok(mut app) = owner.try_borrow_mut() {
-                        app.reveal.hand(target);
-                    }
-                }
                 let _ = anchor.focus_with_options(&crate::render::in_place());
-                // A window in the background sends no focus event.
-                if let Ok(mut app) = owner.try_borrow_mut() {
-                    app.reveal.take_back();
-                }
             }
         } else if !owner.borrow().holds_focus() {
             // A scroll here would move the canvas from under a held pointer.
