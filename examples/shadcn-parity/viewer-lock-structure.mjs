@@ -10,7 +10,7 @@ export const NOT_READ = 'not read';
 // What such a property is said of, in place of a part.
 const WHOLE = 'the state';
 
-const STATE = '(?:rest|rest-2x|scrollbars|motion|keyboard|keyboard-viewer|hover-\\d|focus-\\d|open|open-own|chosen)';
+const STATE = '(?:rest|rest-2x|scrollbars|motion|keyboard|keyboard-viewer|hover-\\d|hover-row-\\d|focus-\\d|open|open-own|chosen)';
 const ENTRY = new RegExp(`^(?:${RENDERERS.join('|')})/[a-z0-9-]+/[a-z0-9-]+/(?:light|dark)/${STATE}$`);
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const own = (object, key) => (Object.hasOwn(object, key) ? object[key] : undefined);

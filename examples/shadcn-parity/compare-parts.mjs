@@ -25,7 +25,7 @@ export const WEIGHTS = {
   'hover-card': 407, input: 303, 'input-group': 1575, 'input-otp': 726, item: 900, kbd: 111, label: 214, marker: 237,
   menubar: 285, message: 80, 'message-scroller': 3336, 'native-select': 89, 'navigation-menu': 238, pagination: 151,
   popover: 184, progress: 64, questionnaire: 524, 'radio-group': 399, resizable: 45, 'scroll-area': 320, select: 214,
-  separator: 110, sheet: 111, sidebar: 37, skeleton: 446, slider: 91, spinner: 143, switch: 341,
+  separator: 110, sheet: 111, sidebar: 37, skeleton: 446, slider: 91, spinner: 143, switch: 341, table: 200,
 };
 export const DEFAULT_WEIGHT = 400;
 

@@ -333,7 +333,7 @@ test('one example is run in the panes of a full run', () => {
   assert.deepEqual(options.components, ['button']);
   assert.equal(options.outDir, join('/out', 'examples', 'button', 'size'));
   assert.equal(options.pictures, 'measured');
-  assert.equal(options.only.size, 2 * 2 * 5);
+  assert.equal(options.only.size, 2 * 2 * 7);
   assert.throws(() => exampleOptions('button/nope', {}), /no registered example "button\/nope"; rows of that component: .*size/);
   assert.throws(() => exampleOptions('nope', {}), /<component>\/<id>/);
   assert.deepEqual(narrowRun(run(), 'a/y').rows.map(r => r.example), Array(4).fill('y'));

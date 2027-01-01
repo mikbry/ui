@@ -32,7 +32,7 @@ export const examplesOf = ({ component, example, examples }, registered) => (exa
 export const hasStructure = run => Boolean(run.structure?.length) && !run.partial?.includes('structure');
 
 // The state whose reason is given first.
-const STATES = ['rest', 'rest-2x', 'scrollbars', 'open', 'open-own', 'chosen', 'hover-0', 'hover-1', 'focus-0', 'motion', 'keyboard', 'keyboard-viewer'];
+const STATES = ['rest', 'rest-2x', 'scrollbars', 'open', 'open-own', 'chosen', 'hover-0', 'hover-1', 'hover-row-0', 'hover-row-1', 'focus-0', 'motion', 'keyboard', 'keyboard-viewer'];
 // What a line of the table calls a state whose name says too little.
 const SAID = { 'keyboard-viewer': 'keyboard from pane to pane' };
 const rank = ({ state }) => (STATES.includes(state) ? STATES.indexOf(state) : STATES.length);

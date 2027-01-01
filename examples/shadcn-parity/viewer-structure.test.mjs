@@ -11,7 +11,8 @@ import { readPage } from './structure-read.mjs';
 import { panelOf } from './panel-read.mjs';
 import { inkOf } from './viewer-ink.mjs';
 import { compareMotion, comparePanels, TIMES } from './viewer-motion.mjs';
-import { beyond, compareStructure, describeFinding, exampleRead, structureSection } from './viewer-structure.mjs';
+import { beyond, compareStructure, describeFinding, exampleRead, pairTexts, structureSection } from './viewer-structure.mjs';
+import { compareRowHover, hoverRows } from './viewer-tables.mjs';
 
 const folder = new URL('structure-fixtures/', import.meta.url);
 const fixture = name => JSON.parse(readFileSync(new URL(`${name}.json`, folder), 'utf8'));
@@ -1117,4 +1118,105 @@ test('the differences that nobody sees have a heading of their own', () => {
     notCompared: [{ reason: role('link', 'button'), count: 5 }, { reason: 'the pane states no panel', count: 1 }],
   }]);
   assert.match(table, /Differences that nobody sees:\n\n- nobody sees it: the role is link, in the reference button: 5\n\nNot compared:\n\n- the pane states no panel: 1\n/);
+});
+
+// ---- the rows of a table ----
+
+const LINE_GREY = 229, FOOT = 250;
+/**
+ * A read and its picture of two body rows and a footer row of 36 px, from `top` on:
+ * `grounds` and `lines` are the grey of each row and of the line at its lower edge,
+ * null for none. With `rows`, the read states them, as the reference does.
+ */
+function table({ top = 0, grounds = [255, 255, FOOT], lines = [LINE_GREY, LINE_GREY, null], rows = false } = {}) {
+  const image = { width: 200, height: 160, channels: 3, data: Buffer.alloc(200 * 160 * 3, 255) };
+  const fill = (y, height, grey) => image.data.fill(grey, y * 600, (y + height) * 600);
+  grounds.forEach((grey, i) => fill(top + i * 36, 36, grey));
+  lines.forEach((grey, i) => grey !== null && fill(top + i * 36 + 35, 1, grey));
+  const texts = [['INV001', '$250'], ['INV002', '$150'], ['Total', '$400']].flatMap((words, i) => words.map((text, n) => ({
+    text, x: 20 + n * 120, y: top + i * 36 + 8, width: 40, height: 20, size: 14, weight: 400, color: [10, 10, 10, 1], block: `${i} ${n}`,
+  })));
+  const tableRows = [0, 1, 2].map(i => ({ x: 0, y: top + i * 36, width: 200, height: 36, section: i < 2 ? 'tbody' : 'tfoot' }));
+  const read = { background: [255, 255, 255], rows: [{ id: 'demo', x: 0, y: 0, width: 200, height: 160 }], texts, controls: [], ...(rows && { tableRows }) };
+  return { read, picture: { image, origin: { x: 0, y: 0 } } };
+}
+
+const ofRows = findings => findings.filter(f => f.part.startsWith('row '));
+const compared = (pane, reference = table({ rows: true })) => {
+  const got = compareStructure(reference.read, pane.read, { scale: 1, images: [reference.picture, pane.picture] });
+  return { words: ofRows(got.findings).map(describeFinding), notCompared: got.notCompared.map(n => n.reason).filter(reason => reason.includes('table row')) };
+};
+
+test('rows with the same grounds and lines have no finding, and a step of grounds is no line', () => {
+  assert.deepEqual(compared(table()), { words: [], notCompared: [] });
+  assert.deepEqual(compared(table({ lines: [LINE_GREY, null, null] }), table({ rows: true, lines: [LINE_GREY, null, null] })), { words: [], notCompared: [] });
+});
+
+test('a footer row without its ground is named, also where it is 5 of 255 from the page', () => {
+  assert.deepEqual(compared(table({ grounds: [255, 255, 255] })).words, ['row "Total$400": ground is rgb(255 255 255), in the reference rgb(250 250 250)']);
+});
+
+test('a line where the reference has none, a missing one and another colour of one are named', () => {
+  assert.deepEqual(compared(table({ lines: [LINE_GREY, LINE_GREY, LINE_GREY] })).words, ['row "Total$400": line below is a line, in the reference none']);
+  assert.deepEqual(compared(table({ lines: [null, LINE_GREY, null] })).words, ['row "INV001$250": line below is none, in the reference a line']);
+  assert.deepEqual(compared(table({ lines: [180, LINE_GREY, null] })).words, ['row "INV001$250": line below is rgb(180 180 180), in the reference rgb(229 229 229)']);
+  const doubled = table();
+  doubled.picture.image.data.fill(LINE_GREY, 34 * 600, 35 * 600);
+  assert.deepEqual(compared(doubled).words, ['row "INV001$250": line below is 2 px wide, in the reference 1 px wide']);
+});
+
+test('a line further under the last row, as that of the next example, is not the row\'s', () => {
+  const reference = table({ rows: true });
+  reference.picture.image.data.fill(LINE_GREY, 111 * 600, 112 * 600);
+  assert.deepEqual(compared(table({ lines: [LINE_GREY, LINE_GREY, LINE_GREY] }), reference).words, ['row "Total$400": line below is a line, in the reference none']);
+});
+
+test('a table that stands elsewhere hides no wrong ground or line, and invents none', () => {
+  assert.deepEqual(compared(table({ top: 24 })), { words: [], notCompared: [] });
+  assert.deepEqual(compared(table({ top: 24, grounds: [255, 255, 255], lines: [LINE_GREY, null, null] })).words,
+    ['row "INV002$150": line below is none, in the reference a line', 'row "Total$400": ground is rgb(255 255 255), in the reference rgb(250 250 250)']);
+});
+
+test('a line of a box around the table is not taken for the last row\'s, and that is said', () => {
+  const reference = table({ rows: true, lines: [LINE_GREY, LINE_GREY, LINE_GREY] });
+  reference.read.tableRows.at(-1).line = false;
+  assert.deepEqual(compared(table({ lines: [LINE_GREY, LINE_GREY, LINE_GREY] }), reference), { words: [],
+    notCompared: ['the line below the last table row is that of a box around the table: whether the row has one too cannot be told'] });
+});
+
+test('a row whose texts have no partner is listed as not compared', () => {
+  const pane = table();
+  pane.read.texts = pane.read.texts.slice(0, 4);
+  assert.deepEqual(compared(pane), { words: [], notCompared: ['no text of a table row has a partner'] });
+});
+
+/** The pointer on the first body row: `hover` are the grounds of both sides then. */
+function hovered(reference, pane, grounds = [[255, 255, FOOT], [255, 255, FOOT]]) {
+  const sides = [table({ rows: true }), table()];
+  const [expected, actual] = [reference, pane].map((list, i) => table({ grounds: list ?? grounds[i] }).picture);
+  const reads = sides.map(side => side.read);
+  const [target] = hoverRows(reads[0]);
+  const pairs = pairTexts(reads[0].texts, reads[1].texts, false, () => {}).pairs;
+  return compareRowHover(reads, pairs, target, { scale: 1, rest: sides.map(side => side.picture), hover: [expected, actual] });
+}
+
+test('the first body row and the footer row are the ones to hover', () => {
+  const { read } = table({ rows: true });
+  assert.deepEqual(hoverRows(read).map(({ n, texts }) => [n, texts[0].text]), [[0, 'INV001'], [1, 'Total']]);
+  const taken = { ...read, controls: [{ kind: 'button', x: 16, y: 8, width: 48, height: 20 }] };
+  assert.equal(hoverRows(taken)[0].texts[0].text, '$250');
+});
+
+test('a hovered row that does not react, reacts otherwise or reacts elsewhere is named', () => {
+  const words = (...given) => hovered(...given).findings.map(describeFinding);
+  assert.deepEqual(words([244, 255, FOOT], [244, 255, FOOT]), []);
+  assert.deepEqual(words([244, 255, FOOT], [255, 255, FOOT]), ['row "INV001$250" does not react; the reference changes its ground']);
+  assert.deepEqual(words([244, 255, FOOT], [220, 255, FOOT]), ['row "INV001$250": hover ground is rgb(220 220 220), in the reference rgb(244 244 244)']);
+  assert.deepEqual(words([244, 255, FOOT], [244, 244, FOOT]), ['row "INV002$150" changes its ground; the reference does not']);
+});
+
+test('a hovered row that changes too little to be seen is listed as not compared', () => {
+  const got = hovered([253, 255, FOOT], [255, 255, FOOT]);
+  assert.deepEqual(got.findings, []);
+  assert.deepEqual(got.notCompared, [{ reason: 'the ground of a hovered row changes too little to be seen, on both sides', count: 1 }]);
 });

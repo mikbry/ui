@@ -422,8 +422,11 @@ function readDom(parse, paintedStyle, skip, opened, overlay, motion) {
       scrolls.push(entry);
     }
   }
+  // The rows of tables, which have no name of their own in the canvas.
+  const tableRows = [...document.querySelectorAll('tr')].filter(el => shown(el) && placed(el))
+    .map(el => ({ ...box(placed(el)), section: el.parentElement.localName, line: parseFloat(getComputedStyle(el).borderBottomWidth) > 0 }));
   const ground = colour(getComputedStyle(document.body).backgroundColor, 1);
-  return { background: ground[3] ? ground.slice(0, 3) : [255, 255, 255], texts, controls, unnamed, scrolls, ...(opened && { panel, ...(field && { field }) }) };
+  return { background: ground[3] ? ground.slice(0, 3) : [255, 255, 255], texts, controls, unnamed, scrolls, ...(tableRows.length && { tableRows }), ...(opened && { panel, ...(field && { field }) }) };
 }
 
 /**
