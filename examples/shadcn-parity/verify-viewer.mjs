@@ -309,8 +309,11 @@ async function verify(cdp) {
     if (id === 'combobox') await verifyCombobox(cdp);
     if (id === 'select') await verifySelect(cdp);
     if (id === 'table') {
+      // What a cell shows, or the name of its icon button. Not textContent: a closed
+      // menu of ours stays in the cell, hidden, and the button is named by aria-label.
       const tables = await evaluate(cdp, `[...document.querySelectorAll('iframe')].slice(0, 2).map(f =>
-        [...f.contentDocument.querySelectorAll('tr')].map(tr => [...tr.cells].map(cell => cell.textContent)))`);
+        [...f.contentDocument.querySelectorAll('tr')].map(tr => [...tr.cells].map(cell =>
+          cell.innerText.trim() || (cell.querySelector('button')?.getAttribute('aria-label') ?? ''))))`);
       assert.equal(tables[0].length, 27);
       assert.deepEqual(tables[0], tables[1]);
       await snapshot(cdp, 'table');
