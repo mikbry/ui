@@ -82,6 +82,16 @@ pub fn tessellate_primitives(
     tessellate_primitives_with_scale(primitives, text_system, device_pixel_ratio, 1.0)
 }
 
+/// `rect` with each edge on the nearest device pixel, halves upwards; `None`
+/// for a box thinner than a pixel, which would vanish.
+pub(crate) fn snap_box(rect: Rect, ratio_x: f32, ratio_y: f32) -> Option<Rect> {
+    let snap = |value: f32, ratio: f32| (value * ratio + 0.5).floor() / ratio;
+    let (left, top) = (snap(rect.origin.x, ratio_x), snap(rect.origin.y, ratio_y));
+    let width = snap(rect.width_end(), ratio_x) - left;
+    let height = snap(rect.height_end(), ratio_y) - top;
+    (width > 0. && height > 0.).then(|| Rect::new(Point::new(left, top), Size::new(width, height)))
+}
+
 /// Puts every stroked quad, a border or a ring, on whole device pixels as a
 /// browser does: each edge goes to the nearest one, halves upwards. Without it
 /// a 1 px border at a fractional place covers two rows of pixels, each in part.
@@ -102,19 +112,15 @@ pub(crate) fn snap_stroked_quads<'a>(
     if transform.is_some_and(|t| !t.affine.is_identity()) || !primitives.iter().any(stroked) {
         return primitives.into();
     }
-    let snap = |value: f32, ratio: f32| (value * ratio + 0.5).floor() / ratio;
     primitives
         .iter()
         .map(|primitive| match primitive {
             Primitive::Quad(quad) if quad.stroke.is_some() => {
                 let rect = quad.rect;
-                let (left, top) = (snap(rect.origin.x, ratio_x), snap(rect.origin.y, ratio_y));
-                let width = snap(rect.width_end(), ratio_x) - left;
-                let height = snap(rect.height_end(), ratio_y) - top;
-                // A box thinner than a pixel would vanish.
-                if !(width > 0. && height > 0.) {
+                let Some(snapped) = snap_box(rect, ratio_x, ratio_y) else {
                     return primitive.clone();
-                }
+                };
+                let (left, top) = (snapped.origin.x, snapped.origin.y);
                 let stroke = quad.stroke.map(|mut stroke| {
                     let inner_x = (rect.origin.x + stroke.width) * ratio_x;
                     let inner_y = (rect.origin.y + stroke.width) * ratio_y;
@@ -128,7 +134,7 @@ pub(crate) fn snap_stroked_quads<'a>(
                     stroke
                 });
                 Primitive::Quad(Quad {
-                    rect: Rect::new(Point::new(left, top), Size::new(width, height)),
+                    rect: snapped,
                     stroke,
                     ..*quad
                 })

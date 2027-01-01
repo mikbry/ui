@@ -15,6 +15,7 @@ use mikui_text::{layout_width_px, CompositeTextSystem, FontId};
 
 use crate::button_motion_tests::halfway;
 use crate::components::{halo_color, measure_label_width, BlendSpace};
+use crate::tessellation::snap_box;
 use crate::theme::button_paint_tests::chevron;
 use crate::theme::{css_neutral_fill, recipe_color, srgb_over, WgpuTheme};
 use crate::transitions::tests::preference;
@@ -239,14 +240,46 @@ fn quads(output: &WalkOutput) -> impl Iterator<Item = &Quad> {
     })
 }
 
-/// The quad whose rect is `outset` outside the badge's.
+/// The quad whose rect is `outset` outside the badge's painted box.
 fn around(output: &WalkOutput, node: NodeId, outset: f32) -> Option<Quad> {
-    let rect = place(output, node).expand(outset);
+    let rect = snap_box(place(output, node), 1., 1.).expect("a box");
+    let rect = rect.expand(outset);
     quads(output).find(|quad| quad.rect == rect).copied()
 }
 
 fn under(page: &Page) -> Color {
     seed_ambient_background(&page.theme, None)
+}
+
+#[test]
+fn the_box_of_a_badge_at_a_fractional_place_is_on_device_pixels() {
+    for ratio in [1.0_f32, 2.0] {
+        let mut page = Page::new(row(
+            ["Badge", "Secondary"].map(|label| Badge::new(label).nova())
+        ));
+        page.registry.set_device_pixel_ratio(ratio);
+        let output = page.frame(0);
+        let node = page.badges()[1];
+        let rect = place(&output, node);
+        assert!(
+            (rect.origin.x * ratio).fract() > 0.01,
+            "not fractional: {rect:?}"
+        );
+        // The default Badge has no border, so nothing else moves its fill.
+        let quad = quads(&output)
+            .find(|quad| (quad.rect.origin.x - rect.origin.x).abs() < 1.)
+            .expect("the box");
+        assert!(quad.stroke.is_none(), "{quad:?}");
+        for edge in [quad.rect.origin.x, quad.rect.width_end()] {
+            let device = edge * ratio;
+            assert!((device - device.round()).abs() < 1e-3, "{ratio}: {quad:?}");
+        }
+        assert!((quad.rect.origin.x - rect.origin.x).abs() <= 0.5 / ratio);
+        // The label keeps the layout's width.
+        let chrome = (mikui_style::badge::badge().inset(false) * 2) as f32;
+        let label = text(&output, "Secondary").rect.size.width;
+        assert!((label - (rect.size.width - chrome)).abs() < 1e-3);
+    }
 }
 
 #[test]
@@ -487,7 +520,8 @@ fn close(a: Color, b: Color) -> bool {
 
 /// The opacity under which the badge's fill and its label are painted.
 fn drawn_under(output: &WalkOutput, node: NodeId) -> [f32; 2] {
-    let (rect, mut open, mut found) = (place(output, node), vec![1.0], [0.0; 2]);
+    let rect = snap_box(place(output, node), 1., 1.).expect("a box");
+    let (mut open, mut found) = (vec![1.0], [0.0; 2]);
     for primitive in &output.scene.primitives {
         let under = *open.last().expect("the page");
         match primitive {

@@ -5,6 +5,7 @@ use mikui_runtime::{ButtonDetails, ButtonIconPosition, Direction, Node};
 use serde_json::Value;
 
 use crate::bridge::WgpuRenderCtx;
+use crate::tessellation::snap_box;
 use crate::theme::recipe_color;
 use crate::types::{
     Color, CornerRadii, FontWeight, Point, Quad, Rect, Scene, Size, Stroke, Text, TextAlign,
@@ -111,8 +112,11 @@ pub(crate) fn paint(
     let text = shown.label.unwrap_or(wanted.label);
     let radius = recipe.radius_px(ctx.theme.tokens.spacing.radius_relaxed);
     let corner_radii = CornerRadii::all(radius);
+    // A browser paints a box on whole device pixels, with or without a border.
+    let ratio = ctx.registry.device_pixel_ratio;
+    let boxed = snap_box(rect, ratio, ratio).unwrap_or(rect);
     ctx.scene.quad(Quad {
-        rect,
+        rect: boxed,
         fill,
         corner_radii,
         stroke: (border.a > 0.0).then_some(Stroke {
@@ -173,10 +177,10 @@ pub(crate) fn paint(
     }
     if shown.ring_width > 0.0 && shown.ring.a > 0.0 {
         let ring = halo_color(shown.ring, ctx.current_background, ctx.blend_space);
-        emit_halo_of(ctx.scene, rect, corner_radii, shown.ring_width, 0.0, ring);
+        emit_halo_of(ctx.scene, boxed, corner_radii, shown.ring_width, 0.0, ring);
     }
     if focus {
-        outline(ctx.scene, rect, radius, dark);
+        outline(ctx.scene, boxed, radius, dark);
     }
     if link {
         ctx.hits.push(HitTestEntry {
