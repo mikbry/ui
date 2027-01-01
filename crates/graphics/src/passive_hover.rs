@@ -83,12 +83,9 @@ impl PassiveHover {
         let around = |node: NodeId| {
             std::iter::successors(Some(found), |&id| tree.get(id)?.parent).any(|id| id == node)
         };
+        let own = self.order.get(&found);
         let over = |node: NodeId| {
-            after.contains(&node)
-                || self
-                    .order
-                    .get(&node)
-                    .is_none_or(|at| *at > self.order[&found])
+            after.contains(&node) || self.order.get(&node).is_none_or(|at| Some(at) > own)
         };
         let covered = hits.iter().any(|hit| {
             entry_local_cursor(hit, cursor).is_some() && !around(hit.node) && over(hit.node)
