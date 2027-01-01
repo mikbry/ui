@@ -940,13 +940,15 @@ Tabs page shows the six examples in all three panes. On the specimens page each 
 has one trigger with a tab stop of its own, so that the Tab key reaches it
 whether it is selected or not.
 
-`verify.mjs` compares the DOM pane with the three files on `tabs-specimens`,
-every state reached with real input, and the places of `tabs-positions.json` on
-`tabs-placed`. The canvas is not compared yet. A `Tabs` cannot be given no
-selection, so where a specimen's trigger is not selected ours selects a second
-tab, which only the DOM pane hides: on the canvas it shows and holds the tab
-stop, and the boxes of `tabs-placed` are text labels there. On `tabs-placed` a controlled `Tabs` without a value,
-or a value that no tab has, is not yet the reference's.
+`verify.mjs` compares the DOM pane and the canvas with the three files on
+`tabs-specimens`, every state reached with real input, and the places of
+`tabs-positions.json` on `tabs-placed`. On the canvas `tabs-cells.mjs` does it,
+linear and direct. One pixel of the selected trigger's shadow is named there as
+different. A `Tabs` cannot be given no selection, so where a specimen's trigger
+is not selected ours selects a second tab, which only the DOM pane hides: on the
+canvas it shows and holds the tab stop. On `tabs-placed` a controlled `Tabs`
+without a value, or a value that no tab has, takes the last tab, which is
+decided.
 
 The page `tabs-placed` holds one Tabs in a fixed place, between two stops; its
 address sets the variant, orientation, tabs, selection, disabled tabs, panels,
@@ -959,7 +961,14 @@ off its end side.
 
 `node verify-tabs-behaviour.mjs reference` prints the selection, focus, ring,
 tab stops, panels and ARIA of the reference after each step of keys, mouse and
-touch, and fails if a second run differs. The reference's `Tabs` does not hand
+touch, and fails if a second run differs. With `dom` or `canvas` it runs the
+same on ours and fails on any difference but the decided ones, which it prints:
+the last tab, as above; with activate on focus, an arrow that comes back to a
+tab pressed with the right button selects it, which the reference no longer does;
+and on the canvas alone a Button
+keeps the focus of a press on a blank place until the release, and a press on a
+panel does not focus it yet. The canvas states no `disabled`. The reference's
+`Tabs` does not hand
 `orientation` to its primitive: its vertical list takes the arrows of a
 horizontal one and has no `aria-orientation`.
 

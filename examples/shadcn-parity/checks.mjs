@@ -213,8 +213,9 @@ export const CHECKS = [
   check('slider', 39),
   check('slider-behaviour', 120, 'webgpu', 'verify-slider-behaviour.mjs', ['dom']),
   check('slider-behaviour-canvas', 120, 'webgpu', 'verify-slider-behaviour.mjs', ['canvas']),
-  // Measured on a developer machine. The canvas side is not in CI: it still differs.
-  check('tabs-behaviour', 100, 'webgpu', 'verify-tabs-behaviour.mjs', ['dom']),
+  // Measured on a developer machine.
+  check('tabs-behaviour', 105, 'webgpu', 'verify-tabs-behaviour.mjs', ['dom']),
+  check('tabs-behaviour-canvas', 120, 'webgpu', 'verify-tabs-behaviour.mjs', ['canvas']),
   check('switch', 57),
   check('spinner', 86),
 

@@ -431,9 +431,20 @@ const selecting = (read, tab) => ({
   panels: read.panels.map(panel => ({ ...panel, panel: tab })),
 });
 
+// The canvas alone, by what has the focus after a press on a blank place; the
+// rest of the state is the reference's.
+const BUTTON_HOLDS = 'a Button keeps the focus until the release';
+const NO_PANEL_PRESS = 'a press on a panel does not focus it yet';
+const CANVAS_FOCUS = [
+  ['press outside, release on a tab', '1 left press outside', 'before', BUTTON_HOLDS],
+  ['press outside, release on a tab', '2 move to tab 1', 'before', BUTTON_HOLDS],
+  ['click the panel', '1 left press panel', 'before', NO_PANEL_PRESS],
+  ['click the panel', '2 release', 'body', NO_PANEL_PRESS],
+];
+
 // What ours is expected to show. Fails when a difference that is listed here is
 // no longer one, or its case or step is gone.
-async function expected(first) {
+async function expected(first, side) {
   const given = LAST_TAB.map(name => {
     const one = CASES.find(found => found.name === name);
     assert.ok(one, `no case ${name}`);
@@ -442,20 +453,28 @@ async function expected(first) {
   const last = await run(REFERENCE, given);
   let used = 0;
   let back = 0;
+  const focus = side.canvas ? CANVAS_FOCUS : [];
+  const focused = new Set();
   const states = first.map(state => {
     let read = state.read;
+    const own = focus.find(([name, step]) => name === state.case && step === state.step);
     if (LAST_TAB.includes(state.case)) read = last[used++].read;
     else if (state.case === COMES_BACK.case && COMES_BACK.steps.includes(state.step)) {
       read = selecting(read, 1);
       back++;
+    } else if (own) {
+      read = { ...read, focus: own[2] };
+      focused.add(own);
     } else return state;
     assert.notDeepEqual(read, state.read, `${state.case} | ${state.step}: no longer differs`);
     return { ...state, read };
   });
   assert.equal(used, last.length);
   assert.equal(back, COMES_BACK.steps.length, 'a step of the right press case is missing');
+  for (const row of focus) assert.ok(focused.has(row), `${row[0]} | ${row[1]}: no such case or step`);
   console.log(`Decided differences: ${used} states of ${LAST_TAB.length} cases take the last tab (${LAST_TAB.join('; ')})`);
   console.log(`Decided differences: ${back} states of "${COMES_BACK.case}" select tab 1 (${COMES_BACK.steps.join('; ')})`);
+  for (const [name, step, found, reason] of focus) console.log(`Decided differences: "${name}" | ${step}: focus ${found}, ${reason}`);
   return states;
 }
 
@@ -471,7 +490,7 @@ try {
   const ours = side !== REFERENCE;
   const first = await run(REFERENCE);
   const second = await run(side);
-  const wanted = ours ? await expected(first) : first;
+  const wanted = ours ? await expected(first, side) : first;
   if (!ours) for (const state of first) console.log(line(state));
   if (side.unstated) console.log(`This side cannot state: ${side.unstated.join(', ')}`);
   const differing = wanted.map((state, i) => [line(state, side.unstated), second[i] && line(second[i])])
