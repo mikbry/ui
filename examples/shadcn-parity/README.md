@@ -748,8 +748,8 @@ reference takes half the text colour: no public API sets it.
 A measured component takes its style values from the pinned reference instead
 of from hand. Skeleton, Switch, Select, the choice card of a Switch or
 Checkbox and Slider are measured. Button is measured, and only the DOM is drawn
-from its generated rules. [Badge](#badge) is measured, and nothing is drawn from
-its values yet. A viewer example that uses one needs no stand-in entry, and
+from its generated rules. [Badge](#badge) is drawn from its values; the canvas
+has yet to draw the invalid look and the inherited ghost text. A viewer example that uses one needs no stand-in entry, and
 `src/viewer_stand_ins.rs` reports an example that mounts fewer switches than its
 reference does, or a native Select where its reference has a Select with a list. `Toggle` without `pressed` is the same control as `Switch`.
 [`measured/`](measured) holds one folder per design system:
@@ -992,6 +992,10 @@ What the reference does:
   near it in dark.
 - Its width is `fit-content`, which the data holds as a result of layout: the
   generated rules do not say it.
+
+By hand in `styles.css`: that width, the font family, an application's palette,
+and the rules for reduced motion and forced colours. The icons are sized by the
+badge's own rule, so `keep` holds their width and height.
 
 ### Slider
 

@@ -1,7 +1,7 @@
 {
   "page": "badge-specimens",
   "panels": true,
-  "rendered": false,
+  "rendered": true,
   "specimen": "[data-specimen-start={start}][data-specimen-end={end}]",
   "axes": {
     "start": [
@@ -35,6 +35,12 @@
       "web": "[data-slot=badge] > [data-icon=inline-start]",
       "target": {
         "tag": "svg"
+      },
+      "keep": {
+        "width": "the badge sizes every svg inside it, the bare one too",
+        "height": "the badge sizes every svg inside it, the bare one too",
+        "inline-size": "the badge sizes every svg inside it, the bare one too",
+        "block-size": "the badge sizes every svg inside it, the bare one too"
       }
     },
     "badge-size/icon-end": {
@@ -45,6 +51,12 @@
       "web": "[data-slot=badge] > [data-icon=inline-end]",
       "target": {
         "tag": "svg"
+      },
+      "keep": {
+        "width": "the badge sizes every svg inside it, the bare one too",
+        "height": "the badge sizes every svg inside it, the bare one too",
+        "inline-size": "the badge sizes every svg inside it, the bare one too",
+        "block-size": "the badge sizes every svg inside it, the bare one too"
       }
     }
   },

@@ -1,4 +1,7 @@
-use mikui_runtime::{AppTree, ButtonDetails, ButtonIconPosition, ClassParseError, NodeId};
+use mikui_runtime::{
+    view_geometry::ElementAttributes, AppTree, ButtonDetails, ButtonIconPosition, ClassParseError,
+    NodeId,
+};
 
 pub use mikui_style::badge::{BadgeColors, BadgePalette};
 use serde_json::json;
@@ -91,6 +94,7 @@ pub struct Badge {
     nova: bool,
     details: Option<Box<ButtonDetails>>,
     palette: Option<BadgePalette>,
+    invalid: bool,
     origin: crate::origin::Origin,
 }
 
@@ -106,6 +110,7 @@ impl Badge {
             nova: false,
             details: None,
             palette: None,
+            invalid: false,
         }
     }
 
@@ -164,6 +169,16 @@ impl Badge {
         self
     }
 
+    /// Mark this badge invalid: it carries `aria-invalid="true"` and, in the
+    /// DOM, takes the invalid border, and on a focused link the invalid ring.
+    /// Uses the Nova recipe, also when `invalid` is false, so that the look
+    /// does not change with it.
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.nova = true;
+        self.invalid = invalid;
+        self
+    }
+
     pub fn label(&self) -> &str {
         &self.label
     }
@@ -210,6 +225,10 @@ impl LowerToTree for Badge {
             props["palette"] = json!(palette);
         }
         let id = tree.push_custom(parent, "badge", props, class)?;
+        if self.invalid {
+            let attributes = vec![("aria-invalid", "true".into())];
+            tree.set_presentation(id, ElementAttributes(attributes));
+        }
         if self
             .details
             .as_ref()
@@ -247,6 +266,26 @@ mod tests {
         let details: ButtonDetails = serde_json::from_value(props["details"].clone()).unwrap();
         assert!(details.has_end());
         assert!(!details.has_start());
+    }
+
+    #[test]
+    fn only_an_invalid_badge_says_so_and_both_use_the_nova_recipe() {
+        let app = Mikui::new()
+            .child(Badge::new("Bad").invalid(true))
+            .child(Badge::new("Good").invalid(true).invalid(false));
+        let tree = app.tree();
+        let root = tree.get(tree.root()).unwrap();
+        let said = |index: usize| {
+            let id = root.children[index];
+            let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
+                panic!("expected a Badge")
+            };
+            assert_eq!(props["nova"], true);
+            tree.presentation::<ElementAttributes>(id)
+                .map(|attributes| attributes.0.clone())
+        };
+        assert_eq!(said(0), Some(vec![("aria-invalid", "true".to_owned())]));
+        assert_eq!(said(1), None);
     }
 
     #[test]

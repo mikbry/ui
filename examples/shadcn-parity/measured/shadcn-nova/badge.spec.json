@@ -1,7 +1,7 @@
 {
   "page": "badge-specimens",
   "panels": true,
-  "rendered": false,
+  "rendered": true,
   "specimen": "[data-specimen-variant={variant}][data-specimen-linked={linked}][data-specimen-invalid={invalid}]",
   "axes": {
     "variant": [

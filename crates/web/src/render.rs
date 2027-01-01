@@ -2991,6 +2991,9 @@ fn render_kbd(
 /// defaults (`.card`, `.text-field`, …), never per-variant color recipes.
 /// A badge has no children (same leaf shape as `mikui_graphics::components::
 /// badge`), so this never recurses.
+///
+/// A Nova badge is the exception: `styles.css` has its looks, the measured
+/// ones.
 fn render_badge(
     node: &mikui_runtime::Node,
     props: &serde_json::Value,
@@ -3043,48 +3046,31 @@ fn render_badge(
         let palette =
             serde_json::from_value::<mikui_style::badge::BadgePalette>(props["palette"].clone())
                 .ok();
-        let metrics = mikui_style::badge::badge();
-        let variant = variant_class.trim_start_matches("badge-");
-        let linked = props["href"].is_string();
         let details =
             serde_json::from_value::<mikui_runtime::ButtonDetails>(props["details"].clone())
                 .unwrap_or_default();
-        let style = el.unchecked_ref::<web_sys::HtmlElement>().style();
-        for (name, value) in [
-            ("height", metrics.height),
-            ("gap", metrics.gap),
-            ("border-width", metrics.border),
-            ("pad-start", metrics.padding_for(details.has_start())),
-            ("pad-end", metrics.padding_for(details.has_end())),
-            ("font-size", metrics.font_size),
-            ("line-height", metrics.line_height),
-            ("icon-size", metrics.icon),
-            ("focus-width", metrics.focus_width),
-            ("underline-offset", metrics.underline_offset),
-        ] {
-            style.set_property(&format!("--badge-{name}"), &format!("{value}px"))?;
-        }
-        for (scheme, dark) in [("light", false), ("dark", true)] {
-            let paint = metrics.paint(variant, dark, linked, false, palette);
-            let hover = metrics.paint(variant, dark, linked, true, palette);
-            for (name, color) in [
-                ("background", paint.fill),
-                ("foreground", paint.text),
-                ("border", paint.border),
-                ("hover-background", hover.fill),
-                ("hover-foreground", hover.text),
-                ("ring", paint.ring),
+        // The stylesheet has the looks; only a palette is the badge's own.
+        if let Some(palette) = palette {
+            el.set_attribute("data-palette", "")?;
+            let style = el.unchecked_ref::<web_sys::HtmlElement>().style();
+            for (scheme, dark, colors) in [
+                ("light", false, palette.light),
+                ("dark", true, palette.dark),
             ] {
-                recipe::set_color(&style, &format!("--badge-{scheme}-{name}"), color, dark)?;
+                for (name, rgb) in [
+                    ("background", colors.background),
+                    ("foreground", colors.foreground),
+                ] {
+                    let property = format!("--badge-{scheme}-{name}");
+                    let color = mikui_style::recipe::Color::Srgb(rgb);
+                    recipe::set_color(&style, &property, color, dark)?;
+                }
             }
-            style.set_property(
-                "--badge-hover-decoration",
-                if hover.underline { "underline" } else { "none" },
-            )?;
         }
-        add_button_adornment(document, &el, &details, Start, metrics.icon)?;
+        let icon = mikui_style::badge::badge().icon;
+        add_button_adornment(document, &el, &details, Start, icon)?;
         el.append_child(&document.create_text_node(label))?;
-        add_button_adornment(document, &el, &details, End, metrics.icon)?;
+        add_button_adornment(document, &el, &details, End, icon)?;
         return Ok(el);
     }
 

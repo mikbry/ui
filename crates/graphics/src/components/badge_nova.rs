@@ -10,7 +10,8 @@ use crate::types::{
 };
 use crate::walker::{icon, HitTestEntry};
 use mikui_style::badge::{badge, BadgePalette};
-use mikui_style::element::Underline;
+use mikui_style::element::{Inheritable, Underline};
+use mikui_style::recipe::{Color, Token};
 
 use super::{composite_over, emit_focus_ring, halo_color, BlendSpace};
 
@@ -46,12 +47,16 @@ pub(crate) fn paint(
         .and_then(|value| serde_json::from_value::<BadgePalette>(value.clone()).ok());
     let paint = recipe.paint(variant, dark, link, hover, palette);
     let fill = recipe_color(paint.fill, tokens);
-    let fill = if matches!(paint.fill, mikui_style::recipe::Color::Tint(..)) {
+    let fill = if matches!(paint.fill, Color::Tint(..)) {
         composite_over(fill, ctx.current_background, BlendSpace::SrgbDirect)
     } else {
         fill
     };
-    let text = recipe_color(paint.text, tokens);
+    // A ghost badge has no text colour of its own.
+    let text = match paint.text {
+        Inheritable::Own(color) => recipe_color(color, tokens),
+        Inheritable::Inherited => recipe_color(Color::Token(Token::Foreground), tokens),
+    };
     let border = if focus {
         tokens.primary_ring
     } else {

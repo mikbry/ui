@@ -55,7 +55,12 @@
             "x": 45.97,
             "y": 4
           },
-          "differs": [],
+          "differs": [
+            "block-size",
+            "height",
+            "inline-size",
+            "width"
+          ],
           "style": {
             "-webkit-border-horizontal-spacing": "0px",
             "-webkit-border-image": "none",
@@ -514,15 +519,11 @@
             "zoom": "1"
           },
           "target": [
-            "block-size",
             "box-sizing",
-            "height",
-            "inline-size",
             "perspective-origin",
             "pointer-events",
             "transform-origin",
-            "vertical-align",
-            "width"
+            "vertical-align"
           ]
         },
         "theme=dark,dir=ltr,state=rest,start=true,end=true": {"box":{"height":12,"width":12,"x":59.97,"y":4}},
@@ -536,7 +537,12 @@
             "x": 45.97,
             "y": 4
           },
-          "differs": [],
+          "differs": [
+            "block-size",
+            "height",
+            "inline-size",
+            "width"
+          ],
           "style": {
             "-webkit-border-horizontal-spacing": "0px",
             "-webkit-border-image": "none",
@@ -995,15 +1001,11 @@
             "zoom": "1"
           },
           "target": [
-            "block-size",
             "box-sizing",
-            "height",
-            "inline-size",
             "perspective-origin",
             "pointer-events",
             "transform-origin",
-            "vertical-align",
-            "width"
+            "vertical-align"
           ]
         },
         "theme=light,dir=ltr,state=rest,start=true,end=true": {"box":{"height":12,"width":12,"x":59.97,"y":4}},
@@ -1027,7 +1029,12 @@
             "x": 7,
             "y": 4
           },
-          "differs": [],
+          "differs": [
+            "block-size",
+            "height",
+            "inline-size",
+            "width"
+          ],
           "style": {
             "-webkit-border-horizontal-spacing": "0px",
             "-webkit-border-image": "none",
@@ -1486,15 +1493,11 @@
             "zoom": "1"
           },
           "target": [
-            "block-size",
             "box-sizing",
-            "height",
-            "inline-size",
             "perspective-origin",
             "pointer-events",
             "transform-origin",
-            "vertical-align",
-            "width"
+            "vertical-align"
           ]
         },
         "theme=dark,dir=ltr,state=rest,start=true,end=true": {},
@@ -1508,7 +1511,12 @@
             "x": 7,
             "y": 4
           },
-          "differs": [],
+          "differs": [
+            "block-size",
+            "height",
+            "inline-size",
+            "width"
+          ],
           "style": {
             "-webkit-border-horizontal-spacing": "0px",
             "-webkit-border-image": "none",
@@ -1967,15 +1975,11 @@
             "zoom": "1"
           },
           "target": [
-            "block-size",
             "box-sizing",
-            "height",
-            "inline-size",
             "perspective-origin",
             "pointer-events",
             "transform-origin",
-            "vertical-align",
-            "width"
+            "vertical-align"
           ]
         },
         "theme=light,dir=ltr,state=rest,start=true,end=true": {},

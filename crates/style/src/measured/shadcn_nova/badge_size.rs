@@ -1,7 +1,15 @@
 //! Generated from the measured badge-size of shadcn-nova; do not edit.
-//! Source: shadcn-nova/badge-size.json, sha256 a56331280a989bda1112e89b7a2b935c72a2b22da1cceebe131e9c2c753416f2
+//! Source: shadcn-nova/badge-size.json, sha256 793b236ec67a130bd7932709752e3de73ff93f06941ea2c8724f7b3765dde364
 
 use crate::element::{Edges, Radius, ScaledRadius};
+
+pub const ICON_END_WIDTH: f32 = 12.0;
+
+pub const ICON_END_HEIGHT: f32 = 12.0;
+
+pub const ICON_START_WIDTH: f32 = 12.0;
+
+pub const ICON_START_HEIGHT: f32 = 12.0;
 
 pub const ROOT_HEIGHT: f32 = 20.0;
 
