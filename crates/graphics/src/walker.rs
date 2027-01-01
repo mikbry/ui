@@ -10124,7 +10124,7 @@ fn render_button(
             };
             let icon_rect = adorn(size, icon_x);
             if details.loading == Some(position) {
-                crate::components::spinner::paint(ctx, icon_rect, text_color);
+                crate::components::spinner::paint(ctx, icon_rect, text_color, None);
             } else if let Some(icon) = icon {
                 icon::render_document(icon, ctx.scene, icon_rect, text_color);
             }

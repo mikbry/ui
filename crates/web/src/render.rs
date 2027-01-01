@@ -1195,7 +1195,7 @@ fn render_node(
         NodeKind::Custom { type_name, .. }
             if type_name == mikui_core::components::Spinner::TYPE_NAME =>
         {
-            render_spinner(node, document)?
+            render_spinner(tree, node, document)?
         }
         // "breadcrumb" also needs `owner` (not just `id`/`node`): its
         // non-current items carry a *fixed* per-item `ActionId` in
@@ -3111,25 +3111,60 @@ fn render_alert(
     Ok(el)
 }
 
-// Animate only the arc, leaving the node's own transform and accessible
-// name stable. The common ARIA pass supplies role and label from the tree.
-fn render_spinner(node: &mikui_runtime::Node, document: &Document) -> Result<Element, JsValue> {
+// Animate only what is inside the svg, leaving the node's own transform and
+// accessible name stable. The common ARIA pass supplies role and label from
+// the tree.
+fn render_spinner(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    document: &Document,
+) -> Result<Element, JsValue> {
     spinner_element(
         document,
         node.class.raw(),
         mikui_core::components::Spinner::SIZE,
+        tree.presentation::<mikui_runtime::IconDocument>(node.id),
     )
 }
 
-fn spinner_element(document: &Document, class: &str, size: f32) -> Result<Element, JsValue> {
+fn spinner_element(
+    document: &Document,
+    class: &str,
+    size: f32,
+    glyph: Option<&mikui_runtime::IconDocument>,
+) -> Result<Element, JsValue> {
     const SVG: &str = "http://www.w3.org/2000/svg";
     let icon = document.create_element_ns(Some(SVG), "svg")?;
     icon.set_attribute("class", format!("mikui-spinner {class}").trim_end())?;
     icon.set_attribute("focusable", "false")?;
-    icon.set_attribute("viewBox", "0 0 24 24")?;
     for dimension in ["width", "height"] {
         icon.set_attribute(dimension, &size.to_string())?;
     }
+    if let Some(glyph) = glyph.map(|glyph| glyph.document()) {
+        let view = glyph
+            .view_box
+            .map(|v| (v.min_x, v.min_y, v.width, v.height))
+            .or_else(|| Some((0.0, 0.0, glyph.width?, glyph.height?)));
+        let turning = document.create_element_ns(Some(SVG), "g")?;
+        icon::append_shapes(document, &turning, glyph)?;
+        // `transform-origin: center` is half the view box's size from the
+        // user space's zero, wherever the box starts. So it starts there.
+        if let Some((x, y, width, height)) = view {
+            icon.set_attribute("viewBox", &format!("0 0 {width} {height}"))?;
+            if (x, y) != (0.0, 0.0) {
+                let shapes = turning.children();
+                for shape in (0..shapes.length()).filter_map(|i| shapes.item(i)) {
+                    shape.set_attribute("transform", &format!("translate({} {})", -x, -y))?;
+                }
+            }
+        }
+        icon.append_child(&turning)?;
+        // The reference turns its whole svg. Here the svg stands still, so it
+        // must not cut the turning ink at its corners.
+        icon.set_attribute("overflow", "visible")?;
+        return Ok(icon);
+    }
+    icon.set_attribute("viewBox", "0 0 24 24")?;
     let arc = document.create_element_ns(Some(SVG), "path")?;
     arc.set_attribute("d", "M21 12a9 9 0 1 1-6.219-8.56")?;
     arc.set_attribute("fill", "none")?;
@@ -6631,7 +6666,7 @@ fn add_button_adornment(
         End => ("inline-end", &details.trailing_icon),
     };
     let adornment = if details.loading == Some(position) {
-        spinner_element(document, "", spinner)?
+        spinner_element(document, "", spinner, None)?
     } else if let Some(glyph) = glyph {
         icon::build_svg(document, size, glyph.document())?
     } else {

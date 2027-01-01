@@ -1,4 +1,4 @@
-use mikui_runtime::{AccessRole, Animation, AppTree, ClassParseError, NodeId};
+use mikui_runtime::{AccessRole, Animation, AppTree, ClassParseError, IconDocument, NodeId};
 use mikui_style::measured::shadcn_nova::spinner::{root_height, Place, ROOT_ANGLE};
 use serde_json::json;
 
@@ -12,6 +12,7 @@ pub struct Spinner {
     label: String,
     decorative: bool,
     class: String,
+    icon: Option<IconDocument>,
     origin: crate::origin::Origin,
 }
 
@@ -22,6 +23,7 @@ impl Default for Spinner {
             label: Default::default(),
             decorative: Default::default(),
             class: Default::default(),
+            icon: None,
             origin: crate::origin::Origin::caller(),
         }
     }
@@ -50,6 +52,12 @@ impl Spinner {
         self
     }
 
+    /// Turn this decorative icon in place of the arc.
+    pub fn icon(mut self, icon: impl Into<IconDocument>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
         self
@@ -75,7 +83,7 @@ impl LowerToTree for Spinner {
         if name.is_empty() {
             name = Self::DEFAULT_LABEL;
         }
-        tree.push_custom(
+        let node = tree.push_custom(
             parent,
             Self::TYPE_NAME,
             if self.decorative {
@@ -84,7 +92,11 @@ impl LowerToTree for Spinner {
                 json!({"a11y": {"role": AccessRole::Status, "name": name}})
             },
             std::mem::take(&mut self.class),
-        )
+        )?;
+        if let Some(icon) = self.icon.take() {
+            tree.set_presentation(node, icon);
+        }
+        Ok(node)
     }
 }
 
@@ -115,5 +127,22 @@ mod tests {
             assert_eq!(status.name.as_deref(), Some(expected));
             assert!(!status.focusable && status.actions.is_empty());
         }
+    }
+
+    #[test]
+    fn the_glyph_reaches_the_tree_and_changes_nothing_else() {
+        let glyph = IconDocument::new(mikui_runtime::status_document(false));
+        let app = Mikui::new()
+            .child(Spinner::new())
+            .child(Spinner::new().icon(glyph.clone()));
+        let tree = app.tree();
+        let [plain, custom] = [0, 1].map(|i| {
+            tree.get(tree.get(tree.root()).unwrap().children[i])
+                .unwrap()
+        });
+        assert_eq!(tree.presentation::<IconDocument>(plain.id), None);
+        assert_eq!(tree.presentation::<IconDocument>(custom.id), Some(&glyph));
+        assert_eq!(plain.kind, custom.kind);
+        assert_eq!(plain.class, custom.class);
     }
 }

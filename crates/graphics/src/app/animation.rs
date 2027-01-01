@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use mikui_runtime::animation::reduced_motion;
 
-use crate::components::spinner::swept_radii;
 use crate::fade::Fade;
 use crate::render::{apply_transform_primitive, transform_clip_radii, transform_clip_rect};
 use crate::tessellation::clamp_corner_radii;
@@ -16,8 +15,8 @@ const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// What a retained transform does over time.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Motion {
-    /// The Spinner's arc turns. Holds its size in units of the icon.
-    Ring(f32),
+    /// The Spinner turns. Its ink stays between these radii about the pivot.
+    Ring { inner: f32, outer: f32 },
     /// The opacity of a filled rectangle changes.
     Fade {
         rect: Rect,
@@ -116,14 +115,15 @@ impl Sweep {
 // Node transforms rotate and uniformly scale the entire swept ring.
 fn visible(
     pivot: Point,
-    unit: f32,
+    (inner, outer): (f32, f32),
     active: ActiveTransform,
     viewport: Rect,
     clips: &[(Rect, Option<CornerRadii>)],
     pixel: f32,
 ) -> bool {
     let center = active.affine.apply(pivot);
-    let (inner, outer) = swept_radii(unit * active.affine.a.hypot(active.affine.b));
+    let scale = active.affine.a.hypot(active.affine.b);
+    let (inner, outer) = (inner * scale, outer * scale);
     if outer <= 0.0 {
         return false;
     }
@@ -235,7 +235,9 @@ impl Animations {
                 .unwrap_or(ActiveTransform::IDENTITY);
             if let Primitive::PushTransform(t) = scene.primitives[slot] {
                 let seen = match motion {
-                    Motion::Ring(unit) => visible(t.pivot, unit, active, viewport, &clips, pixel),
+                    Motion::Ring { inner, outer } => {
+                        visible(t.pivot, (inner, outer), active, viewport, &clips, pixel)
+                    }
                     Motion::Fade { rect, .. } => {
                         rect_visible(rect, active, viewport, &clips, pixel)
                     }
@@ -296,7 +298,7 @@ impl Animations {
                 continue;
             };
             match motion {
-                Motion::Ring(_) => {
+                Motion::Ring { .. } => {
                     transform.rotation = rotation;
                     running |= !self.still;
                 }
@@ -321,10 +323,25 @@ impl Animations {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::spinner::swept_radii;
     use crate::{WgpuApp, WgpuRendererRegistry, WgpuTheme};
     use mikui_core::components::Spinner;
     use mikui_core::components::{Mikui, View};
     use std::f32::consts::TAU;
+
+    fn ring(unit: f32) -> Motion {
+        let (inner, outer) = swept_radii(unit);
+        Motion::Ring { inner, outer }
+    }
+
+    /// One stroke in Lucide's frame, so that a test chooses where the ink is.
+    fn glyph(d: &str) -> mikui_runtime::IconDocument {
+        mikui_svg::parse_svg(&format!(
+            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="{d}"/></svg>"#
+        ))
+        .unwrap()
+        .into()
+    }
 
     /// The generated turn after `ms`, in radians.
     fn measured(ms: u64) -> f32 {
@@ -401,7 +418,7 @@ mod tests {
         let reaches = |x, clips: &[_]| {
             visible(
                 Point::new(x, x),
-                1.0,
+                swept_radii(1.0),
                 ActiveTransform::IDENTITY,
                 viewport,
                 clips,
@@ -536,8 +553,16 @@ mod tests {
     #[test]
     fn spinner_hole_respects_individual_and_nested_rounded_corners() {
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(24.0, 24.0));
-        let reaches =
-            |center, clips: &[_]| visible(center, 2.0, ActiveTransform::IDENTITY, rect, clips, 0.0);
+        let reaches = |center, clips: &[_]| {
+            visible(
+                center,
+                swept_radii(2.0),
+                ActiveTransform::IDENTITY,
+                rect,
+                clips,
+                0.0,
+            )
+        };
         let center = rect.center();
         let circle = (rect, Some(CornerRadii::all(12.0)));
         assert!(!reaches(center, &[circle]));
@@ -604,12 +629,7 @@ mod tests {
         // of mask and stroke can bridge the gap at one physical px per unit.
         let mut spinners = Animations::default();
         for (pixel, expected) in [(1.0, true), (0.125, false)] {
-            spinners.mount(
-                vec![(slot, Motion::Ring(1.0))],
-                &mut scene,
-                pixel,
-                Instant::now(),
-            );
+            spinners.mount(vec![(slot, ring(1.0))], &mut scene, pixel, Instant::now());
             assert_eq!(spinners.deadline().is_some(), expected);
         }
     }
@@ -644,7 +664,7 @@ mod tests {
         let mut slots = Vec::new();
         let mut mark = |scene: &mut Scene, x, y| {
             let slot = scene.primitives.len();
-            slots.push((slot, Motion::Ring(0.1)));
+            slots.push((slot, ring(0.1)));
             scene.push_transform(transform(x, y));
             scene.pop_transform();
             slot
@@ -767,6 +787,160 @@ mod tests {
                 && (!(6..10).contains(&x) || !(6..10).contains(&y))));
         }
         assert_ne!(ink(&first), ink(&quarter));
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn spinner_glyph_is_painted_in_its_box_and_turns_about_the_middle() {
+        use crate::types::ActiveTransform;
+        use mikui_vector2d_wgpu::PathCommand;
+
+        let spinner = Spinner::new()
+            .class("w-6 h-6 text-muted-foreground")
+            .icon(glyph("M14 3h5"));
+        let core = Mikui::new().child(View::new().class("flex p-2").child(spinner));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let slot = app.animations.slots[0].0;
+        let rect = app
+            .layouts
+            .iter()
+            .map(|layout| layout.rect)
+            .find(|rect| rect.size == Size::new(24.0, 24.0))
+            .unwrap();
+        // The ink's ends from the middle of the box, as the transform places them.
+        let ends = |scene: &Scene| {
+            let mut stack: Vec<ActiveTransform> = Vec::new();
+            for primitive in &scene.primitives[..=slot] {
+                apply_transform_primitive(primitive, &mut stack);
+            }
+            let Primitive::VectorPath(placed) = &scene.primitives[slot + 1] else {
+                panic!("the glyph's stroke")
+            };
+            assert_eq!(
+                placed.stroke_color,
+                WgpuTheme::default().tokens.muted_foreground
+            );
+            assert!(matches!(
+                scene.primitives[slot + 2],
+                Primitive::PopTransform
+            ));
+            let [PathCommand::MoveTo(from), PathCommand::LineTo(to)] = placed.path.commands[..]
+            else {
+                panic!("one line")
+            };
+            [from, to].map(|p| {
+                let p = placed.path.transform.transform_point(p);
+                let at = stack.last().unwrap().affine.apply(Point::new(
+                    placed.origin_px[0] + p.x * placed.scale_px_per_unit,
+                    placed.origin_px[1] - p.y * placed.scale_px_per_unit,
+                ));
+                (at.x - rect.center().x, at.y - rect.center().y)
+            })
+        };
+        let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1) < 0.001;
+        let start = app.animations.anchor.unwrap();
+        let still = ends(&app.scene);
+        assert!(
+            near(still[0], (2.0, -9.0)) && near(still[1], (7.0, -9.0)),
+            "{still:?}"
+        );
+        app.animations
+            .tick(&mut app.scene, start + Duration::from_millis(125));
+        let turned = ends(&app.scene);
+        let (sin, cos) = (TAU / 8.0).sin_cos();
+        for ((x, y), at) in still.into_iter().zip(turned) {
+            assert!(
+                near(at, (x * cos - y * sin, x * sin + y * cos)),
+                "{turned:?}"
+            );
+        }
+    }
+
+    #[cfg(not(feature = "slug"))]
+    #[test]
+    fn spinner_without_the_vector_lane_keeps_the_arc() {
+        let scene = |spinner: Spinner| {
+            let core = Mikui::new().child(spinner);
+            let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+            assert!(app.update_frame());
+            assert_eq!(app.animations.slots.len(), 1);
+            format!("{:?}", app.scene.primitives)
+        };
+        assert_eq!(
+            scene(Spinner::new().icon(glyph("M14 3h5"))),
+            scene(Spinner::new())
+        );
+    }
+
+    /// The mask of `spinner_scroll_mask_inside_the_hole_suspends_until_the_stroke_returns`
+    /// lies wholly in the arc's hole.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn spinner_glyph_keeps_the_clock_when_only_its_middle_shows() {
+        use mikui_core::components::ScrollArea;
+        let core = Mikui::new().child(
+            ScrollArea::new().class("w-7 h-7").child(
+                View::new()
+                    .class("flex flex-col items-center w-6")
+                    .child(Spinner::new().class("w-12 h-12").icon(glyph("M11 12h2"))),
+            ),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let mut theme = WgpuTheme::default();
+        theme.tokens.spacing.radius_card = 14.0;
+        theme.tokens.spacing.stroke_width_hairline = 2.0;
+        app.set_theme(theme);
+        app.set_surface_size(64, 64, 1.0);
+        assert!(app.update_frame());
+        let area = app.scroll_area_ids()[0];
+        assert!(app.scroll_area_by(area, 12.0));
+        assert!(app.on_about_to_wait_tick().is_some());
+    }
+
+    #[cfg(all(feature = "gpu-tests", feature = "slug"))]
+    #[test]
+    fn spinner_gpu_glyph_turns() {
+        let backends = if cfg!(target_os = "macos") {
+            wgpu::Backends::METAL
+        } else {
+            wgpu::Backends::VULKAN
+        };
+        let gpu = crate::OffscreenRenderer::with_backends(backends, 64, 64).unwrap();
+        let core = Mikui::new().child(Spinner::new().class("w-12 h-12").icon(glyph("M12 3v5")));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(64, 64, 1.0);
+        assert!(app.update_frame());
+        // The middle of the dark pixels, from the middle of the Spinner.
+        let ink = |app: &WgpuApp| {
+            let image =
+                crate::capture_scene_rgba(&gpu, app.scene(), app.text_system.as_ref(), None)
+                    .unwrap();
+            let dark: Vec<_> = image
+                .chunks_exact(4)
+                .enumerate()
+                .filter(|(_, px)| px[0] < 128)
+                .map(|(i, _)| ((i % 64) as f32 - 23.5, (i / 64) as f32 - 23.5))
+                .collect();
+            assert!(!dark.is_empty());
+            let n = dark.len() as f32;
+            (
+                dark.iter().map(|p| p.0).sum::<f32>() / n,
+                dark.iter().map(|p| p.1).sum::<f32>() / n,
+            )
+        };
+        let start = app.animations.anchor.unwrap();
+        let still = ink(&app);
+        app.animations
+            .tick(&mut app.scene, start + Duration::from_millis(125));
+        let turned = ink(&app);
+        let (sin, cos) = (TAU / 8.0).sin_cos();
+        let expected = (still.0 * cos - still.1 * sin, still.0 * sin + still.1 * cos);
+        assert!(still.1 < -10.0, "{still:?}");
+        assert!(
+            (turned.0 - expected.0).hypot(turned.1 - expected.1) < 0.75,
+            "{turned:?} {expected:?}"
+        );
     }
 
     #[test]

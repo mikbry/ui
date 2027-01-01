@@ -9,8 +9,10 @@ use mikui_core::headless::ButtonVariant;
 use super::{viewer_icons::document, viewer_rows::Rows, viewer_rtl::localized};
 
 mod badge;
+mod custom;
 
 use badge::badge;
+use custom::custom;
 
 const ARROW_UP: &str = r#"<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>"#;
 
@@ -27,13 +29,6 @@ fn payment(title: &str, amount: &str) -> View {
 
 fn demo() -> View {
     payment("Processing payment...", "$100.00")
-}
-
-/// `Spinner` cannot replace its glyph, so this is the standard one.
-fn custom() -> View {
-    View::new()
-        .class("flex items-center gap-4")
-        .child(Spinner::new())
 }
 
 fn size() -> View {

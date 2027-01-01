@@ -2,7 +2,7 @@ use std::f32::consts::TAU;
 use std::time::Duration;
 
 use mikui_core::{components::Spinner, error::MikuiError};
-use mikui_runtime::Node;
+use mikui_runtime::{IconDocument, Node};
 use mikui_style::measured::shadcn_nova::spinner::ROOT_ANGLE;
 
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
@@ -27,7 +27,8 @@ impl WgpuRenderable for SpinnerRenderer {
         let rect = Rect::new(Point::new(ctx.content_x, ctx.cursor_y), size);
         let style = node.resolved.at_viewport(ctx.viewport_width);
         let color = crate::walker::resolve_text_color(&style, ctx.theme, ctx.current_foreground);
-        paint(ctx, rect, color);
+        let glyph = ctx.tree.presentation::<IconDocument>(node.id);
+        paint(ctx, rect, color, glyph);
         Ok(WgpuRenderOutcome::ChildrenHandled)
     }
 }
@@ -37,7 +38,15 @@ pub(crate) fn rotation(elapsed: Duration) -> f32 {
     ROOT_ANGLE.value_at(elapsed, 0.0).to_radians()
 }
 
-pub(crate) fn paint(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, color: Color) {
+/// `glyph` takes the arc's place. Without `slug` no document is painted, so the
+/// arc stays.
+pub(crate) fn paint(
+    ctx: &mut WgpuRenderCtx<'_>,
+    rect: Rect,
+    color: Color,
+    glyph: Option<&IconDocument>,
+) {
+    let glyph = glyph.filter(|_| cfg!(feature = "slug"));
     let center = rect.center();
     let unit = rect.size.width.min(rect.size.height) / 24.0;
     if unit > 0.0 && color.a > 0.0 {
@@ -45,9 +54,13 @@ pub(crate) fn paint(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, color: Color) {
         // registered under the same name owns its own motion.
         #[cfg(native_shell)]
         if let Some(slots) = ctx.registry.animation_slots.borrow_mut().as_mut() {
+            let (inner, outer) = match glyph {
+                Some(glyph) => glyph_radii(glyph, unit * 24.0),
+                None => swept_radii(unit),
+            };
             slots.push((
                 ctx.scene.primitives.len(),
-                crate::app::animation::Motion::Ring(unit),
+                crate::app::animation::Motion::Ring { inner, outer },
             ));
         }
         ctx.scene.push_transform(NodeTransform {
@@ -59,7 +72,10 @@ pub(crate) fn paint(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, color: Color) {
             scale: 1.0,
             opacity: 1.0,
         });
-        arc(ctx.scene, center, unit, color);
+        match glyph {
+            Some(glyph) => crate::walker::icon::render_document(glyph, ctx.scene, rect, color),
+            None => arc(ctx.scene, center, unit, color),
+        }
         ctx.scene.pop_transform();
     }
 }
@@ -86,6 +102,25 @@ pub(crate) fn swept_radii(unit: f32) -> (f32, f32) {
     #[cfg(not(feature = "slug"))]
     let (inner, outer) = (RADIUS, RADIUS);
     ((inner - 1.0) * unit, (outer + 1.0) * unit)
+}
+
+/// Ink may be anywhere in the glyph's square, so there is no hole. A stroke
+/// along an edge reaches past the corners; its whole width covers that.
+#[cfg(native_shell)]
+fn glyph_radii(glyph: &IconDocument, side: f32) -> (f32, f32) {
+    let document = glyph.document();
+    let extent = document
+        .view_box
+        .map(|view| view.width.max(view.height))
+        .or_else(|| Some(document.width?.max(document.height?)))
+        .filter(|extent| *extent > 0.0);
+    let scale = extent.map_or(1.0, |extent| side / extent);
+    let stroke = document
+        .shapes
+        .iter()
+        .filter_map(|shape| Some(shape.stroke.as_ref()?.0.width_px))
+        .fold(0.0, f32::max);
+    (0.0, side * std::f32::consts::FRAC_1_SQRT_2 + stroke * scale)
 }
 
 #[cfg(feature = "slug")]
