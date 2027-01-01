@@ -15,11 +15,12 @@ use mikui_text::{layout_width_px, CompositeTextSystem, FontId};
 
 use crate::button_motion_tests::halfway;
 use crate::components::{halo_color, measure_label_width, BlendSpace};
+use crate::scene::{Primitive, Quad, Text};
 use crate::tessellation::snap_box;
 use crate::theme::button_paint_tests::chevron;
 use crate::theme::{css_neutral_fill, recipe_color, srgb_over, WgpuTheme};
 use crate::transitions::tests::preference;
-use crate::types::{Color, Point, Primitive, Quad, Rect, Size, Text};
+use crate::types::{Color, Point, Rect, Size};
 use crate::walker::seed_ambient_background;
 use crate::walker::{walk_app_tree_cached, WalkCache, WalkOptions, WalkOutput, WalkStats};
 use crate::WgpuRendererRegistry;

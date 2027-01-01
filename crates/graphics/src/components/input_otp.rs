@@ -5,8 +5,9 @@
 //! gets a highlighted border when `focused` is `true` — shadcn's own
 //! `input-otp.tsx` active-slot ring.
 
+use crate::scene::{Quad, Scene, Stroke, Text};
 use crate::theme::WgpuTheme;
-use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, Text, TextStyle};
+use crate::types::{CornerRadii, Point, Rect, Size, TextStyle};
 
 /// Gap between adjacent slots, in logical pixels — also what
 /// `crate::walker::WgpuLeafMeasure::measure_custom`'s own `"input_otp"`
@@ -94,7 +95,7 @@ pub(crate) fn input_otp_in(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Primitive;
+    use crate::scene::Primitive;
 
     #[test]
     fn emits_one_quad_per_slot_and_one_text_per_filled_character() {

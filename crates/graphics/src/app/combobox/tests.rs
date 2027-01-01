@@ -155,7 +155,7 @@ fn editor_filters_wraps_confirms_once_and_restores_focus() {
         .scene
         .primitives
         .iter()
-        .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == "Nothing here")));
+        .any(|p| matches!(p, crate::scene::Primitive::Text(t) if t.content == "Nothing here")));
     f.tab();
     assert!(!f.state().model.is_open());
     assert_eq!(f.app.focused_node, Some(f.app.focus_order()[1]));
@@ -349,7 +349,7 @@ fn composing_outside_press_still_focuses_an_unrelated_field() {
 
 #[test]
 fn narrow_popup_clips_rows_and_blocks_hits_only_inside_its_bounds() {
-    use crate::{pointer::hit_entry, types::Primitive, Rect};
+    use crate::{pointer::hit_entry, scene::Primitive, Rect};
     let mut f = Fixture::new();
     f.tab();
     f.key(KeyCode::ArrowDown);
@@ -824,7 +824,7 @@ impl Screen {
                 .scene
                 .primitives
                 .iter()
-                .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == *label)));
+                .any(|p| matches!(p, crate::scene::Primitive::Text(t) if t.content == *label)));
         }
         (
             field.value.clone(),

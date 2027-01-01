@@ -333,7 +333,7 @@ fn embedded_half_resolution_shares_only_the_first_eligible_radius_per_call() {
         ..panel
     }));
     // This transformed scope falls back even though it uses the shared radius.
-    scene.push_transform(crate::types::NodeTransform {
+    scene.push_transform(crate::scene::NodeTransform {
         pivot: Point::new(1200.0, 350.0),
         rotation: 0.1,
         scale: 1.0,

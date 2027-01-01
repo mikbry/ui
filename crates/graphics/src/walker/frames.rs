@@ -23,9 +23,8 @@ use mikui_core::components::view_input::EditorProjection;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 
 use crate::components::ScrollAreaViewport;
-use crate::types::{
-    ActiveTransform, Affine2, CornerRadii, NodeTransform, Point, Primitive, Rect, Scene, Size,
-};
+use crate::scene::{ActiveTransform, NodeTransform, Primitive, Scene};
+use crate::types::{Affine2, CornerRadii, Point, Rect, Size};
 
 /// Absence or a geometry case this bounded projection cannot advertise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

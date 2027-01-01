@@ -69,7 +69,7 @@ fn render(host: &OffscreenRenderer, scene: &Scene, samples: u32) -> Vec<u8> {
         .iter()
         .filter_map(|primitive| {
             use mikui_vector::{PathPaint, PlacedVectorPath};
-            let placed = |path: &crate::types::PlacedVectorPath| PlacedVectorPath {
+            let placed = |path: &crate::scene::PlacedVectorPath| PlacedVectorPath {
                 path: (*path.path).clone(),
                 origin_px: path.origin_px,
                 scale_px_per_unit: path.scale_px_per_unit,
@@ -217,7 +217,7 @@ fn embedded(host: &OffscreenRenderer, scene: &Scene) -> Vec<u8> {
 
 #[test]
 fn toggle_gpu_scissor_rounded_mask_and_opacity_match_legacy() {
-    use crate::types::NodeTransform;
+    use crate::scene::NodeTransform;
     let host = harness();
     for rounded in [false, true] {
         let render_scene = |fallback| {

@@ -10,8 +10,9 @@ use mikui_runtime::{ButtonVariant, NodeKind};
 use mikui_text::CompositeTextSystem;
 
 use super::{walk_app_tree_cached_with_capabilities, WalkCache, WalkOptions, WalkOutput};
+use crate::scene::{Primitive, Quad};
 use crate::theme::WgpuTheme;
-use crate::types::{Color, Primitive, Quad, Size};
+use crate::types::{Color, Size};
 use crate::{BlendSpace, WgpuRendererRegistry};
 
 const MARK: &str =

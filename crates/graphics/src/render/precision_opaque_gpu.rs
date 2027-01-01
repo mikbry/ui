@@ -5,7 +5,8 @@
 use super::image::{upload_rgba8_srgb, ImageTextures};
 use super::offscreen::OffscreenRenderer;
 use super::*;
-use crate::types::{Color, ImageSource, PlacedImage, Point, Primitive, Quad, Size, Text};
+use crate::scene::{ImageSource, PlacedImage, Primitive, Quad, Text};
+use crate::types::{Color, Point, Size};
 use mikui_text::BitmapTextSystem;
 
 const W: u32 = 192;

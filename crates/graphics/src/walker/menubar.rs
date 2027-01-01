@@ -8,8 +8,9 @@ use crate::bridge::WgpuRenderCtx;
 use crate::components::{
     emit_inset_focus_ring, label, measure_label_width, menu_rows, popover_rect, MenuRow,
 };
+use crate::scene::{Quad, Scene};
 use crate::scroll::{ScrollState, WheelDelta};
-use crate::types::{rect_contains_rounded, Color, CornerRadii, Point, Quad, Rect, Scene, Size};
+use crate::types::{rect_contains_rounded, Color, CornerRadii, Point, Rect, Size};
 use crate::WgpuTheme;
 
 use super::HitTestEntry;

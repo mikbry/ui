@@ -84,9 +84,10 @@ use super::shadow::{
 };
 use super::{scene_vector_paths, vector_path_paints, INTERMEDIATE_FORMAT};
 use crate::components;
-use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
+use crate::scene::command::{build_render_commands, classify_primitive, RenderCommand};
+use crate::scene::{Scene, Shadow};
 use crate::theme::{ShadowStyle, WgpuTheme};
-use crate::types::{Color, CornerRadii, Point, Rect, Scene, Shadow, Size};
+use crate::types::{Color, CornerRadii, Point, Rect, Size};
 use mikui_wgpu::SlugAdapter;
 
 const W: u32 = 128;
@@ -219,12 +220,12 @@ fn render_real_shadowed_card(theme: &WgpuTheme, rect: Rect, clear: wgpu::Color) 
     let shadow_count = scene
         .primitives
         .iter()
-        .filter(|p| matches!(p, crate::types::Primitive::Shadow(_)))
+        .filter(|p| matches!(p, crate::scene::Primitive::Shadow(_)))
         .count();
     let path_count = scene
         .primitives
         .iter()
-        .filter(|p| matches!(p, crate::types::Primitive::VectorPath(_)))
+        .filter(|p| matches!(p, crate::scene::Primitive::VectorPath(_)))
         .count();
     assert_eq!(
         (shadow_count, path_count),

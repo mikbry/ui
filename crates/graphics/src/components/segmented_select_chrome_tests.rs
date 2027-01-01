@@ -1,7 +1,8 @@
 //! Independent pre-port Quad/Text and hit-region oracle for #281.
 use super::*;
+use crate::scene::Primitive;
 use crate::theme::WgpuTheme;
-use crate::types::{Color, Primitive};
+use crate::types::Color;
 
 fn legacy<T>(
     scene: &mut Scene,
@@ -176,7 +177,7 @@ fn segmented_chrome_preserves_selection_labels_hits_and_bitmap_bytes() {
 }
 
 #[cfg(feature = "slug")]
-fn assert_contour(path: &crate::types::PlacedVectorPath, width: f32, height: f32, radius: f32) {
+fn assert_contour(path: &crate::scene::PlacedVectorPath, width: f32, height: f32, radius: f32) {
     use mikui_vector::{PathCommand, Vec2};
     let points = [
         (radius, 0.0),

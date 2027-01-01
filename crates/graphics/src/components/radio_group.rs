@@ -15,8 +15,9 @@
 //! widget only renders whatever `selected` the caller currently holds
 //! each frame.
 
+use crate::scene::{Quad, Scene, Stroke};
 use crate::theme::RadioGroupStyle;
-use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
+use crate::types::{CornerRadii, Point, Rect, Size, TextAlign, TextStyle};
 
 use super::label;
 
@@ -139,8 +140,9 @@ pub fn radio_group(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Primitive, Size};
+    use crate::types::Size;
 
     fn scene() -> Scene {
         Scene::new(Size::new(400.0, 300.0))

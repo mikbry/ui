@@ -1,10 +1,10 @@
 //! Exact comparison of the bounded, typed snapshots retained by TriangleGeometry.
 //! Keep public scene equality and the inputs passed to tessellation unchanged.
 
-use crate::types::{
-    Backdrop, Color, CornerRadii, DisabledLayerMarker, Icon, NodeTransform, Point, Primitive, Quad,
-    Rect, Shadow, Size, Stroke, Text, TextStyle,
+use crate::scene::{
+    Backdrop, DisabledLayerMarker, Icon, NodeTransform, Primitive, Quad, Shadow, Stroke, Text,
 };
+use crate::types::{Color, CornerRadii, Point, Rect, Size, TextStyle};
 
 pub(super) trait BitmapKeyEq {
     fn bitmap_key_eq(&self, other: &Self) -> bool;

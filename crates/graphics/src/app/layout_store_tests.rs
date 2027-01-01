@@ -9,7 +9,7 @@ use mikui_text::{CompositeTextSystem, HintingMode, LayoutStore};
 use mikui_vector::{SlugBlobCache, SlugConfig};
 
 use super::*;
-use crate::types::Primitive;
+use crate::scene::Primitive;
 
 const ROWS: usize = 300;
 

@@ -10,7 +10,8 @@ mod windows {
     use std::time::{Duration, Instant};
 
     use mikui_graphics::render::{ApplicationRenderer, RenderOutcome, Renderer, SurfaceRenderer};
-    use mikui_graphics::types::{Point, Rect, Scene, Size, Text};
+    use mikui_graphics::scene::{Scene, Text};
+    use mikui_graphics::types::{Point, Rect, Size};
     use mikui_graphics::WgpuApp;
     use mikui_text::{BitmapTextSystem, TextSystem};
     use winit::application::ApplicationHandler;

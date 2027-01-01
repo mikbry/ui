@@ -13,8 +13,9 @@
 //! second call's backdrop quad dims the first dialog's panel further
 //! before its own panel paints on top.
 
+use crate::scene::{Quad, Scene};
 use crate::theme::DialogStyle;
-use crate::types::{CornerRadii, Point, Quad, Rect, Scene, TextStyle};
+use crate::types::{CornerRadii, Point, Rect, TextStyle};
 
 use super::{panel, titled_panel};
 
@@ -53,8 +54,9 @@ pub fn titled_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Point, Primitive, Size};
+    use crate::types::{Point, Size};
 
     fn viewport() -> Size {
         Size::new(800.0, 600.0)

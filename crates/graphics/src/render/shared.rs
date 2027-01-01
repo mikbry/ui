@@ -27,7 +27,7 @@ use super::{
     build_shadow_pipeline_clip_masked, build_ui_pipeline_clip_masked, create_present_sampler,
     ImageTextures,
 };
-use crate::types::ImageSource;
+use crate::scene::ImageSource;
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)

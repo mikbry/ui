@@ -2,10 +2,9 @@
 
 use mikui_runtime::ImageFit;
 
+use crate::scene::{ImageSource, Scene};
 use crate::theme::{CardStyle, TextVariant, WgpuTheme};
-use crate::types::{
-    Axis, ImageSource, Insets, Point, Rect, Scene, Size, StackCursor, StackStyle, TextAlign,
-};
+use crate::types::{Axis, Insets, Point, Rect, Size, StackCursor, StackStyle, TextAlign};
 
 use super::{card, image, label};
 

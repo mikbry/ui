@@ -15,9 +15,10 @@
 //! [`crate::transitions`].
 
 use crate::components::BlendSpace;
+use crate::scene::{Quad, Scene, Stroke};
 use crate::tessellation::map_align;
 use crate::theme::ToggleStyle;
-use crate::types::{Color, CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign};
+use crate::types::{Color, CornerRadii, Point, Rect, Size, TextAlign};
 use mikui_style::element::Radius;
 use mikui_style::measured::shadcn_nova::switch as measured;
 use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
@@ -471,8 +472,9 @@ impl ToggleStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Primitive, Size};
+    use crate::types::Size;
     use mikui_core::headless::{HeadlessComponent, KeyboardInteractable, Toggle as HeadlessToggle};
     use mikui_text::BitmapTextSystem;
 

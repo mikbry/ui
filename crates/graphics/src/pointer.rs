@@ -2291,7 +2291,7 @@ mod tests {
         let theme = crate::theme::WgpuTheme::default();
         let style = theme.radio_group();
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(160.0, 144.0));
-        let mut scene = crate::types::Scene::new(Size::new(400.0, 300.0));
+        let mut scene = crate::scene::Scene::new(Size::new(400.0, 300.0));
         let rows = crate::components::radio_group(&mut scene, rect, &["A", "B", "C"], None, &style);
 
         let row_1_midpoint_y = rows[1].origin.y + rows[1].size.height * 0.5;

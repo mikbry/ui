@@ -10,8 +10,9 @@
 //! path. Labels keep their existing placement and text lane. Without `slug`,
 //! or for unsupported geometry, the original Quad is retained.
 
+use crate::scene::{Quad, Scene, Stroke, Text};
 use crate::theme::{BadgeSize, BadgeVariant, WgpuTheme};
-use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, Text, TextStyle};
+use crate::types::{CornerRadii, Point, Rect, Size, TextStyle};
 
 #[cfg(test)]
 #[path = "badge_chrome_tests.rs"]
@@ -87,7 +88,8 @@ pub fn badge(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Primitive, Size};
+    use crate::scene::Primitive;
+    use crate::types::Size;
 
     fn scene() -> Scene {
         Scene::new(Size::new(200.0, 80.0))

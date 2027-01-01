@@ -4,10 +4,8 @@ use mikui_runtime::{Direction, Node};
 use serde_json::Value;
 
 use crate::bridge::WgpuRenderCtx;
-use crate::types::{
-    Color, CornerRadii, FontWeight, NodeTransform, Point, Quad, Rect, Size, Stroke, Text,
-    TextAlign, TextStyle,
-};
+use crate::scene::{NodeTransform, Quad, Stroke, Text};
+use crate::types::{Color, CornerRadii, FontWeight, Point, Rect, Size, TextAlign, TextStyle};
 use crate::walker::HitTestEntry;
 
 use super::button::{
@@ -213,7 +211,7 @@ pub(crate) fn trigger(ctx: &mut WgpuRenderCtx<'_>, node: &Node, props: &Value, l
 }
 
 /// Draw the shared, direction-neutral disclosure chevron.
-pub fn paint_chevron(scene: &mut crate::types::Scene, center: Point, open: bool, color: Color) {
+pub fn paint_chevron(scene: &mut crate::scene::Scene, center: Point, open: bool, color: Color) {
     for sign in [-1.0, 1.0] {
         let center = Point::new(center.x + sign * 2.0, center.y);
         let rotation = if open { sign } else { -sign } * std::f32::consts::FRAC_PI_4;

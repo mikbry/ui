@@ -11,8 +11,9 @@
 //! `1.0` the fill is flush with the track's own rect and corner radius.
 
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
+use crate::scene::{Quad, Scene, Stroke};
 use crate::theme::ProgressBarStyle;
-use crate::types::{CornerRadii, Quad, Rect, Scene, Size, Stroke};
+use crate::types::{CornerRadii, Rect, Size};
 
 use super::rounded_chrome::emit_rounded_chrome;
 
@@ -110,8 +111,9 @@ impl WgpuRenderable for ProgressRenderer {
 #[cfg(all(test, not(feature = "slug")))]
 mod tests {
     use super::*;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Point, Primitive, Size};
+    use crate::types::{Point, Size};
 
     fn scene() -> Scene {
         Scene::new(Size::new(400.0, 80.0))

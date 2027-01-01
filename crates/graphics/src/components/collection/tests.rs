@@ -1,5 +1,5 @@
 use super::*;
-use crate::types::Primitive;
+use crate::scene::Primitive;
 
 const LOCKED: CollectionCard<'static> = CollectionCard {
     label: "Unknown artifact",
@@ -108,7 +108,8 @@ fn empty_or_unavailable_grid_emits_no_primitives() {
 #[cfg(feature = "gpu-tests")]
 #[test]
 fn embedded_collection_grid_renders_image_and_texture_free_placeholder() {
-    use crate::types::{Color, ImageEncoding};
+    use crate::scene::ImageEncoding;
+    use crate::types::Color;
     use crate::{EmbeddedColorSpace, EmbeddedRenderer, OffscreenRenderer};
     use mikui_text::BitmapTextSystem;
 

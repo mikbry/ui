@@ -42,8 +42,9 @@ use super::offscreen::OffscreenRenderer;
 use super::{
     build_ui_pipeline, gui_vertices, scene_vector_paths, vector_path_paints, INTERMEDIATE_FORMAT,
 };
+use crate::scene::{Quad, Scene, Stroke};
 use crate::theme::WgpuTheme;
-use crate::types::{Color, CornerRadii, Point, Quad, Rect, Scene, Size, Stroke};
+use crate::types::{Color, CornerRadii, Point, Rect, Size};
 
 const W: u32 = 32;
 const H: u32 = 32;

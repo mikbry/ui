@@ -5,7 +5,7 @@
 
 use mikui_core::components::{Field, InputOtp, Mikui, TextField, View, ViewUpdate};
 use mikui_graphics::{
-    types::Primitive, BlendSpace, Scene, WalkOptions, WgpuRendererRegistry, WgpuTheme,
+    scene::Primitive, BlendSpace, Scene, WalkOptions, WgpuRendererRegistry, WgpuTheme,
 };
 use mikui_runtime::{reconcile::reconcile, tree::Retired, AppTree, NodeKind};
 use std::collections::HashMap;

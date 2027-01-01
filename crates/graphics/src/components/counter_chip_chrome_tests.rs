@@ -1,9 +1,10 @@
 //! Pre-port scene oracle for CounterChip's chrome, payload, and placement (#281).
 use super::*;
-use crate::theme::WgpuTheme;
 #[cfg(feature = "slug")]
-use crate::types::Primitive;
-use crate::types::{Color, Insets, Text};
+use crate::scene::Primitive;
+use crate::scene::Text;
+use crate::theme::WgpuTheme;
+use crate::types::{Color, Insets};
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect::new(Point::new(x, y), Size::new(width, height))

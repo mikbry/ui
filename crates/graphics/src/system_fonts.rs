@@ -228,10 +228,8 @@ mod tests {
     use mikui_text::{LayoutSpec, TextRenderClass};
     use mikui_vector::{SlugBlobCache, SlugConfig};
 
-    use crate::types::{
-        Color, FontFaceId, FontWeight, ImageSource, Point, Primitive, Rect, Size, Text, TextAlign,
-        TextStyle,
-    };
+    use crate::scene::{ImageSource, Primitive, Text};
+    use crate::types::{Color, FontFaceId, FontWeight, Point, Rect, Size, TextAlign, TextStyle};
     use crate::{Scene, WgpuApp};
 
     fn app() -> WgpuApp {

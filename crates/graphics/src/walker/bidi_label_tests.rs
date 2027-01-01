@@ -37,7 +37,7 @@ fn dialog(
     before: &'static str,
     label: &'static str,
     after: &'static str,
-) -> (crate::Scene, Vec<crate::types::Quad>) {
+) -> (crate::Scene, Vec<crate::scene::Quad>) {
     let (text_system, lato) = system();
     let mut core = CoreMikui::new().child(
         AlertDialog::new("Delete chat")

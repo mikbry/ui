@@ -1,8 +1,9 @@
 //! Generic shadcn-aligned `Breadcrumb` atom (#582) — a trail of items with
 //! the last one styled as the current page, separated by `/`.
 
+use crate::scene::{Scene, Text};
 use crate::theme::WgpuTheme;
-use crate::types::{Point, Rect, Scene, Size, Text, TextStyle};
+use crate::types::{Point, Rect, Size, TextStyle};
 
 const SEPARATOR_GAP_PX: f32 = 8.0;
 
@@ -74,7 +75,7 @@ pub fn breadcrumb(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Primitive;
+    use crate::scene::Primitive;
 
     fn flat_width(s: &str) -> f32 {
         s.len() as f32 * 8.0

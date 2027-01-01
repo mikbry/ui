@@ -9,8 +9,9 @@ use mikui_style::measured::shadcn_nova::skeleton::{ROOT_OPACITY, ROOT_SURFACE};
 
 use crate::bridge::WgpuRenderCtx;
 use crate::fade::Fade;
+use crate::scene::{NodeTransform, Quad, Scene};
 use crate::theme::WgpuTheme;
-use crate::types::{CornerRadii, NodeTransform, Quad, Rect, Scene};
+use crate::types::{CornerRadii, Rect};
 
 /// Emit the still placeholder into `scene` at `rect`.
 pub fn skeleton(scene: &mut Scene, rect: Rect, theme: &WgpuTheme) {
@@ -58,7 +59,7 @@ pub(crate) fn paint(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, radius: Option<f32>
         opacity,
     });
     skeleton(ctx.scene, rect, ctx.theme);
-    if let (Some(radius), Some(crate::types::Primitive::Quad(quad))) =
+    if let (Some(radius), Some(crate::scene::Primitive::Quad(quad))) =
         (radius, ctx.scene.primitives.last_mut())
     {
         quad.corner_radii = CornerRadii::all(radius);
@@ -69,7 +70,8 @@ pub(crate) fn paint(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, radius: Option<f32>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Point, Primitive, Size};
+    use crate::scene::Primitive;
+    use crate::types::{Point, Size};
 
     #[test]
     fn emits_exactly_one_filled_quad() {

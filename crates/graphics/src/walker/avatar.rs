@@ -2,7 +2,8 @@
 use mikui_runtime::{AppTree, Node, NodeKind};
 
 use super::{layout_rect_to_wgpu, render_image, NodeLayout, WalkLayout, WgpuRenderCtx};
-use crate::types::{CornerRadii, NodeTransform, Point, Quad, Rect, Size, Stroke, Text, TextAlign};
+use crate::scene::{NodeTransform, Quad, Stroke, Text};
+use crate::types::{CornerRadii, Point, Rect, Size, TextAlign};
 
 pub(super) fn is_avatar(node: &Node) -> bool {
     has_class(node, "avatar-shaped")

@@ -230,7 +230,7 @@ fn render_vector(rect: Rect, style: &CardStyle) -> Vec<u8> {
 fn render_vector_with_transform(
     rect: Rect,
     style: &CardStyle,
-    transform: Option<&crate::types::ActiveTransform>,
+    transform: Option<&crate::scene::ActiveTransform>,
 ) -> Vec<u8> {
     let mut scene = Scene::new(Size::new(W as f32, H as f32));
     components::card(&mut scene, rect, *style);
@@ -276,7 +276,7 @@ fn render_vector_with_transform(
 /// fill would otherwise sit), must read back as the clear color.
 #[test]
 fn card_set_scale_zero_renders_as_pure_background() {
-    let node = crate::types::ActiveTransform {
+    let node = crate::scene::ActiveTransform {
         affine: crate::types::Affine2::around_pivot(test_rect().center(), 0.0, 0.0),
         opacity: 1.0,
     };
@@ -311,7 +311,7 @@ fn card_rotated_90_degrees_moves_its_footprint() {
         ..test_style()
     };
     let unrotated = render_vector_with_transform(rect, &style, None);
-    let node = crate::types::ActiveTransform {
+    let node = crate::scene::ActiveTransform {
         affine: crate::types::Affine2::around_pivot(
             rect.center(),
             std::f32::consts::FRAC_PI_2,

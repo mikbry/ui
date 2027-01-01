@@ -1,7 +1,8 @@
 //! Independent pre-port panel/shadow/title/dialog oracle in both lanes.
 use super::*;
+use crate::scene::{Stroke, Text};
 use crate::theme::{DialogStyle, ShadowStyle, WgpuTheme};
-use crate::types::{Insets, Stroke, Text};
+use crate::types::Insets;
 
 fn scene() -> Scene {
     Scene::new(Size::new(64.0, 64.0))

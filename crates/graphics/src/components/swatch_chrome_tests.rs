@@ -1,6 +1,7 @@
 //! Independent pre-port quad oracle, shared by bitmap and Slug checks.
 use super::*;
-use crate::types::{Point, Primitive, Size};
+use crate::scene::Primitive;
+use crate::types::{Point, Size};
 
 fn rect() -> Rect {
     Rect::new(Point::new(8.25, 16.25), Size::new(48.0, 32.0))

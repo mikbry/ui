@@ -1,5 +1,6 @@
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
-use crate::types::{Color, CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, Text, TextAlign};
+use crate::scene::{Quad, Scene, Stroke, Text};
+use crate::types::{Color, CornerRadii, Point, Rect, Size, TextAlign};
 use crate::walker::HitTestEntry;
 use mikui_core::components::chart::model;
 use mikui_core::headless::ChartKind;
@@ -240,7 +241,7 @@ fn curve(scene: &mut Scene, plot: Rect, points: &[Point], color: Color, baseline
             Bounds::new(Vec2::ZERO, Vec2::new(plot.size.width, plot.size.height)),
         )
     };
-    let line = crate::types::PlacedVectorPath {
+    let line = crate::scene::PlacedVectorPath {
         path: path(commands.clone()).into(),
         origin_px: [plot.origin.x, plot.height_end()],
         scale_px_per_unit: 1.,
@@ -253,7 +254,7 @@ fn curve(scene: &mut Scene, plot: Rect, points: &[Point], color: Color, baseline
             commands.push(PathCommand::LineTo(local(Point::new(p.x, zero))));
         }
         commands.push(PathCommand::Close);
-        scene.vector_path(crate::types::PlacedVectorPath {
+        scene.vector_path(crate::scene::PlacedVectorPath {
             path: path(commands).into(),
             stroke: None,
             fill_color: Some(color.multiply_alpha(0.4)),
@@ -265,7 +266,7 @@ fn curve(scene: &mut Scene, plot: Rect, points: &[Point], color: Color, baseline
 
 #[cfg(not(feature = "slug"))]
 fn curve(scene: &mut Scene, _plot: Rect, points: &[Point], color: Color, baseline: Option<f32>) {
-    use crate::types::NodeTransform;
+    use crate::scene::NodeTransform;
     for pair in points.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         let (dx, dy) = (b.x - a.x, b.y - a.y);

@@ -91,7 +91,9 @@ pub use shared::ApplicationRenderer;
 use shared::{ApplicationGpu, SharedImageTextures};
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
+use crate::scene::command::{build_render_commands, classify_primitive, RenderCommand};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::scene::Backdrop;
 #[cfg(feature = "slug")]
 use crate::scene_rules::MIN_VISIBLE_SCALE_PX_PER_UNIT;
 use crate::scene_rules::{
@@ -100,10 +102,10 @@ use crate::scene_rules::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tessellation::{snap_stroked_quads, tessellate_primitives_with_scale};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::types::Affine2;
 use crate::types::QuadAA;
 use crate::types::Rect;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::types::{Affine2, Backdrop};
 use crate::CornerRadii;
 use crate::GuiTriangle;
 #[cfg(not(target_arch = "wasm32"))]
@@ -153,7 +155,7 @@ pub(crate) type ClipBox = (u32, u32, u32, u32);
 /// #504 sixth follow-up review, fourth round: resolved at *push* time now
 /// (not deferred to draw time the way the previous round's `ClipEdges`
 /// was) — see [`apply_clip_primitive`]'s own doc for the three-rule model
-/// this backs: containment (plain [`crate::types::Primitive::PushClip`])
+/// this backs: containment (plain [`crate::scene::Primitive::PushClip`])
 /// rounds each clip's own box independently, then intersects the result
 /// with its ancestor's *already-physical* box as plain `f32::max`/`min`
 /// on these edges — never by comparing or inheriting a rounding mode
@@ -423,13 +425,13 @@ mod clip_mask_tests {
 /// whatever was active before the matching push, mirroring `clip_stack`'s
 /// own balance.
 pub(crate) fn apply_clip_mask_primitive(
-    primitive: &crate::types::Primitive,
+    primitive: &crate::scene::Primitive,
     mask_stack: &mut Vec<ClipMask>,
-    transform: Option<&crate::types::ActiveTransform>,
+    transform: Option<&crate::scene::ActiveTransform>,
 ) {
     let ancestor_mask = || mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
     match primitive {
-        crate::types::Primitive::PushClipRounded(rect, radii) => {
+        crate::scene::Primitive::PushClipRounded(rect, radii) => {
             let screen_rect = transform_clip_rect(*rect, transform);
             let radii = transform_clip_radii(*radii, transform);
             let center = [
@@ -451,10 +453,10 @@ pub(crate) fn apply_clip_mask_primitive(
             entries.push(entry);
             mask_stack.push(std::sync::Arc::new(entries));
         }
-        crate::types::Primitive::PushClip(_) | crate::types::Primitive::PushSelectionPass(_, _) => {
+        crate::scene::Primitive::PushClip(_) | crate::scene::Primitive::PushSelectionPass(_, _) => {
             mask_stack.push(ancestor_mask());
         }
-        crate::types::Primitive::PopClip => {
+        crate::scene::Primitive::PopClip => {
             mask_stack.pop();
         }
         _ => unreachable!(
@@ -529,7 +531,7 @@ enum LaneDraw {
         mask_bind_group: wgpu::BindGroup,
     },
     /// Open an offscreen-layer-compositing scope (#533): see
-    /// [`crate::types::Primitive::PushLayer`]. Like `Backdrop`, not a
+    /// [`crate::scene::Primitive::PushLayer`]. Like `Backdrop`, not a
     /// prepared GPU resource — the layer's own children are ordinary
     /// `Triangles`/`Image`/`Shadow`/`Slug` entries drawn (at build time)
     /// like any other, and [`Renderer::render`]'s own dispatch loop
@@ -537,7 +539,7 @@ enum LaneDraw {
     /// marker's matching `PopLayer`.
     PushLayer(Rect, f32, ActiveClip),
     /// Close the most recently opened `PushLayer` scope and composite the
-    /// scratch layer back. See [`crate::types::Primitive::PopLayer`].
+    /// scratch layer back. See [`crate::scene::Primitive::PopLayer`].
     PopLayer,
     /// Dim and blur the frame so far. Like `Backdrop`, drawn by the dispatch
     /// loop between pass segments.
@@ -2132,10 +2134,10 @@ impl NativeFrame {
         #[cfg(feature = "slug")]
         drop(text_cull);
         #[cfg(feature = "slug")]
-        let primitives: &[crate::types::Primitive] =
+        let primitives: &[crate::scene::Primitive] =
             expanded_primitives.as_deref().unwrap_or(&scene.primitives);
         #[cfg(not(feature = "slug"))]
-        let primitives: &[crate::types::Primitive] = &scene.primitives;
+        let primitives: &[crate::scene::Primitive] = &scene.primitives;
 
         let mut encoder = self
             .device
@@ -2172,7 +2174,7 @@ impl NativeFrame {
         let make_triangles = |range: Range<usize>,
                               clip: ActiveClip,
                               mask: ClipMask,
-                              transform: Option<crate::types::ActiveTransform>|
+                              transform: Option<crate::scene::ActiveTransform>|
          -> Option<LaneDraw> {
             let node_scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
             let snapped = snap_stroked_quads(
@@ -2229,7 +2231,7 @@ impl NativeFrame {
         // own doc for the three-rule model), narrowed by
         // `Primitive::PushClip`/`PushSelectionPass` and widened back by
         // `Primitive::PopClip` as the `Clip` lane's markers are visited
-        // below — see `render_command::RenderLane::Clip`. A `Clip` command
+        // below — see `scene::command::RenderLane::Clip`. A `Clip` command
         // never coalesces with an adjacent drawable lane (see
         // `build_render_commands`'s lane-change invariant), so every
         // primitive accumulated into `pending_triangles` between two
@@ -2248,13 +2250,13 @@ impl NativeFrame {
         // `ActiveTransform` in effect after a `Primitive::PushTransform`
         // (see `apply_transform_primitive`/`ActiveTransform::compose_local`),
         // popped back by `Primitive::PopTransform` as the `Transform` lane's
-        // markers are visited below — see `render_command::RenderLane::Transform`.
+        // markers are visited below — see `scene::command::RenderLane::Transform`.
         // Same per-range timing guarantee `clip_stack` has, for the same
         // reason: a `Transform` command never coalesces with an adjacent
         // drawable lane, so every primitive accumulated into
         // `pending_triangles` between two flushes was pushed under exactly
         // the transform in effect when the run opened.
-        let mut transform_stack: Vec<crate::types::ActiveTransform> = Vec::new();
+        let mut transform_stack: Vec<crate::scene::ActiveTransform> = Vec::new();
         for command in &commands {
             let range = command.primitives();
             match command {
@@ -2434,10 +2436,10 @@ impl NativeFrame {
                     let active_transform = transform_stack.last();
                     for primitive in &primitives[range] {
                         let (backdrop, shadow, transform, coverage_scale_y) = match primitive {
-                            crate::types::Primitive::Backdrop(backdrop) => {
+                            crate::scene::Primitive::Backdrop(backdrop) => {
                                 (backdrop, None, None, None)
                             }
-                            crate::types::Primitive::BackdropWithShadow { backdrop, shadow } => {
+                            crate::scene::Primitive::BackdropWithShadow { backdrop, shadow } => {
                                 let vertices = shadow_vertices(
                                     shadow,
                                     scene.viewport.width,
@@ -2483,7 +2485,7 @@ impl NativeFrame {
                         ));
                     }
                     for primitive in &primitives[range] {
-                        let crate::types::Primitive::Scrim(scrim) = primitive else {
+                        let crate::scene::Primitive::Scrim(scrim) = primitive else {
                             continue;
                         };
                         lane_draws.push(LaneDraw::Scrim(ScrimDraw {
@@ -2507,7 +2509,7 @@ impl NativeFrame {
                         ));
                     }
                     for primitive in &primitives[range] {
-                        let crate::types::Primitive::Image(placed) = primitive else {
+                        let crate::scene::Primitive::Image(placed) = primitive else {
                             continue;
                         };
                         let Some(bind_group) =
@@ -2588,7 +2590,7 @@ impl NativeFrame {
                     }
                     for primitive in &primitives[range] {
                         match primitive {
-                            crate::types::Primitive::PushLayer(marker) => {
+                            crate::scene::Primitive::PushLayer(marker) => {
                                 // #533 review P1: see `transform_layer_rect`'s
                                 // own doc for why this must consult
                                 // `transform_stack`, not use `marker.rect`
@@ -2601,7 +2603,7 @@ impl NativeFrame {
                                     clip_stack.last().copied(),
                                 ));
                             }
-                            crate::types::Primitive::PopLayer => {
+                            crate::scene::Primitive::PopLayer => {
                                 lane_draws.push(LaneDraw::PopLayer);
                             }
                             _ => unreachable!(
@@ -3129,7 +3131,7 @@ fn outward_box(rect: Rect, dpr_x: f32, dpr_y: f32) -> PhysEdges {
 
 /// Rule 2: snap a `TextField` selection's four logical edges to physical
 /// pixels once, via [`snap_to_pixel_center`] — returns `(sL, sR, sT,
-/// sB)`. Every one of the five [`crate::types::SelectionPass`] variants
+/// sB)`. Every one of the five [`crate::scene::SelectionPass`] variants
 /// ([`selection_pass_box`]) derives its own box from these same four
 /// numbers, so passes can never disagree with each other (or with the
 /// highlight's own background fill, drawn from the same `highlight` rect
@@ -3155,11 +3157,11 @@ fn snap_highlight(highlight: Rect, dpr_x: f32, dpr_y: f32) -> (f32, f32, f32, f3
 /// disjoint and their union is exactly `ancestor`, with no overlap, no
 /// gap, and no tie to break.
 fn selection_pass_box(
-    pass: crate::types::SelectionPass,
+    pass: crate::scene::SelectionPass,
     ancestor: PhysEdges,
     (sl, sr, st, sb): (f32, f32, f32, f32),
 ) -> PhysEdges {
-    use crate::types::SelectionPass;
+    use crate::scene::SelectionPass;
     let own = match pass {
         SelectionPass::PlainLeft => PhysEdges { x1: sl, ..ancestor },
         SelectionPass::PlainRight => PhysEdges { x0: sr, ..ancestor },
@@ -3246,7 +3248,7 @@ pub(crate) fn scissor_rect_px(
 /// one mechanism:
 ///
 /// - **Containment** (a `TextField`/`ScrollArea` nested inside another
-///   `ScrollArea`'s clip): [`crate::types::Primitive::PushClip`] first
+///   `ScrollArea`'s clip): [`crate::scene::Primitive::PushClip`] first
 ///   intersects its own *logical* edges against its ancestor's own
 ///   accumulated logical edges ([`LogicalEdges::intersect`], fifth
 ///   round — see that type's own doc for why this has to happen *before*
@@ -3264,7 +3266,7 @@ pub(crate) fn scissor_rect_px(
 ///   which is what let the previous round's selected pass disagree with
 ///   its own highlight's actual pixel-center boundary.
 /// - **Passes** ([`selection_pass_box`], Rule 3): each of a `TextField`'s
-///   five [`crate::types::Primitive::PushSelectionPass`] passes builds
+///   five [`crate::scene::Primitive::PushSelectionPass`] passes builds
 ///   its own box directly from the ancestor's own resolved edges and the
 ///   shared snapped boundaries — disjoint and ancestor-covering by
 ///   interval construction, not by comparing roundings. Unlike
@@ -3297,14 +3299,14 @@ pub(crate) fn scissor_rect_px(
 /// either way.
 #[allow(clippy::too_many_arguments)] // every argument is load-bearing, borrowed caller state — same escape hatch `draw_images` and `EmbeddedRenderer::render_into` already use.
 pub(crate) fn apply_clip_primitive(
-    primitive: &crate::types::Primitive,
+    primitive: &crate::scene::Primitive,
     clip_stack: &mut Vec<PhysEdges>,
     clip_logical_stack: &mut Vec<LogicalEdges>,
     device_pixel_ratio_x: f32,
     device_pixel_ratio_y: f32,
     target_width: u32,
     target_height: u32,
-    transform: Option<&crate::types::ActiveTransform>,
+    transform: Option<&crate::scene::ActiveTransform>,
 ) {
     let ancestor_physical = || {
         clip_stack
@@ -3326,8 +3328,8 @@ pub(crate) fn apply_clip_primitive(
         // [`apply_clip_mask_primitive`] maintains alongside this one; see
         // its own doc for why the two are split rather than folded into
         // one function).
-        crate::types::Primitive::PushClip(rect)
-        | crate::types::Primitive::PushClipRounded(rect, _) => {
+        crate::scene::Primitive::PushClip(rect)
+        | crate::scene::Primitive::PushClipRounded(rect, _) => {
             let rect = transform_clip_rect(*rect, transform);
             let narrowed_logical = ancestor_logical().intersect(LogicalEdges::from_rect(rect));
             let physical = if narrowed_logical.is_empty() {
@@ -3339,13 +3341,13 @@ pub(crate) fn apply_clip_primitive(
             clip_stack.push(physical);
             clip_logical_stack.push(narrowed_logical);
         }
-        crate::types::Primitive::PushSelectionPass(highlight, pass) => {
+        crate::scene::Primitive::PushSelectionPass(highlight, pass) => {
             let highlight = transform_clip_rect(*highlight, transform);
             let snapped = snap_highlight(highlight, device_pixel_ratio_x, device_pixel_ratio_y);
             clip_stack.push(selection_pass_box(*pass, ancestor_physical(), snapped));
             clip_logical_stack.push(ancestor_logical());
         }
-        crate::types::Primitive::PopClip => {
+        crate::scene::Primitive::PopClip => {
             clip_stack.pop();
             clip_logical_stack.pop();
         }
@@ -3423,7 +3425,7 @@ pub(crate) fn resolved_scissor(
 /// `Some` applies [`Affine2::transform_rect_bounds`] — exact under a pure
 /// scale, the documented axis-aligned-bounding-box fallback under
 /// rotation (a GPU scissor can never itself be rotated).
-fn transform_layer_rect(rect: Rect, transform: Option<&crate::types::ActiveTransform>) -> Rect {
+fn transform_layer_rect(rect: Rect, transform: Option<&crate::scene::ActiveTransform>) -> Rect {
     transform_clip_rect(rect, transform)
 }
 
@@ -3575,7 +3577,7 @@ fn cull_offscreen_layers_and_backdrops(
 ///
 /// `transform` (#267 review follow-up) is the active transform in effect for
 /// this primitive range — `None` for an untransformed caller, equivalent to
-/// [`crate::types::ActiveTransform::IDENTITY`]. Opacity is a plain CPU-side
+/// [`crate::scene::ActiveTransform::IDENTITY`]. Opacity is a plain CPU-side
 /// alpha multiply on a color this function already computes. Rotation and
 /// uniform scale are applied by reaching into [`PlacedSlugGlyph::rotation`]/
 /// `origin_px`/`scale_px_per_unit` — the *only* knobs the adapter exposes for
@@ -3590,11 +3592,11 @@ fn cull_offscreen_layers_and_backdrops(
 #[cfg(feature = "slug")]
 fn scene_slug_glyphs(
     primitives: &[crate::Primitive],
-    transform: Option<&crate::types::ActiveTransform>,
+    transform: Option<&crate::scene::ActiveTransform>,
 ) -> Vec<PlacedSlugGlyph> {
     let transform = transform
         .copied()
-        .unwrap_or(crate::types::ActiveTransform::IDENTITY);
+        .unwrap_or(crate::scene::ActiveTransform::IDENTITY);
     let opacity = transform.opacity;
     // `transform.affine` is always a similarity (uniform scale + rotation,
     // never skew) — see `Affine2::around_pivot`/`compose`'s own docs — so
@@ -3657,7 +3659,7 @@ fn scene_slug_glyphs(
 
 #[cfg(feature = "slug")]
 type VectorPathDraw<'a> = (
-    &'a crate::types::PlacedVectorPath,
+    &'a crate::scene::PlacedVectorPath,
     Option<(&'a mikui_vector::VectorPath, crate::types::Color)>,
 );
 
@@ -3679,7 +3681,7 @@ fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<VectorPathDraw<'_>
         .collect()
 }
 
-/// Lower scene-level [`crate::types::PlacedVectorPath`]s to the adapter's
+/// Lower scene-level [`crate::scene::PlacedVectorPath`]s to the adapter's
 /// ordered [`PathPaint`] list (#139), preserving scene order: each
 /// primitive's fill (if any) is pushed before its own stroke (if any), so a
 /// primitive's stroke never paints over a *later* primitive's fill when
@@ -3702,18 +3704,18 @@ fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<VectorPathDraw<'_>
 ///
 /// `transform` (#267 review follow-up) is the active transform in effect for
 /// this primitive range — `None` for an untransformed caller, equivalent to
-/// [`crate::types::ActiveTransform::IDENTITY`]. Ordinary paths scale each
+/// [`crate::scene::ActiveTransform::IDENTITY`]. Ordinary paths scale each
 /// paint's alpha here. A bordered fill carries opacity to the shader for
 /// application after compositing the two paints. The node's similarity
 /// transform applies to placement after the authored path transform.
 #[cfg(feature = "slug")]
 fn vector_path_paints(
     paths: &[VectorPathDraw<'_>],
-    transform: Option<&crate::types::ActiveTransform>,
+    transform: Option<&crate::scene::ActiveTransform>,
 ) -> (Vec<PathPaint>, f32) {
     let transform = transform
         .copied()
-        .unwrap_or(crate::types::ActiveTransform::IDENTITY);
+        .unwrap_or(crate::scene::ActiveTransform::IDENTITY);
     let opacity = transform.opacity;
     // Same similarity decomposition as `scene_slug_glyphs` — exact, not an
     // approximation, since `transform.affine` is never a skew.
@@ -4719,7 +4721,7 @@ pub(crate) fn gui_vertices(
     triangles: &[GuiTriangle],
     width: f32,
     height: f32,
-    transform: Option<&crate::types::ActiveTransform>,
+    transform: Option<&crate::scene::ActiveTransform>,
 ) -> Vec<Vertex> {
     let width = width.max(1.0);
     let height = height.max(1.0);
@@ -4874,7 +4876,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn layer_validation_rejects_both_backdrops_after_same_length_edits() {
-        use crate::types::{Color, Point, Primitive, Quad, Shadow, Size};
+        use crate::scene::{Primitive, Quad, Shadow};
+        use crate::types::{Color, Point, Size};
 
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
         let corner_radii = CornerRadii::all(2.0);
@@ -5022,7 +5025,7 @@ mod tests {
             rotation: 0.0,
         };
         let prims = vec![crate::Primitive::SlugGlyph(glyph)];
-        let half_opacity = crate::types::ActiveTransform {
+        let half_opacity = crate::scene::ActiveTransform {
             affine: crate::types::Affine2::IDENTITY,
             opacity: 0.5,
         };
@@ -5166,7 +5169,7 @@ mod tests {
             stroke_color: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
             ..test_vector_path(1.0)
         };
-        let half_opacity = crate::types::ActiveTransform {
+        let half_opacity = crate::scene::ActiveTransform {
             affine: crate::types::Affine2::IDENTITY,
             opacity: 0.5,
         };
@@ -5236,7 +5239,7 @@ mod tests {
         let mut placed = placed;
         std::sync::Arc::make_mut(&mut placed.path).transform = path_transform;
 
-        let node = crate::types::ActiveTransform {
+        let node = crate::scene::ActiveTransform {
             affine: crate::types::Affine2::around_pivot(
                 crate::types::Point::new(100.0, 50.0),
                 std::f32::consts::FRAC_PI_2,
@@ -5292,7 +5295,7 @@ mod tests {
         // the card's vector fill/border actually disappear, not stay fully
         // visible while only its shadow/bitmap children collapse.
         let placed = test_vector_path(1.0);
-        let collapsed = crate::types::ActiveTransform {
+        let collapsed = crate::scene::ActiveTransform {
             affine: crate::types::Affine2::around_pivot(
                 crate::types::Point::new(0.0, 0.0),
                 0.0,
@@ -5343,7 +5346,7 @@ mod tests {
             rotation: 0.0,
         };
         let prims = vec![crate::Primitive::SlugGlyph(glyph.clone())];
-        let node = crate::types::ActiveTransform {
+        let node = crate::scene::ActiveTransform {
             affine: crate::types::Affine2::around_pivot(
                 crate::types::Point::new(100.0, 50.0),
                 std::f32::consts::FRAC_PI_2,
@@ -5426,7 +5429,7 @@ mod tests {
             rotation: 0.0,
         };
         let prims = vec![crate::Primitive::SlugGlyph(glyph)];
-        let collapsed = crate::types::ActiveTransform {
+        let collapsed = crate::scene::ActiveTransform {
             affine: crate::types::Affine2::around_pivot(
                 crate::types::Point::new(0.0, 0.0),
                 0.0,
@@ -5829,7 +5832,7 @@ mod tests {
             ],
             crate::Color::rgba(1.0, 0.0, 0.0, 1.0),
         );
-        let transform = crate::types::ActiveTransform {
+        let transform = crate::scene::ActiveTransform {
             affine: crate::types::Affine2::around_pivot(
                 crate::Point::new(5.0, 5.0),
                 std::f32::consts::FRAC_PI_2,
@@ -5872,7 +5875,7 @@ mod tests {
             opacity: 1.0,
         };
         let without = gui_vertices(&[triangle], 100.0, 100.0, None);
-        let transform = crate::types::ActiveTransform {
+        let transform = crate::scene::ActiveTransform {
             affine: crate::types::Affine2::around_pivot(
                 crate::Point::new(5.0, 5.0),
                 std::f32::consts::FRAC_PI_2,
@@ -5910,7 +5913,7 @@ mod tests {
         // under a pure scale `transform_rect_bounds` is exact, not an
         // approximation (see its own doc), so this is an exact assertion,
         // not a tolerance check.
-        let transform = crate::types::ActiveTransform {
+        let transform = crate::scene::ActiveTransform {
             affine: crate::types::Affine2::around_pivot(crate::Point::new(5.0, 5.0), 0.0, 2.0),
             opacity: 1.0,
         };
@@ -5939,17 +5942,17 @@ mod tests {
             crate::types::Size::new(10.0, 10.0),
         );
         let primitives = vec![
-            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker {
+            crate::scene::Primitive::PushLayer(crate::scene::DisabledLayerMarker {
                 rect,
                 opacity: 0.5,
             }),
-            crate::types::Primitive::Quad(crate::Quad {
+            crate::scene::Primitive::Quad(crate::Quad {
                 rect,
                 fill: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
                 corner_radii: crate::CornerRadii::all(0.0),
                 stroke: None,
             }),
-            crate::types::Primitive::PopLayer,
+            crate::scene::Primitive::PopLayer,
         ];
         assert!(validate_layer_primitives(&primitives).is_ok());
     }
@@ -5963,7 +5966,7 @@ mod tests {
             crate::Point::new(0.0, 0.0),
             crate::types::Size::new(10.0, 10.0),
         );
-        let primitives = vec![crate::types::Primitive::Quad(crate::Quad {
+        let primitives = vec![crate::scene::Primitive::Quad(crate::Quad {
             rect,
             fill: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
             corner_radii: crate::CornerRadii::all(0.0),
@@ -5985,22 +5988,22 @@ mod tests {
             crate::types::Size::new(10.0, 10.0),
         );
         let primitives = vec![
-            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker {
+            crate::scene::Primitive::PushLayer(crate::scene::DisabledLayerMarker {
                 rect,
                 opacity: 0.5,
             }),
-            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker {
+            crate::scene::Primitive::PushLayer(crate::scene::DisabledLayerMarker {
                 rect,
                 opacity: 0.5,
             }),
-            crate::types::Primitive::Quad(crate::Quad {
+            crate::scene::Primitive::Quad(crate::Quad {
                 rect,
                 fill: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
                 corner_radii: crate::CornerRadii::all(0.0),
                 stroke: None,
             }),
-            crate::types::Primitive::PopLayer,
-            crate::types::Primitive::PopLayer,
+            crate::scene::Primitive::PopLayer,
+            crate::scene::Primitive::PopLayer,
         ];
         let err = validate_layer_primitives(&primitives)
             .expect_err("a nested PushLayer must be rejected, not accepted");
@@ -6012,7 +6015,7 @@ mod tests {
 
     #[test]
     fn validate_layer_primitives_rejects_both_backdrop_variants_inside_a_layer_span() {
-        use crate::types::{DisabledLayerMarker, Primitive, Shadow};
+        use crate::scene::{DisabledLayerMarker, Primitive, Shadow};
 
         let rect = Rect::new(
             crate::Point::new(0.0, 0.0),
@@ -6060,8 +6063,8 @@ mod tests {
             crate::Point::new(0.0, 0.0),
             crate::types::Size::new(10.0, 10.0),
         );
-        let primitives = vec![crate::types::Primitive::PushLayer(
-            crate::types::DisabledLayerMarker { rect, opacity: 0.5 },
+        let primitives = vec![crate::scene::Primitive::PushLayer(
+            crate::scene::DisabledLayerMarker { rect, opacity: 0.5 },
         )];
         assert!(validate_layer_primitives(&primitives).is_err());
     }
@@ -6069,7 +6072,7 @@ mod tests {
     /// A stray `PopLayer` with nothing open must also be rejected.
     #[test]
     fn validate_layer_primitives_rejects_a_stray_pop_layer() {
-        let primitives = vec![crate::types::Primitive::PopLayer];
+        let primitives = vec![crate::scene::Primitive::PopLayer];
         assert!(validate_layer_primitives(&primitives).is_err());
     }
 
@@ -6093,7 +6096,7 @@ mod tests {
             ],
             crate::Color::rgba(0.8, 0.4, 0.2, 1.0),
         );
-        let transform = crate::types::ActiveTransform {
+        let transform = crate::scene::ActiveTransform {
             affine: crate::types::Affine2::IDENTITY,
             opacity: 0.5,
         };
@@ -6132,7 +6135,7 @@ mod tests {
             },
             opacity: 1.0,
         };
-        let transform = crate::types::ActiveTransform {
+        let transform = crate::scene::ActiveTransform {
             affine: crate::types::Affine2::IDENTITY,
             opacity: 0.0,
         };
@@ -6716,9 +6719,9 @@ mod tests {
     fn text_field_selection_clip_sweep_satisfies_containment_partition_and_pixel_center_invariants()
     {
         use crate::components::text_field_editable;
+        use crate::scene::{Primitive, SelectionPass};
         use crate::text_edit::TextEditState;
         use crate::theme::WgpuTheme;
-        use crate::types::{Primitive, SelectionPass};
         use mikui_text::{BitmapTextSystem, FontId};
 
         let theme = WgpuTheme::default();
@@ -6952,7 +6955,8 @@ mod tests {
     /// scissor, not 20x20.
     #[test]
     fn push_clip_under_an_active_scale_resolves_to_the_scaled_box() {
-        use crate::types::{ActiveTransform, Affine2, Primitive};
+        use crate::scene::{ActiveTransform, Primitive};
+        use crate::types::Affine2;
 
         let target_w = 200u32;
         let target_h = 200u32;
@@ -7033,7 +7037,7 @@ mod tests {
     /// selection pass.
     #[test]
     fn push_clip_nesting_sweep_never_rounds_a_logically_disjoint_pair_into_overlap() {
-        use crate::types::Primitive;
+        use crate::scene::Primitive;
 
         fn contained(b: ClipBox, ancestor: ClipBox) -> bool {
             b.0 >= ancestor.0

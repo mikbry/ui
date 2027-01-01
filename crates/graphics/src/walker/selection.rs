@@ -19,9 +19,10 @@ use mikui_text::{FontId, LayoutRun, LayoutSpec, TextSystem};
 
 use crate::bridge::WgpuRenderCtx;
 use crate::rich_text::{PreparedRichText, TextFaces};
+use crate::scene::{Primitive, Quad};
 use crate::tessellation::{line_budget, map_align};
 use crate::text_selection::{source_clusters, SourceCluster, TextLines};
-use crate::types::{Color, CornerRadii, FontWeight, Point, Primitive, Quad, Rect, Size, TextAlign};
+use crate::types::{Color, CornerRadii, FontWeight, Point, Rect, Size, TextAlign};
 use crate::walker::HitTestEntry;
 
 /// The glyphs a prepared label paints, and what they were measured from.

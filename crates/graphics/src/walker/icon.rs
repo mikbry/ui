@@ -24,7 +24,8 @@ use crate::types::Rect;
 
 #[cfg(feature = "slug")]
 use {
-    crate::types::{Color, PlacedVectorPath},
+    crate::scene::PlacedVectorPath,
+    crate::types::Color,
     mikui_runtime::IconImage,
     mikui_vector::{Document, Stroke, VectorPath},
     std::collections::HashMap,
@@ -228,7 +229,7 @@ pub(super) fn render_icon(
 /// Paint a button's decorative vector using its resolved foreground.
 pub fn render_document(
     document: &mikui_runtime::IconDocument,
-    scene: &mut crate::types::Scene,
+    scene: &mut crate::scene::Scene,
     rect: Rect,
     color: crate::types::Color,
 ) {
@@ -252,7 +253,8 @@ fn push_status_quads(
     rect: Rect,
     current: crate::types::Color,
 ) {
-    use crate::types::{CornerRadii, Point, Quad, Size};
+    use crate::scene::Quad;
+    use crate::types::{CornerRadii, Point, Size};
 
     let side = rect.size.width.min(rect.size.height);
     let center_x = rect.origin.x + rect.size.width / 2.0;
@@ -273,7 +275,7 @@ fn push_status_quads(
 }
 
 #[cfg(feature = "slug")]
-fn push_layers(scene: &mut crate::types::Scene, parsed: &IconLayers, rect: Rect, current: Color) {
+fn push_layers(scene: &mut crate::scene::Scene, parsed: &IconLayers, rect: Rect, current: Color) {
     let (min_x, min_y, vb_w, vb_h) = parsed.view_box;
     let side = rect.size.width.min(rect.size.height);
     // No viewBox and no size: one source unit is one logical pixel.
@@ -327,8 +329,9 @@ pub(super) mod tests {
 
     use super::*;
     use crate::bridge::WgpuRendererRegistry;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Primitive, Size};
+    use crate::types::Size;
     use crate::walker::{walk_app_tree, WalkOptions, WalkOutput};
     use crate::BlendSpace;
 
@@ -359,7 +362,7 @@ pub(super) mod tests {
     /// pixels centred in it: one vector-path primitive, a filled circle. The
     /// GPU tests of the vector-path lane draw it; the walker, not a scene
     /// function, places the circle.
-    pub(crate) fn status_circle_scene(side: u32, diameter: u32) -> crate::types::Scene {
+    pub(crate) fn status_circle_scene(side: u32, diameter: u32) -> crate::scene::Scene {
         let core = Mikui::new().child(
             View::new()
                 .class(format!(
@@ -369,7 +372,7 @@ pub(super) mod tests {
                 .child(Icon::status(IconStatus::Ok, IconLabel::Decorative).size(diameter)),
         );
         let out = walk_with(&core, WgpuTheme::default());
-        let mut scene = crate::types::Scene::new(Size::new(side as f32, side as f32));
+        let mut scene = crate::scene::Scene::new(Size::new(side as f32, side as f32));
         let paths = vector_paths(&out);
         assert_eq!(paths.len(), 1, "a status icon is one filled circle");
         let (x0, y0, x1, y1) = screen_bounds(paths[0]);
@@ -834,8 +837,9 @@ mod no_slug_tests {
     use mikui_core::components::icon::fixture::{icon_fixture_tree, status_icon_fixture_tree};
     use mikui_runtime::NodeKind;
 
+    use crate::scene::{Primitive, Quad};
     use crate::theme::WgpuTheme;
-    use crate::types::{Primitive, Quad, Size};
+    use crate::types::Size;
     use crate::walker::test_walk;
 
     fn quads(out: &crate::walker::WalkOutput) -> Vec<&Quad> {

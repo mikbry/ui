@@ -49,7 +49,7 @@ use super::{
     apply_clip_mask_primitive, build_clip_mask_bind_group, build_clip_mask_bind_group_layout,
     empty_clip_mask, ClipMask,
 };
-use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
+use crate::scene::command::{build_render_commands, classify_primitive, RenderCommand};
 use crate::types::linear_to_srgb;
 #[cfg(test)]
 // Only reachable from `tests::gpu`'s own `use super::super::*;` glob (its
@@ -201,7 +201,7 @@ fn draw_images(
     // stream the triangle lane's own (already transform-aware)
     // `EmbeddedRenderer::render_into` pass already consumed, same as
     // `clip_stack` just above.
-    let mut transform_stack: Vec<crate::types::ActiveTransform> = Vec::new();
+    let mut transform_stack: Vec<crate::scene::ActiveTransform> = Vec::new();
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("mikui-graphics Offscreen Capture Image Pass"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -422,7 +422,8 @@ mod tests {
         use mikui_text::BitmapTextSystem;
 
         use super::super::*;
-        use crate::types::{Color, CornerRadii, ImageEncoding, ImageSource, Point, Quad, Size};
+        use crate::scene::{ImageEncoding, ImageSource, Quad};
+        use crate::types::{Color, CornerRadii, Point, Size};
 
         const W: u32 = 96;
         const H: u32 = 64;
@@ -492,7 +493,7 @@ mod tests {
                 corner_radii: CornerRadii::all(0.0),
                 stroke: None,
             });
-            scene.image(crate::types::PlacedImage {
+            scene.image(crate::scene::PlacedImage {
                 rect: Rect::new(Point::new(64.0, 0.0), Size::new(32.0, H as f32)),
                 uv_min: [0.0, 0.0],
                 uv_max: [1.0, 1.0],
@@ -692,7 +693,7 @@ mod tests {
 
             let mut scene = Scene::new(Size::new(W as f32, H as f32));
             scene.push_clip_rounded(clip_rect, CornerRadii::all(radius));
-            scene.image(crate::types::PlacedImage {
+            scene.image(crate::scene::PlacedImage {
                 rect: clip_rect,
                 uv_min: [0.0, 0.0],
                 uv_max: [1.0, 1.0],
@@ -915,7 +916,7 @@ mod tests {
             // side), zero blur/spread, so the clip's own dead center sits
             // deep inside the shadow's silhouette — only `clip_mask_
             // coverage`'s own radius handling decides whether it shows.
-            scene.shadow(crate::types::Shadow {
+            scene.shadow(crate::scene::Shadow {
                 rect: Rect::new(
                     Point::new(0.0, 0.0),
                     Size::new(CANVAS as f32, CANVAS as f32),

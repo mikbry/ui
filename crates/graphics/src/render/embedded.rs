@@ -25,7 +25,7 @@
 //! to also drive the Slug vector-glyph lane (`slug` feature, ADR 0007) and
 //! `Primitive::VectorPath`, the same ordered command-classification +
 //! lane-flush shape [`crate::render::SurfaceRenderer::render`] already implements (see
-//! [`crate::render_command`]). #259 completes the component-text half of
+//! [`crate::scene::command`]). #259 completes the component-text half of
 //! that: under `slug`, `EmbeddedRenderer::set_slug_font` selects a
 //! registered Slug face for every component `Primitive::Text` to route
 //! through, mirroring `Renderer::set_slug_font` — `render_into` expands
@@ -96,9 +96,9 @@ use mikui_text::FontId;
 use mikui_text::HintingMode;
 use mikui_text::{FontRegistryRevision, TextSystem};
 
-use crate::render_command::{build_render_commands, classify_primitive, RenderCommand, RenderLane};
+use crate::scene::command::{build_render_commands, classify_primitive, RenderCommand, RenderLane};
+use crate::scene::ActiveTransform;
 use crate::tessellation::{snap_stroked_quads, tessellate_primitives_with_scale};
-use crate::types::ActiveTransform;
 use crate::Scene;
 
 #[cfg(feature = "slug")]
@@ -775,7 +775,7 @@ impl EmbeddedRenderer {
     /// `mikui_wgpu::SlugAdapter::prepare`.
     ///
     /// Drives the same ordered command stream [`super::SurfaceRenderer::render`]
-    /// does (#234, see [`crate::render_command`]): triangle-lane primitives
+    /// does (#234, see [`crate::scene::command`]): triangle-lane primitives
     /// (UI shapes, bitmap text, borders) and Slug-lane primitives
     /// (`Primitive::SlugGlyph` / `Primitive::VectorPath`, `slug` feature
     /// only) interleave in `Scene::primitives` order, each lane switch
@@ -986,10 +986,10 @@ impl EmbeddedRenderer {
             )
         });
         #[cfg(feature = "slug")]
-        let primitives: &[crate::types::Primitive] =
+        let primitives: &[crate::scene::Primitive] =
             expanded_primitives.as_deref().unwrap_or(&scene.primitives);
         #[cfg(not(feature = "slug"))]
-        let primitives: &[crate::types::Primitive] = &scene.primitives;
+        let primitives: &[crate::scene::Primitive] = &scene.primitives;
 
         // Count storage at creation. A prepared group may be cloned across
         // several draws, and the empty group is shared across frames too.
@@ -1270,7 +1270,7 @@ impl EmbeddedRenderer {
                         ));
                     }
                     for primitive in &primitives[range] {
-                        let crate::types::Primitive::Image(placed) = primitive else {
+                        let crate::scene::Primitive::Image(placed) = primitive else {
                             continue;
                         };
                         let Some(bind_group) =
@@ -1369,7 +1369,7 @@ impl EmbeddedRenderer {
                         ));
                     }
                     for primitive in &primitives[range] {
-                        let crate::types::Primitive::Scrim(scrim) = primitive else {
+                        let crate::scene::Primitive::Scrim(scrim) = primitive else {
                             continue;
                         };
                         let draw = ScrimDraw {
@@ -2281,7 +2281,7 @@ mod tests {
             let handle = embedded.register_texture(host.device(), &view);
 
             let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
-            scene.push(crate::Primitive::Image(crate::types::PlacedImage {
+            scene.push(crate::Primitive::Image(crate::scene::PlacedImage {
                 rect: crate::Rect::new(
                     crate::Point::new(0.0, 0.0),
                     crate::Size::new(size as f32 / 2.0, size as f32),
@@ -2289,7 +2289,7 @@ mod tests {
                 uv_min: [0.0, 0.0],
                 uv_max: [1.0, 1.0],
                 corner_radii: crate::CornerRadii::all(0.0),
-                source: crate::types::ImageSource::Host(handle.0),
+                source: crate::scene::ImageSource::Host(handle.0),
             }));
 
             let mut encoder =
@@ -2344,7 +2344,7 @@ mod tests {
             host.clear(wgpu::Color::BLACK);
 
             let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
-            scene.push_transform(crate::types::NodeTransform {
+            scene.push_transform(crate::scene::NodeTransform {
                 pivot: crate::Point::new(size as f32 / 2.0, size as f32 / 2.0),
                 rotation: 0.0,
                 scale: 1.0,
@@ -2440,7 +2440,7 @@ mod tests {
             // probe point below, the rounded SDF reduces to the plain box
             // distance exactly, independent of the radius.
             let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
-            scene.push_transform(crate::types::NodeTransform {
+            scene.push_transform(crate::scene::NodeTransform {
                 pivot: crate::Point::new(0.0, 0.0),
                 rotation: 0.0,
                 scale: 0.1,
@@ -2810,8 +2810,9 @@ mod tests {
 
             use super::{assert_close, host, pixel_at};
             use crate::render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
+            use crate::scene::Scene;
             use crate::theme::WgpuTheme;
-            use crate::types::{Point, Scene};
+            use crate::types::Point;
             use mikui_text::BitmapTextSystem;
 
             /// A hand-authored filled square glyph, font units y-up, bounds
@@ -2956,7 +2957,7 @@ mod tests {
                 let before = host.read_rgba().expect("baseline readback");
 
                 let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
-                scene.push_transform(crate::types::NodeTransform {
+                scene.push_transform(crate::scene::NodeTransform {
                     pivot: Point::new(32.0, 32.0),
                     rotation: 0.0,
                     scale: 0.0,
@@ -3041,7 +3042,7 @@ mod tests {
                     large_glyph([1.0, 0.0, 0.0, 1.0]),
                 ] {
                     // Separate Slug lane draws, including two using the same arena.
-                    scene.push_transform(crate::types::NodeTransform {
+                    scene.push_transform(crate::scene::NodeTransform {
                         pivot: Point::new(0.0, 0.0),
                         rotation: 0.0,
                         scale: 1.0,
@@ -3121,7 +3122,7 @@ mod tests {
                     host.clear(wgpu::Color::BLACK);
                     let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
                     for &rotation in rotations {
-                        scene.push_transform(crate::types::NodeTransform {
+                        scene.push_transform(crate::scene::NodeTransform {
                             pivot: Point::new(32.0, 32.0),
                             rotation,
                             scale: 1.0,
@@ -3390,7 +3391,8 @@ mod tests {
             /// One `Primitive::Text` scene, identical across both tests below
             /// — only `EmbeddedRenderer::set_slug_font` differs between runs.
             fn text_scene(size: u32) -> Scene {
-                use crate::types::{FontFaceId, FontWeight, Text, TextAlign, TextStyle};
+                use crate::scene::Text;
+                use crate::types::{FontFaceId, FontWeight, TextAlign, TextStyle};
 
                 let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
                 scene.text(Text {
@@ -3669,7 +3671,7 @@ mod tests {
         #[test]
         fn disabled_border_fractional_aa_edge_matches_real_group_opacity() {
             use crate::components::DISABLED_CSS_ALPHA_FACTOR;
-            use crate::types::NodeTransform;
+            use crate::scene::NodeTransform;
             use crate::{Color, Stroke};
 
             let size = 32u32;

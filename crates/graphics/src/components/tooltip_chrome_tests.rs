@@ -1,6 +1,7 @@
 //! Independent pre-port Quad/Text oracle, shared by both feature lanes.
 use super::*;
-use crate::types::{Color, Primitive};
+use crate::scene::Primitive;
+use crate::types::Color;
 
 fn scene() -> Scene {
     Scene::new(Size::new(64.0, 64.0))

@@ -12,10 +12,9 @@
 //! backend; this module only ever renders the `fraction` the caller hands
 //! it each frame.
 
+use crate::scene::{Quad, Scene, Stroke, Text};
 use crate::theme::SliderStyle;
-use crate::types::{
-    CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
-};
+use crate::types::{CornerRadii, Point, Rect, Size, TextAlign, TextStyle};
 
 use super::rounded_chrome::emit_rounded_chrome;
 
@@ -260,8 +259,9 @@ pub fn slider_with_label(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Primitive, Size};
+    use crate::types::Size;
 
     #[test]
     fn slider_label_uses_custom_font_metrics_and_thumb_gap() {

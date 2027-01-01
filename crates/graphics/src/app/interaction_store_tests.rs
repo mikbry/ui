@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::platform::{KeyCode, PhysicalKey};
-use crate::types::{Point, Primitive};
+use crate::scene::Primitive;
+use crate::types::Point;
 use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea, Text as CoreText, View};
 
 const ENTER: PhysicalKey = PhysicalKey::Code(KeyCode::Enter);

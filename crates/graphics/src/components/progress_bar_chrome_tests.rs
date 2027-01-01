@@ -1,7 +1,8 @@
 //! Independent pre-Slug Quad oracle. Do not use the rounded path builders here.
 use super::*;
+use crate::scene::Primitive;
 use crate::theme::WgpuTheme;
-use crate::types::{Color, Point, Primitive};
+use crate::types::{Color, Point};
 
 fn scene() -> Scene {
     Scene::new(Size::new(64.0, 64.0))

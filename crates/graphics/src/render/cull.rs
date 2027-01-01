@@ -120,8 +120,9 @@ mod text {
     use mikui_text::{bidi::BaseDirection, FontRegistryRevision};
 
     use super::*;
+    use crate::scene::{ActiveTransform, Primitive, Text};
     use crate::slug_text::{layout_text, HiddenText};
-    use crate::types::{ActiveTransform, FontFaceId, FontWeight, Primitive, Text, TextAlign};
+    use crate::types::{FontFaceId, FontWeight, TextAlign};
 
     /// All of a text but its content and place that its glyphs depend on.
     #[derive(Debug, Clone, Copy, PartialEq)]

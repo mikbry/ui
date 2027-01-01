@@ -1,7 +1,8 @@
 use crate::components::{disabled_dim, BlendSpace};
 use crate::conformance::{conformance_snapshot, ConformanceInteractionState};
+use crate::scene::Primitive;
 use crate::theme::{recipe_color, WgpuTheme};
-use crate::types::{Color, Primitive, Rect, Size};
+use crate::types::{Color, Rect, Size};
 use crate::walker::{
     seed_ambient_background, walk_app_tree_windowed_with_snapshot, WalkPaint, WgpuLeafMeasure,
 };

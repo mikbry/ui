@@ -135,6 +135,10 @@ use crate::components::{
     DISABLED_CSS_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
 };
 use crate::rich_text::{PreparedRichText, TextFaces};
+use crate::scene::{
+    ActiveTransform, ImageEncoding, ImageSource, NodeTransform, Primitive, Quad, Scene, Stroke,
+    Text,
+};
 use crate::scroll::ScrollState;
 use crate::tessellation::{line_budget, map_align};
 use crate::theme::{
@@ -142,8 +146,7 @@ use crate::theme::{
     ShadowStyle, TextVariant as ThemeTextVariant, WgpuTheme,
 };
 use crate::types::{
-    ActiveTransform, Affine2, Color, CornerRadii, FontWeight, ImageEncoding, ImageSource,
-    NodeTransform, Point, Primitive, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
+    Affine2, Color, CornerRadii, FontWeight, Point, Rect, Size, TextAlign, TextStyle,
 };
 
 mod avatar;
@@ -700,7 +703,7 @@ pub struct FieldPaint {
 /// Where `local` is if painted next, under the transforms still open in
 /// `scene` and no clip.
 fn placed_rect(scene: &Scene, local: Rect) -> Rect {
-    use crate::types::{ActiveTransform, Primitive};
+    use crate::scene::{ActiveTransform, Primitive};
     let mut transforms = vec![ActiveTransform::IDENTITY];
     for primitive in &scene.primitives {
         match primitive {
@@ -726,7 +729,7 @@ fn placed_rect(scene: &Scene, local: Rect) -> Rect {
 /// open in `scene`. `None` when nothing of it is on screen.
 #[doc(hidden)]
 pub fn painted_rect(scene: &Scene, local: Rect) -> Option<Rect> {
-    use crate::types::{ActiveTransform, Primitive};
+    use crate::scene::{ActiveTransform, Primitive};
     let mut transforms = vec![ActiveTransform::IDENTITY];
     let mut clips = vec![Rect::new(Point::new(0.0, 0.0), scene.viewport)];
     let mut rounded: Vec<Option<(Rect, CornerRadii)>> = vec![None];
@@ -4699,7 +4702,7 @@ fn walk_app_tree_inner_with_snapshot(
             let has_root_transform = !root_transform.is_identity();
             if has_root_transform {
                 let pivot = Rect::new(Point::new(0.0, 0.0), options.viewport).center();
-                ctx.scene.push_transform(crate::types::NodeTransform {
+                ctx.scene.push_transform(crate::scene::NodeTransform {
                     pivot,
                     rotation: root_transform.rotation,
                     scale: root_transform.scale,
@@ -5523,7 +5526,7 @@ fn walk_node_or_cached(
 /// own recursive `walk_children` call inside [`walk_node_dispatch`], land
 /// between the two markers too — the transform cascades onto them exactly
 /// the way a nested CSS `transform` does on `mikui-web`'s DOM backend (see
-/// [`crate::types::ActiveTransform::compose_local`] for how nested scopes
+/// [`crate::scene::ActiveTransform::compose_local`] for how nested scopes
 /// compose).
 #[allow(clippy::too_many_arguments)] // Same escape hatch as `walk_node_dispatch` below.
 fn walk_node(
@@ -5567,7 +5570,7 @@ fn walk_node(
         },
     );
     if has_transform {
-        ctx.scene.push_transform(crate::types::NodeTransform {
+        ctx.scene.push_transform(crate::scene::NodeTransform {
             pivot,
             rotation: faded.rotation,
             scale: faded.scale,
@@ -5588,7 +5591,7 @@ fn walk_node(
     {
         ctx.scene.primitives.insert(
             painted_start,
-            Primitive::PushTransform(crate::types::NodeTransform {
+            Primitive::PushTransform(crate::scene::NodeTransform {
                 pivot,
                 rotation: 0.,
                 scale: 1.,
@@ -5605,7 +5608,7 @@ fn walk_node(
         for floating in &mut stats.floating[floating_start..] {
             floating.primitives.insert(
                 0,
-                Primitive::PushTransform(crate::types::NodeTransform {
+                Primitive::PushTransform(crate::scene::NodeTransform {
                     pivot,
                     rotation: transform.rotation,
                     scale: transform.scale,
@@ -5622,7 +5625,7 @@ fn walk_node(
 /// Record on every hit entry from `start` the transform scope `local` that
 /// painted it (#1205). The inner scope tags first, so an entry under nested
 /// scopes ends up with `outer ∘ inner` — the same order
-/// [`crate::types::ActiveTransform::compose_local`] paints with.
+/// [`crate::scene::ActiveTransform::compose_local`] paints with.
 fn tag_hits_with_transform(hits: &mut [HitTestEntry], start: usize, local: crate::types::Affine2) {
     let Some(range) = hits.get_mut(start..) else {
         return;
@@ -6516,7 +6519,7 @@ fn render_view(
             rect,
             fill: crate::theme::css_neutral_fill(fill, ctx.current_background, ctx.blend_space),
             corner_radii: radii,
-            stroke: surface.stroke.map(|(color, width)| crate::types::Stroke {
+            stroke: surface.stroke.map(|(color, width)| crate::scene::Stroke {
                 color: crate::theme::stroke_for_blend_space(
                     preformatted::color(color, ctx.theme),
                     fill,
@@ -11090,8 +11093,9 @@ mod tests {
     use crate::bridge::WgpuRendererRegistry;
     use crate::components::DISABLED_CSS_ALPHA_FACTOR;
     use crate::pointer;
+    use crate::scene::{NodeTransform, Primitive, Text as PrimitiveText};
     use crate::types::Insets;
-    use crate::types::{NodeTransform, Primitive, Size, Text as PrimitiveText};
+    use crate::types::Size;
     use mikui_core::components::{
         Button, Card, Mikui as CoreMikui, ScrollArea, Text as CoreText, View,
     };
@@ -11364,7 +11368,7 @@ mod tests {
     /// Open each overlay of `core` in tree order, on a page scrolled inside a
     /// canvas taller than its visible part, and return the scrims of each
     /// state: closed first, then after each opening.
-    fn scrims_while_opening(core: CoreMikui, visible: Rect) -> Vec<Vec<crate::types::Scrim>> {
+    fn scrims_while_opening(core: CoreMikui, visible: Rect) -> Vec<Vec<crate::scene::Scrim>> {
         use mikui_core::components::{alert_dialog, overlay};
 
         let mut core = core;
@@ -17694,7 +17698,7 @@ mod tests {
     /// works at) rather than with a GPU pixel readback: `render_scroll_area`
     /// must bracket its whole subtree in a `PushClipRounded(own_rect_inset_by_the_
     /// border, ...)` / `PopClip` pair, which is what the renderer's ordered
-    /// command path (`render_command::RenderLane::Clip`) turns into an
+    /// command path (`scene::command::RenderLane::Clip`) turns into an
     /// actual GPU scissor rect at draw time (see `render::mod`'s
     /// `apply_clip_primitive`/`resolved_scissor`). Inset by the border's
     /// own hairline width (#513 review follow-up), not the bare box — see

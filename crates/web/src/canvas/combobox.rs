@@ -4,10 +4,9 @@ use mikui_core::components::{Combobox, Mikui};
 use mikui_core::geometry as geo;
 use mikui_graphics::editor_line::EditorLine;
 use mikui_graphics::line_left;
+use mikui_graphics::scene::{Quad, Stroke, Text};
 use mikui_graphics::theme::InputStyle;
-use mikui_graphics::types::{
-    rect_contains_rounded, Color, CornerRadii, FontWeight, Quad, Stroke, Text, TextAlign,
-};
+use mikui_graphics::types::{rect_contains_rounded, Color, CornerRadii, FontWeight, TextAlign};
 use mikui_graphics::walker::RoundedClipChain;
 use mikui_graphics::BlendSpace;
 use mikui_graphics::{FieldPaint, HitTestEntry, NodeLayout, Point, Rect, Scene, Size, WgpuTheme};
@@ -1271,7 +1270,7 @@ mod tests {
     use mikui_core::components::{
         combobox::ComboboxAppearance, Combobox, Mikui, Select, Text as Label,
     };
-    use mikui_graphics::types::Primitive;
+    use mikui_graphics::scene::Primitive;
     use mikui_runtime::reconcile::reconcile;
     use std::{cell::RefCell, rc::Rc, sync::Arc};
     use wasm_bindgen_test::wasm_bindgen_test;

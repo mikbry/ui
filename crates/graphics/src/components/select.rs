@@ -8,8 +8,9 @@
 //! renders whatever `open`/`highlighted`/`selected` the caller currently
 //! holds each frame.
 
+use crate::scene::{Quad, Scene, Stroke};
 use crate::theme::{InputStyle, SelectListStyle};
-use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
+use crate::types::{CornerRadii, Point, Rect, Size, TextAlign, TextStyle};
 
 use super::label;
 use mikui_core::components::select::Row;
@@ -157,7 +158,7 @@ pub(crate) fn paint(
         let center = trigger_rect.center();
         for sign in [-1.0, 1.0] {
             let pivot = Point::new(icon_x + sign * offset, center.y);
-            scene.push_transform(crate::types::NodeTransform {
+            scene.push_transform(crate::scene::NodeTransform {
                 pivot,
                 rotation: -sign * std::f32::consts::FRAC_PI_4,
                 scale: 1.0,
@@ -321,8 +322,9 @@ pub(crate) fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Primitive, Size};
+    use crate::types::Size;
 
     fn scene() -> Scene {
         Scene::new(Size::new(400.0, 400.0))

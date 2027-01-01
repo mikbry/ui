@@ -21,11 +21,9 @@
 //! future gamepad-button mapping (#203) would call into. This widget only
 //! renders whatever `selected` the caller currently holds each frame.
 
+use crate::scene::{Quad, Scene, Stroke};
 use crate::theme::SegmentedStyle;
-use crate::types::{
-    CornerRadii, HitRegion, PanelLayout, Point, Quad, Rect, Scene, Size, Stroke, TextAlign,
-    TextStyle,
-};
+use crate::types::{CornerRadii, HitRegion, PanelLayout, Point, Rect, Size, TextAlign, TextStyle};
 
 use super::label;
 
@@ -202,8 +200,9 @@ mod chrome_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Primitive, Size};
+    use crate::types::Size;
 
     fn row() -> Rect {
         Rect::new(Point::new(10.0, 10.0), Size::new(240.0, 32.0))

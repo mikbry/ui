@@ -244,7 +244,7 @@ fn tooltip_gpu_radius_clamps_at_1x_and_4x_msaa() {
 
 #[test]
 fn tooltip_gpu_bitmap_text_paint_order_clipping_and_opacity() {
-    use crate::types::NodeTransform;
+    use crate::scene::NodeTransform;
     let host = harness();
     let mut renderer =
         EmbeddedRenderer::new(host.device(), host.format(), EmbeddedColorSpace::Linear);

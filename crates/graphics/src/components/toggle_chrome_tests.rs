@@ -1,9 +1,9 @@
 //! Independent pre-port quad oracle; runs in both Slug and bitmap builds.
 use super::*;
+#[cfg(feature = "slug")]
+use crate::scene::Primitive;
 use crate::theme::WgpuTheme;
 use crate::types::Color;
-#[cfg(feature = "slug")]
-use crate::types::Primitive;
 
 fn rect() -> Rect {
     Rect::new(Point::new(8.0, 20.25), Size::new(48.0, 24.0))

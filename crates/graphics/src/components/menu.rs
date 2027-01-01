@@ -21,8 +21,9 @@
 //! navigable (`Combobox::is_item_visible`) before calling [`menu_rows`];
 //! this function never second-guesses which rows it was handed.
 
+use crate::scene::{Quad, Scene};
 use crate::theme::WgpuTheme;
-use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size};
+use crate::types::{CornerRadii, Point, Rect, Size};
 
 use super::{label, panel};
 
@@ -170,7 +171,8 @@ pub fn menu_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Point as P, Primitive, Size as S};
+    use crate::scene::Primitive;
+    use crate::types::{Point as P, Size as S};
 
     fn rect() -> Rect {
         Rect::new(P::new(20.0, 20.0), S::new(160.0, 120.0))

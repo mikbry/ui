@@ -1144,7 +1144,7 @@ mod tests {
 
     #[test]
     fn native_drawer_supplies_anchors_for_popovers_and_tooltips() {
-        use crate::types::Primitive;
+        use crate::scene::Primitive;
         use mikui_core::components::{drawer::Edge, Popover, Tooltip};
 
         let mut recipe = mikui_style::drawer::drawer();

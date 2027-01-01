@@ -2,9 +2,10 @@
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use mikui_core::components::Mikui;
+    use mikui_graphics::scene::{Quad, Text};
     use mikui_graphics::theme::{CardStyle, ShadowStyle};
     use mikui_graphics::types::{
-        linear_alpha_for_srgb_blend, CornerRadii, Point, Quad, Rect, Size, Text, TextStyle,
+        linear_alpha_for_srgb_blend, CornerRadii, Point, Rect, Size, TextStyle,
     };
     use mikui_graphics::{Color, WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuTheme};
     use mikui_web::canvas::{CanvasHandle, CanvasRenderMode};

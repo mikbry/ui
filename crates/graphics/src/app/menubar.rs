@@ -13,7 +13,8 @@ use winit::event::WindowEvent;
 
 use super::WgpuApp;
 use crate::pointer::hit_entry;
-use crate::types::{rect_contains, Point, Rect, Scene};
+use crate::scene::Scene;
+use crate::types::{rect_contains, Point, Rect};
 use crate::walker::{menubar as paint, trigger_visible, HitTestEntry};
 
 /// One roving focus per retained bar. Popup geometry belongs to the last

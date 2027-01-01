@@ -13,10 +13,11 @@ use super::{
     walk_app_tree_cached, WalkCache, WalkOptions, WalkOutput,
 };
 use crate::bridge::WgpuRendererRegistry;
-use crate::theme::{srgb_over, stroke_for_blend_space, WgpuTheme};
-use crate::types::{Color, CornerRadii, Primitive, Rect, Size};
+use crate::scene::Primitive;
 #[cfg(not(feature = "slug"))]
-use crate::types::{Quad, Stroke};
+use crate::scene::{Quad, Stroke};
+use crate::theme::{srgb_over, stroke_for_blend_space, WgpuTheme};
+use crate::types::{Color, CornerRadii, Rect, Size};
 use crate::BlendSpace;
 
 fn options<'a>(

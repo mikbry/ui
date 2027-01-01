@@ -412,7 +412,7 @@ fn a_disabled_selects_label_keeps_the_css_alpha() {
         let core = Mikui::new().child(Select::native("Fruit").option("One").disabled(disabled));
         let (out, _) = walk(core.tree(), 1024.0, Some(Color::from_srgb(1.0, 1.0, 1.0)));
         let label = out.scene.primitives.iter().find_map(|p| match p {
-            crate::types::Primitive::Text(text) if !text.content.is_empty() => {
+            crate::scene::Primitive::Text(text) if !text.content.is_empty() => {
                 Some(text.style.color)
             }
             _ => None,

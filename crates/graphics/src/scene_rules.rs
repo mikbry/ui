@@ -19,7 +19,7 @@ use mikui_core::error::MikuiError;
 /// own center, `34.5`, is not `< 34.5`, so it must *not* be selected, but
 /// `round`'s `35` would wrongly include it as the far edge. Applied to
 /// all four of a selection's logical edges via [`snap_highlight`], so
-/// every one of its five passes ([`crate::types::SelectionPass`]) derives
+/// every one of its five passes ([`crate::scene::SelectionPass`]) derives
 /// the exact same four snapped integers from the exact same four inputs
 /// — there is no separate "which mode wins a tie" question, because
 /// there is no tie to resolve.
@@ -31,14 +31,14 @@ pub(crate) fn snap_to_pixel_center(v: f32, dpr: f32) -> f32 {
 /// GPU scissors use the axis-aligned bounding box under rotation (#267).
 pub(crate) fn transform_clip_rect(
     rect: Rect,
-    transform: Option<&crate::types::ActiveTransform>,
+    transform: Option<&crate::scene::ActiveTransform>,
 ) -> Rect {
     transform.map_or(rect, |t| t.affine.transform_rect_bounds(rect))
 }
 
 pub(crate) fn transform_clip_radii(
     radii: CornerRadii,
-    transform: Option<&crate::types::ActiveTransform>,
+    transform: Option<&crate::scene::ActiveTransform>,
 ) -> CornerRadii {
     let scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
     CornerRadii {
@@ -54,21 +54,21 @@ pub(crate) fn transform_clip_radii(
 /// counterpart to [`apply_clip_primitive`]. A push composes the node's own
 /// local rotation/scale/opacity with whatever transform is already active
 /// (`transform_stack.last()`, or identity if the stack is empty), so
-/// nested scopes cascade — see [`crate::types::ActiveTransform::compose_local`].
+/// nested scopes cascade — see [`crate::scene::ActiveTransform::compose_local`].
 pub(crate) fn apply_transform_primitive(
-    primitive: &crate::types::Primitive,
-    transform_stack: &mut Vec<crate::types::ActiveTransform>,
+    primitive: &crate::scene::Primitive,
+    transform_stack: &mut Vec<crate::scene::ActiveTransform>,
 ) {
     match primitive {
-        crate::types::Primitive::PushTransform(local) => {
+        crate::scene::Primitive::PushTransform(local) => {
             let active = transform_stack
                 .last()
                 .copied()
-                .unwrap_or(crate::types::ActiveTransform::IDENTITY)
+                .unwrap_or(crate::scene::ActiveTransform::IDENTITY)
                 .compose_local(*local);
             transform_stack.push(active);
         }
-        crate::types::Primitive::PopTransform => {
+        crate::scene::Primitive::PopTransform => {
             transform_stack.pop();
         }
         _ => unreachable!(
@@ -78,13 +78,13 @@ pub(crate) fn apply_transform_primitive(
 }
 
 /// Enforces flat, balanced, backdrop-free layer spans as documented by
-/// [`crate::types::DisabledLayerMarker`]. Both backdrop variants require
+/// [`crate::scene::DisabledLayerMarker`]. Both backdrop variants require
 /// their own composite pass and cannot be drawn into the layer's scratch
 /// target. [`Renderer::render`] validates before acquiring a surface frame.
 pub(crate) fn validate_layer_primitives(
-    primitives: &[crate::types::Primitive],
+    primitives: &[crate::scene::Primitive],
 ) -> Result<(), MikuiError> {
-    use crate::types::Primitive;
+    use crate::scene::Primitive;
     let mut open_at: Option<usize> = None;
     for (index, primitive) in primitives.iter().enumerate() {
         match primitive {

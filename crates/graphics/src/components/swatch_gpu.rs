@@ -201,7 +201,7 @@ fn embedded(host: &OffscreenRenderer, scene: &Scene) -> Vec<u8> {
 
 #[test]
 fn swatch_gpu_scissor_rounded_mask_opacity_and_paint_order_match_legacy() {
-    use crate::types::NodeTransform;
+    use crate::scene::NodeTransform;
     let host = harness();
     for rounded in [false, true] {
         let render_scene = |fallback| {

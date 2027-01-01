@@ -43,8 +43,9 @@ use mikui_runtime::NodeId;
 use crate::components::{button, label, titled_dialog, BlendSpace};
 use crate::input_router::{router_key_from_dom_code, InputRouter, RouteOutcome};
 use crate::pointer::ClickHit;
+use crate::scene::Scene;
 use crate::theme::{ButtonSize, ButtonState, ButtonVariant, WgpuTheme};
-use crate::types::{Color, CornerRadii, Point, Rect, Scene, Size};
+use crate::types::{Color, CornerRadii, Point, Rect, Size};
 use crate::walker::HitTestEntry;
 
 const BUTTON_WIDTH: f32 = 84.0;
@@ -651,7 +652,7 @@ mod tests {
     /// `Linear`.
     #[test]
     fn panel_border_follows_the_callers_blend_space() {
-        use crate::types::Primitive;
+        use crate::scene::Primitive;
         let theme = WgpuTheme::dark();
         let token = theme.tokens.border;
         let borders = |scene: &Scene| -> Vec<Color> {

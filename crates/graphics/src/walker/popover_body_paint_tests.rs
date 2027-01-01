@@ -14,11 +14,12 @@ use super::{
 };
 use crate::bridge::WgpuRendererRegistry;
 use crate::components::disabled_dim;
+use crate::scene::{Primitive, Shadow};
 use crate::theme::{
     card_shadow_for_blend_space, elevation_shadow_color, stroke_for_blend_space, ShadowStyle,
     WgpuTheme,
 };
-use crate::types::{Color, CornerRadii, Point, Primitive, Rect, Shadow, Size};
+use crate::types::{Color, CornerRadii, Point, Rect, Size};
 use crate::{BlendSpace, ButtonSize, ButtonVariant};
 
 #[test]
@@ -193,11 +194,11 @@ fn assert_surface(
     border: Color,
     width: f32,
 ) {
-    let surface = Primitive::Quad(crate::types::Quad {
+    let surface = Primitive::Quad(crate::scene::Quad {
         rect,
         fill,
         corner_radii: CornerRadii::all(14.0),
-        stroke: Some(crate::types::Stroke {
+        stroke: Some(crate::scene::Stroke {
             color: border,
             width,
         }),

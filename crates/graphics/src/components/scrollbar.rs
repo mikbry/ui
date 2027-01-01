@@ -4,8 +4,9 @@
 //! matches rendering) and the widget paints the two pills; chrome resolves
 //! through [`ScrollbarStyle`].
 
+use crate::scene::{Quad, Scene};
 use crate::theme::ScrollbarStyle;
-use crate::types::{CornerRadii, Quad, Rect, Scene};
+use crate::types::{CornerRadii, Rect};
 
 /// Vertical scrollbar — pill-shaped track + thumb. The caller precomputes
 /// both rects (in the layout pass, so hit-testing matches rendering) and
@@ -59,8 +60,9 @@ mod chrome_tests;
 #[cfg(all(test, not(feature = "slug")))]
 mod tests {
     use super::*;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Point, Primitive, Size};
+    use crate::types::{Point, Size};
 
     #[test]
     fn scrollbar_emits_track_and_thumb_quads() {

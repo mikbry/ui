@@ -2059,7 +2059,7 @@ fn draw_pause_overlay(
     }
     let scale = pause_overlay_scale(viewport);
     if scale < 1.0 {
-        scene.push_transform(mikui_graphics::types::NodeTransform {
+        scene.push_transform(mikui_graphics::scene::NodeTransform {
             pivot: Point::new(0.0, 0.0),
             rotation: 0.0,
             scale,

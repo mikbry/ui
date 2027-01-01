@@ -11,8 +11,9 @@ use mikui_text::{
 };
 
 use super::{walk_app_tree_windowed_with_focus, Composing, WalkOptions, WalkOutput};
+use crate::scene::{Primitive, SelectionPass};
 use crate::theme::WgpuTheme;
-use crate::types::{Point, Primitive, Rect, SelectionPass, Size};
+use crate::types::{Point, Rect, Size};
 use crate::WgpuRendererRegistry;
 
 struct Walk<'a> {

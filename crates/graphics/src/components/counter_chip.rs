@@ -32,8 +32,9 @@
 
 use mikui_text::{bitmap_scale, measure_line_width, GLYPH_ADVANCE_PX, GLYPH_CELL_WIDTH_PX};
 
+use crate::scene::{Icon, Quad, Scene, Stroke};
 use crate::theme::CounterChipStyle;
-use crate::types::{CornerRadii, Icon, IconId, Point, Quad, Rect, Scene, Size, Stroke, TextStyle};
+use crate::types::{CornerRadii, IconId, Point, Rect, Size, TextStyle};
 
 use super::{label, rounded_chrome::emit_rounded_chrome};
 
@@ -241,8 +242,9 @@ pub fn counter_chip(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Primitive, Size};
+    use crate::types::Size;
 
     fn scene() -> Scene {
         Scene::new(Size::new(200.0, 120.0))
@@ -272,7 +274,7 @@ mod tests {
             .collect()
     }
 
-    fn texts(scene: &Scene) -> Vec<&crate::types::Text> {
+    fn texts(scene: &Scene) -> Vec<&crate::scene::Text> {
         scene
             .primitives
             .iter()

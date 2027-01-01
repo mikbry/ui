@@ -37,8 +37,9 @@
 
 use crate::components::text_field::{field_label, line_left};
 use crate::editor_line::EditorLine;
+use crate::scene::{Quad, Scene, Stroke};
 use crate::theme::InputStyle;
-use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
+use crate::types::{CornerRadii, Point, Rect, Size, TextAlign, TextStyle};
 use mikui_text::{bidi::BaseDirection, FontId, TextSystem};
 
 /// Default box width — chosen to match `components::text_field`'s own
@@ -412,8 +413,9 @@ pub(crate) fn textarea_composing(
 mod tests {
     use super::*;
     use crate::components::text_field::glyph_offsets;
+    use crate::scene::Primitive;
     use crate::theme::WgpuTheme;
-    use crate::types::{Primitive, Size};
+    use crate::types::Size;
 
     fn style() -> InputStyle {
         WgpuTheme::default().input(true)

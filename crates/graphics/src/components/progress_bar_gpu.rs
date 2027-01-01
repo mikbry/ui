@@ -371,7 +371,8 @@ fn progress_gpu_fill_is_flush_at_full_and_proportional_at_intermediate_progress(
 
 #[test]
 fn progress_gpu_surrounding_real_text_and_missing_slug_font_fallback_stay_above_chrome() {
-    use crate::types::{Text, TextAlign};
+    use crate::scene::Text;
+    use crate::types::TextAlign;
     let host = harness();
     let mut renderer =
         EmbeddedRenderer::new(host.device(), host.format(), EmbeddedColorSpace::Linear);

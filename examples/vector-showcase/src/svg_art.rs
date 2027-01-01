@@ -1,4 +1,4 @@
-use mikui_graphics::types::{ImageSource, PlacedImage};
+use mikui_graphics::scene::{ImageSource, PlacedImage};
 use mikui_graphics::{Color, CornerRadii, Mikui, Point, Rect, Size, WgpuApp};
 use mikui_svg::{parse_svg, Document};
 use mikui_wgpu::{svg_path_paints, SlugAdapter};

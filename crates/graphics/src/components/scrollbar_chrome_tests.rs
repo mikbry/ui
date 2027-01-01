@@ -1,7 +1,8 @@
 //! Independent pre-port Quad oracle; no production rounded path builders.
 use super::*;
+use crate::scene::Primitive;
 use crate::theme::WgpuTheme;
-use crate::types::{Color, Point, Primitive, Size};
+use crate::types::{Color, Point, Size};
 
 fn scene() -> Scene {
     Scene::new(Size::new(64.0, 64.0))

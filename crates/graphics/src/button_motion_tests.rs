@@ -17,11 +17,12 @@ use mikui_style::measured::shadcn_nova::button::ROOT_TRANSITION;
 use mikui_text::BitmapTextSystem;
 
 use crate::components::BlendSpace;
+use crate::scene::{Primitive, Quad};
 #[cfg(feature = "slug")]
 use crate::theme::button_paint_tests::chevron;
 use crate::theme::{css_neutral_fill, recipe_color, srgb_over, WgpuTheme};
 use crate::transitions::tests::preference;
-use crate::types::{Color, Point, Primitive, Quad, Rect, Size};
+use crate::types::{Color, Point, Rect, Size};
 use crate::walker::{walk_app_tree_cached, WalkCache, WalkOptions, WalkOutput, WalkStats};
 use crate::WgpuRendererRegistry;
 

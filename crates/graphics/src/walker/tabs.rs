@@ -5,7 +5,7 @@
 use super::tabs_motion::{Layers, Shown};
 use super::*;
 use crate::components::shadow::{emit_shadow, painter_falloff};
-use crate::types::Primitive;
+use crate::scene::Primitive;
 use crate::BlendSpace;
 use mikui_core::components::tabs::{self, Orientation, TabsElement, TabsPart, Variant};
 use mikui_runtime::Direction;
@@ -241,7 +241,7 @@ fn shadows(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, shadows: &Layers, covers: bo
             continue;
         }
         let (blur_radius, spread) = painter_falloff(shadow.blur, shadow.spread);
-        let shadow = crate::types::Shadow {
+        let shadow = crate::scene::Shadow {
             rect,
             blur_radius,
             spread,

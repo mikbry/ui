@@ -39,11 +39,9 @@ use mikui_vector::{
     SlugGlyphKey,
 };
 
+use crate::scene::{ImageSource, PlacedImage, Primitive, Text};
 use crate::tessellation::map_align;
-use crate::types::{
-    Affine2, Color, CornerRadii, ImageSource, PlacedImage, Point, Primitive, Rect, Size, Text,
-    TextAlign, TextStyle,
-};
+use crate::types::{Affine2, Color, CornerRadii, Point, Rect, Size, TextAlign, TextStyle};
 
 /// One glyph within a Slug-class run whose extraction into a
 /// [`PlacedSlugGlyph`] failed — the SFNT-to-Slug bridge
@@ -486,7 +484,7 @@ fn place_picture(
 /// `crate::scene_rules::apply_transform_primitive` walks at render time —
 /// [`Primitive::PushTransform`]/[`Primitive::PopTransform`] markers included
 /// — so this rewrite tracks its own
-/// [`ActiveTransform`](crate::types::ActiveTransform) stack over that same
+/// [`ActiveTransform`](crate::scene::ActiveTransform) stack over that same
 /// stream (reusing that exact function, rather than re-deriving the
 /// composition order) to learn, for each [`Primitive::Text`] it expands,
 /// the uniform scale any ancestor scope will apply to it at render time.
@@ -523,7 +521,7 @@ pub fn expand_slug_text(
 /// draw. `()` expands everything.
 pub(crate) trait HiddenText {
     /// Every primitive, in order, under the transform then active.
-    fn see(&mut self, _primitive: &Primitive, _transform: Option<&crate::types::ActiveTransform>) {}
+    fn see(&mut self, _primitive: &Primitive, _transform: Option<&crate::scene::ActiveTransform>) {}
     /// Asked of each text that no transform moves.
     fn hides(&mut self, _text: &Text) -> bool {
         false
@@ -548,7 +546,7 @@ pub(crate) fn expand_slug_text_in(
     hidden: &mut dyn HiddenText,
 ) -> Vec<Primitive> {
     let mut out = Vec::with_capacity(primitives.len());
-    let mut transform_stack: Vec<crate::types::ActiveTransform> = Vec::new();
+    let mut transform_stack: Vec<crate::scene::ActiveTransform> = Vec::new();
     // Selectable, rich and prepared text comes laid out, a run at a time.
     let positioned = primitives.iter().filter_map(|primitive| match primitive {
         Primitive::PositionedText { run, origin, .. } => Some((&**run, *origin)),
@@ -657,7 +655,7 @@ pub(crate) fn has_positioned_slug_text(primitives: &[Primitive]) -> bool {
     })
 }
 
-fn active_node_scale(transform_stack: &[crate::types::ActiveTransform]) -> f32 {
+fn active_node_scale(transform_stack: &[crate::scene::ActiveTransform]) -> f32 {
     let raw_node_scale = transform_stack
         .last()
         .map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
@@ -1351,7 +1349,7 @@ mod tests {
                     style.padding = crate::types::Insets::all(padding);
                     let rect = Rect::new(Point::new(0.0, 10.0), Size::new(150.0, height));
                     let state = crate::text_edit::TextEditState::from_parts("HHHH", 0, Some(4));
-                    let mut scene = crate::types::Scene::new(Size::new(200.0, 80.0));
+                    let mut scene = crate::scene::Scene::new(Size::new(200.0, 80.0));
                     let (text_rect, caret) = crate::components::text_field_with_edges(
                         &mut scene,
                         rect,
@@ -1797,7 +1795,7 @@ mod tests {
             text.style.line_height_px = line;
             let mut primitives = Vec::new();
             primitives.extend(scale.map(|scale| {
-                Primitive::PushTransform(crate::types::NodeTransform {
+                Primitive::PushTransform(crate::scene::NodeTransform {
                     pivot: Point::new(0.0, 0.0),
                     rotation: 0.0,
                     scale,
@@ -2096,7 +2094,7 @@ mod tests {
 
             let (_, text_primitives) = text_primitive("H", 13.0);
             let mut scaled_primitives =
-                vec![Primitive::PushTransform(crate::types::NodeTransform {
+                vec![Primitive::PushTransform(crate::scene::NodeTransform {
                     pivot: Point::new(0.0, 0.0),
                     rotation: 0.0,
                     scale: 1.5,
@@ -2224,7 +2222,7 @@ mod tests {
             [(0.0f32, true), (1e-5, true), (3e-4, false)]
         {
             let (_, text_primitives) = text_primitive("Mag", 13.0);
-            let mut primitives = vec![Primitive::PushTransform(crate::types::NodeTransform {
+            let mut primitives = vec![Primitive::PushTransform(crate::scene::NodeTransform {
                 pivot: Point::new(0.0, 0.0),
                 rotation: 0.0,
                 scale: collapsed_scale,
@@ -2877,8 +2875,8 @@ mod tests {
         // the rest of the line. Assert the *tessellated* fallback triangles'
         // vertical extent lands within one bitmap glyph cell of a pure-bitmap
         // render of the same character at the same nominal box.
+        use crate::scene::Scene;
         use crate::tessellation::tessellate_scene_with_text;
-        use crate::types::Scene;
 
         let mut sys = CompositeTextSystem::new();
         let font_id = sys
@@ -3049,7 +3047,7 @@ mod tests {
     fn non_text_primitives_pass_through_unchanged() {
         let sys = CompositeTextSystem::new();
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-        let quad = Primitive::Quad(crate::types::Quad {
+        let quad = Primitive::Quad(crate::scene::Quad {
             rect: Rect::new(Point::new(0.0, 0.0), Size::new(1.0, 1.0)),
             fill: Color::rgb(1.0, 1.0, 1.0),
             corner_radii: crate::types::CornerRadii::all(0.0),

@@ -16,10 +16,9 @@
 //! [`miklabs/ui`]: https://github.com/mikbry/ui
 
 use crate::components::BlendSpace;
+use crate::scene::Stroke;
 use crate::types::FontFaceId;
-use crate::types::{
-    linear_alpha_for_srgb_blend, Color, FontWeight, Insets, Stroke, TextAlign, TextStyle,
-};
+use crate::types::{linear_alpha_for_srgb_blend, Color, FontWeight, Insets, TextAlign, TextStyle};
 use mikui_core::components::SwitchSize;
 use mikui_style::{ColorTokens, Oklch};
 
@@ -184,7 +183,7 @@ pub(crate) fn text_shown_at(text: Color, wanted: f32, space: BlendSpace) -> Colo
 /// alone. The range is the painter's own output, so no other primitive is
 /// touched. A no-op on `SrgbDirect` and for opaque tokens (light theme).
 pub(crate) fn resolve_border_tokens(
-    scene: &mut crate::types::Scene,
+    scene: &mut crate::scene::Scene,
     from: usize,
     theme: &WgpuTheme,
     backdrop: Color,
@@ -198,7 +197,7 @@ pub(crate) fn resolve_border_tokens(
     let solve = |c: Color, fill: Color| stroke_for_blend_space(c, fill, backdrop, space);
     for primitive in scene.primitives.iter_mut().skip(from) {
         match primitive {
-            crate::types::Primitive::Quad(q) => {
+            crate::scene::Primitive::Quad(q) => {
                 let fill = q.fill;
                 if let Some(stroke) = q.stroke.as_mut().filter(|s| is_token(s.color)) {
                     stroke.color = solve(stroke.color, fill);
@@ -207,14 +206,14 @@ pub(crate) fn resolve_border_tokens(
                 }
             }
             #[cfg(feature = "slug")]
-            crate::types::Primitive::VectorPathWithBorder {
+            crate::scene::Primitive::VectorPathWithBorder {
                 fill, border_color, ..
             } if is_token(*border_color) => {
                 let under = fill.fill_color.unwrap_or(Color::TRANSPARENT);
                 *border_color = solve(*border_color, under);
             }
             #[cfg(feature = "slug")]
-            crate::types::Primitive::VectorPath(path) => {
+            crate::scene::Primitive::VectorPath(path) => {
                 let fill = path.fill_color.unwrap_or(Color::TRANSPARENT);
                 if path.stroke.is_some() && is_token(path.stroke_color) {
                     path.stroke_color = solve(path.stroke_color, fill);
@@ -237,7 +236,7 @@ pub(crate) fn resolve_border_tokens(
 /// retained shell (an embedder such as `host-embed-bevy`) has none.
 #[cfg(any(native_shell, test))]
 pub(crate) fn resolve_border_tokens_native(
-    scene: &mut crate::types::Scene,
+    scene: &mut crate::scene::Scene,
     from: usize,
     theme: &WgpuTheme,
     backdrop: Color,
@@ -414,7 +413,7 @@ pub struct ShadowStyle {
     pub blur_radius: f32,
     pub spread: f32,
     /// Directional offset (#507), threaded verbatim into the emitted
-    /// [`crate::types::Shadow::offset_x`]/`offset_y` at every call site
+    /// [`crate::scene::Shadow::offset_x`]/`offset_y` at every call site
     /// (`panel`/`glass_panel`/`toast_stack`/`card`) — see that field's own
     /// doc for the sign convention. `0.0, 0.0` for every token except
     /// `card_shadow`, which carries shadcn `shadow-sm`'s `1px` downward
@@ -3250,14 +3249,14 @@ mod tests {
     /// on `Linear`.
     #[test]
     fn resolve_border_tokens_corrects_a_painters_own_primitives() {
-        use crate::types::{Primitive, Scene};
+        use crate::scene::{Primitive, Scene};
         let dark = WgpuTheme::dark();
         let rect = crate::types::Rect::new(
             crate::types::Point::new(0.0, 0.0),
             crate::types::Size::new(80.0, 24.0),
         );
         let mut scene = Scene::new(crate::types::Size::new(200.0, 100.0));
-        scene.quad(crate::types::Quad {
+        scene.quad(crate::scene::Quad {
             rect,
             fill: Color::TRANSPARENT,
             corner_radii: crate::types::CornerRadii::all(0.0),

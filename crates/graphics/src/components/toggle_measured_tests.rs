@@ -10,8 +10,9 @@ use mikui_text::BitmapTextSystem;
 
 use super::BlendSpace;
 use crate::bridge::WgpuRendererRegistry;
+use crate::scene::Primitive;
 use crate::theme::{recipe_color, WgpuTheme};
-use crate::types::{Color, Primitive, Rect, Size};
+use crate::types::{Color, Rect, Size};
 use crate::walker::{
     walk_app_tree, walk_app_tree_cached_with_capabilities, WalkCache, WalkOptions, WalkOutput,
 };
@@ -105,7 +106,7 @@ struct Shape {
 
 fn shape(primitive: &Primitive) -> Option<Shape> {
     #[cfg(feature = "slug")]
-    let placed = |path: &crate::types::PlacedVectorPath| {
+    let placed = |path: &crate::scene::PlacedVectorPath| {
         let bounds = path.path.bounds;
         Rect::new(
             crate::types::Point::new(path.origin_px[0], path.origin_px[1]),

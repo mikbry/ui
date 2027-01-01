@@ -3040,8 +3040,9 @@ fn fs_solid_color() -> @location(0) vec4<f32> {{
             use crate::components::BlendSpace;
             use crate::render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
             use crate::render::layer_scissor;
+            use crate::scene::{Primitive, Scene};
             use crate::theme::WgpuTheme;
-            use crate::types::{Primitive, Scene, Size};
+            use crate::types::Size;
             use crate::walker::{walk_app_tree_cached_with_capabilities, WalkCache, WalkOptions};
             use mikui_core::components::{Button, Mikui as CoreMikui};
             use mikui_runtime::ButtonVariant;
@@ -3092,7 +3093,7 @@ fn fs_solid_color() -> @location(0) vec4<f32> {{
                 .iter()
                 .position(|p| matches!(p, Primitive::PushLayer(_)))
                 .expect("supports_disabled_layers must push a PushLayer marker");
-            let crate::types::Primitive::PushLayer(marker) = &primitives[push_at] else {
+            let crate::scene::Primitive::PushLayer(marker) = &primitives[push_at] else {
                 unreachable!("position() already matched a PushLayer here");
             };
             let pop_at = primitives
@@ -3749,7 +3750,8 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
         fn composite_preserves_the_childrens_own_fractional_clip_coverage_exactly_once() {
             use crate::components::DISABLED_CSS_ALPHA_FACTOR;
             use crate::render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
-            use crate::types::{Color, CornerRadii, Point, Primitive, Quad, Rect, Scene, Size};
+            use crate::scene::{Primitive, Quad, Scene};
+            use crate::types::{Color, CornerRadii, Point, Rect, Size};
             use mikui_text::BitmapTextSystem;
 
             const SIZE: u32 = 8;

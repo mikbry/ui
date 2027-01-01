@@ -120,9 +120,9 @@ pub mod prelude;
 pub mod drawer;
 pub mod dropdowns;
 pub mod render;
-pub mod render_command;
 mod render_defaults;
 pub mod renderer;
+pub mod scene;
 mod scene_rules;
 pub mod scroll;
 #[doc(hidden)]
@@ -266,8 +266,8 @@ pub use render::DebugFrame;
 pub use render::RenderOutcome;
 #[cfg(native_shell)]
 pub use render::Renderer;
-pub use render_command::{build_render_commands, classify_primitive, RenderCommand, RenderLane};
 pub use renderer::WgpuRenderer;
+pub use scene::command::{build_render_commands, classify_primitive, RenderCommand, RenderLane};
 pub use scroll::{ScrollState, WheelDelta};
 pub use text_edit::TextEditState;
 pub use toast_stack::{Toast, ToastId, ToastStack, ToastTarget};
@@ -363,20 +363,20 @@ mod system_text_tests;
 mod transitions_cache_tests;
 
 // Low-level types
+pub use scene::{Backdrop, Icon, Primitive, Quad, Scene, Shadow, Stroke, Text};
 pub use types::BaseDirection;
 pub use types::{
-    clamped_physical_size, growth_target, rect_contains, AtlasRect, Axis, Backdrop, Color,
-    Constraints, CornerRadii, Element, FontFaceId, FontWeight, GlyphKey, GlyphPlacement,
-    GuiTriangle, HitRegion, Icon, IconId, IconMask, Insets, PanelLayout, Point, Primitive, Quad,
-    RasterizedGlyph, Rect, Scene, Shadow, Size, StackCursor, StackStyle, Stroke, Text, TextAlign,
-    TextBuffer, TextStyle,
+    clamped_physical_size, growth_target, rect_contains, AtlasRect, Axis, Color, Constraints,
+    CornerRadii, Element, FontFaceId, FontWeight, GlyphKey, GlyphPlacement, GuiTriangle, HitRegion,
+    IconId, IconMask, Insets, PanelLayout, Point, RasterizedGlyph, Rect, Size, StackCursor,
+    StackStyle, TextAlign, TextBuffer, TextStyle,
 };
 
 // #139: the scene-level VectorPath primitive's placement struct. Gated the
 // same as the `Primitive::VectorPath` variant itself (it's the only
 // consumer-facing way to construct one).
 #[cfg(feature = "slug")]
-pub use types::PlacedVectorPath;
+pub use scene::PlacedVectorPath;
 
 // Theme + cva-style variant system
 pub use theme::{
