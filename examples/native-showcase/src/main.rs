@@ -419,7 +419,10 @@ mod a11y_snapshots;
 #[cfg(test)]
 mod tests {
     use super::showcase_root;
-    use mikui_core::components::Mikui as CoreMikui;
+    use mikui_core::components::{
+        tabs::{self, TabsPart},
+        Mikui as CoreMikui,
+    };
     use mikui_runtime::NodeKind;
 
     #[test]
@@ -840,26 +843,21 @@ mod tests {
 
         assert_custom_row(14, 3, "textarea", "textarea");
 
-        // #581: `Tabs` lowers to a `View` wrapper (containing a Custom
-        // "tabs" bar as its first child, then one panel `View` per tab)
-        // rather than a bare `Custom` node directly (see
-        // `mikui_core::components::Tabs`' own doc) — so unlike every
-        // row above, this one can't go through `assert_custom_row`;
-        // each of its own two children is itself a wrapper `View` whose
-        // first child is the real "tabs" bar.
+        // `Tabs` is built from ordinary elements: a wrapper with the list,
+        // which holds one element for each tab, and then the panels.
         let tabs_row = app.tree().get(wrapper.children[15]).unwrap();
         assert_eq!(tabs_row.children.len(), 2, "tabs row length");
         for &id in &tabs_row.children {
-            let tabs_wrapper = app.tree().get(id).unwrap();
-            assert!(
-                matches!(tabs_wrapper.kind, NodeKind::View(_)),
-                "every tabs-row child must be Tabs' own View wrapper"
-            );
-            let bar = app.tree().get(tabs_wrapper.children[0]).unwrap();
-            let NodeKind::Custom { type_name, .. } = &bar.kind else {
-                panic!("the wrapper's first child must be the \"tabs\" bar")
-            };
-            assert_eq!(type_name, "tabs");
+            let part = |id| tabs::part(app.tree(), id);
+            let children = |id| app.tree().get(id).unwrap().children.clone();
+            assert_eq!(part(id), Some(TabsPart::Root));
+            let list = children(id)[0];
+            assert_eq!(part(list), Some(TabsPart::List));
+            let triggers = children(list);
+            assert_eq!(triggers.len(), 2, "two tabs");
+            for trigger in triggers {
+                assert_eq!(part(trigger), Some(TabsPart::Trigger));
+            }
         }
 
         // Each Select is a wrapper around its trigger and its list.

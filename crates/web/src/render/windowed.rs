@@ -634,7 +634,6 @@ impl Window {
                 "position:absolute; inset-inline:0; top:0; overflow:clip",
             )?;
             self.rail.insert_before(&row, Some(&self.after))?;
-            recheck_tabs_panel_focusability_after_mount(&row);
             Ok(row_tab_stop(&row, false)?.is_some())
         })();
         dispose_windowed_collections(&row);
@@ -730,8 +729,6 @@ impl Window {
                         spec.row_top(index)
                     ))?;
                     self.rail.insert_before(&row, Some(&before))?;
-                    install_tabs_keydown(&self.document, &row)?;
-                    recheck_tabs_panel_focusability_after_mount(&row);
                     entry.insert(MountedRow {
                         element: row,
                         _listeners: listeners,

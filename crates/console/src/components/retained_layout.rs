@@ -212,6 +212,8 @@ fn collect_leaves<'a>(
                     && !mikui_core::components::input_group::is_group(node)
                     // A Slider's thumbs are empty views, drawn by the walker.
                     && super::slider_root(tree, node.id).is_none()
+                    // So is a Tabs' list.
+                    && !super::is_tabs_list(tree, node.id)
                     && view_depth < MAX_VIEW_DEPTH
                     && collect_leaves(
                         tree,

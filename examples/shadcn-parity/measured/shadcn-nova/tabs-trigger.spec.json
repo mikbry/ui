@@ -1,0 +1,146 @@
+{
+  "page": "tabs-specimens",
+  "rendered": true,
+  "specimen": "[data-specimen-variant={variant}][data-specimen-orientation={orientation}][data-specimen-selected={selected}][data-specimen-disabled={disabled}][data-specimen-icon={icon}]",
+  "axes": {
+    "variant": [
+      "default",
+      "line"
+    ],
+    "orientation": [
+      "horizontal",
+      "vertical"
+    ],
+    "selected": [
+      "false",
+      "true"
+    ],
+    "disabled": [
+      "false",
+      "true"
+    ],
+    "icon": [
+      "none",
+      "plain",
+      "inline-start",
+      "inline-end"
+    ]
+  },
+  "states": [
+    "rest",
+    "hover",
+    "focus",
+    "pressed"
+  ],
+  "unreachable": [
+    {
+      "state": "hover",
+      "disabled": "true"
+    },
+    {
+      "state": "focus-hover",
+      "disabled": "true"
+    },
+    {
+      "state": "pressed",
+      "disabled": "true"
+    }
+  ],
+  "drive": {
+    "pointer": "{specimen} [data-slot=tabs-trigger]",
+    "focus": "{specimen} [data-slot=tabs-trigger]"
+  },
+  "parts": {
+    "tabs-trigger/root": {
+      "selector": "{specimen} [data-slot=tabs-trigger]",
+      "web": ".tabs-trigger[role=tab]",
+      "target": {
+        "tag": "button",
+        "type": "button",
+        "role": "tab"
+      },
+      "keep": {
+        "font-size": "the recipe's, which the page's text happens to give a bare element too"
+      }
+    },
+    "tabs-trigger/underline": {
+      "selector": "{specimen} [data-slot=tabs-trigger]",
+      "pseudo": "::after",
+      "when": {
+        "icon": "none"
+      },
+      "web": ".tabs-trigger[role=tab]::after",
+      "target": {
+        "tag": "button",
+        "type": "button",
+        "role": "tab"
+      },
+      "inherited": [
+        "color",
+        "font-weight",
+        "line-height",
+        "text-wrap-mode",
+        "pointer-events"
+      ]
+    }
+  },
+  "on": {
+    "variant": {
+      "line": ":is([data-variant=line] > *)"
+    },
+    "orientation": {
+      "vertical": "[data-orientation=vertical]"
+    },
+    "selected": {
+      "true": "[data-active]"
+    },
+    "disabled": {
+      "true": ":is(:disabled, [aria-disabled=true])"
+    },
+    "icon": {
+      "plain": ":has(> svg:not([data-icon]))",
+      "inline-start": ":has(> [data-icon=inline-start])",
+      "inline-end": ":has(> [data-icon=inline-end])"
+    },
+    "focus": {
+      "true": ":focus-visible"
+    },
+    "hover": {
+      "true": ":hover"
+    },
+    "pressed": {
+      "true": ":active"
+    }
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing",
+  "webOnly": {
+    "display": "box type in the document, which the other renderers have no use for",
+    "position": "places a part against another; the other renderers place what they draw",
+    "flex-grow": "sharing of a flex row; the other renderers lay the row out themselves",
+    "flex-basis": "sharing of a flex row; the other renderers lay the row out themselves",
+    "align-items": "layout inside the part, which each renderer builds itself",
+    "justify-content": "layout inside the part, which each renderer builds itself; start in the vertical orientation, else centre",
+    "text-wrap-mode": "a single line, which the other renderers draw as such",
+    "pointer-events": "hit testing of the DOM; the other renderers hit test what they draw",
+    "content": "makes a pseudo element exist; the other renderers draw the part itself"
+  },
+  "excluded": {
+    "-webkit-text-fill-color": "follows the text colour, and no part draws what it colours",
+    "-webkit-text-stroke-color": "follows the text colour, and no part draws what it colours",
+    "caret-color": "follows the text colour, and no part draws what it colours",
+    "column-rule-color": "follows the text colour, and no part draws what it colours",
+    "row-rule-color": "follows the text colour, and no part draws what it colours",
+    "text-decoration-color": "follows the text colour, and no part draws what it colours",
+    "text-emphasis-color": "follows the text colour, and no part draws what it colours",
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
+    "font-family": "the page's font, which the component inherits"
+  },
+  "verify": {
+    "renderers": [
+      "dom",
+      "webgpu"
+    ],
+    "canvasCheck": "tabs-cells.mjs",
+    "control": "{specimen} [data-slot=tabs-trigger]:first-child"
+  }
+}

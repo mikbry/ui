@@ -19,13 +19,6 @@ use mikui_runtime::{AppTree, NodeId, NodeKind};
 
 type Log<T> = Rc<RefCell<Vec<T>>>;
 
-fn prop(tree: &AppTree, id: NodeId, name: &str) -> serde_json::Value {
-    match &tree.get(id).unwrap().kind {
-        NodeKind::Custom { props, .. } => props[name].clone(),
-        _ => panic!("not a custom node"),
-    }
-}
-
 /// Which of `nodes` are shown.
 fn shown(screen: &Screen, nodes: &[NodeId]) -> Vec<bool> {
     let tree = screen.live.borrow();
@@ -173,6 +166,10 @@ fn one_decided_item_decides_its_group() {
     assert_untouched(&screen, before);
 }
 
+fn selected_tab(tree: &AppTree, bar: NodeId) -> usize {
+    tabs::read(tree, bar).unwrap().selected.unwrap()
+}
+
 fn decided_tabs(selected: usize, count: usize, log: &Log<usize>) -> Tabs {
     let log = Rc::clone(log);
     (0..count)
@@ -208,12 +205,12 @@ fn an_ignored_choice_leaves_decided_tabs_and_their_panels_alone() {
     assert_untouched(&screen, before);
 
     screen.run(decided_tabs(2, 3, &log)).unwrap();
-    assert_eq!(prop(&screen.live.borrow(), bar, "selected"), 2);
+    assert_eq!(selected_tab(&screen.live.borrow(), bar), 2);
     assert_eq!(shown(&screen, &panels), [false, false, true]);
     assert_like_fresh(&screen, &screen.build(decided_tabs(2, 3, &log)), &[]);
 
     screen.run(decided_tabs(2, 2, &log)).unwrap();
-    assert_eq!(prop(&screen.live.borrow(), bar, "selected"), 1);
+    assert_eq!(selected_tab(&screen.live.borrow(), bar), 1);
     assert_eq!(shown(&screen, &panels[..2]), [false, true]);
 }
 
@@ -307,12 +304,12 @@ fn a_value_can_pass_from_the_component_to_the_application_and_back() {
     let screen = Screen::new(all(None));
     let states = |screen: &Screen| {
         let tree = screen.live.borrow();
-        let bar = find(
-            &tree,
-            |kind| matches!(kind, NodeKind::Custom { type_name, .. } if type_name == "tabs"),
-        );
+        let bar: Vec<_> = below(&tree, tree.root())
+            .into_iter()
+            .filter(|&id| tabs::part(&tree, id) == Some(tabs::TabsPart::Root))
+            .collect();
         let mut states = vec![checked(&tree, checkboxes(&tree)[0])];
-        states.push(prop(&tree, bar[0], "selected") == 1);
+        states.push(selected_tab(&tree, bar[0]) == 1);
         drop(tree);
         states.extend(open_items(screen));
         states

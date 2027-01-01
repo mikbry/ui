@@ -56,6 +56,8 @@ pub(super) enum Role {
     Entry,
     PasswordText,
     Slider,
+    PageTab,
+    PageTabList,
 }
 
 /// States and interfaces that only some objects have, as the bits `bridge.c`
@@ -363,6 +365,8 @@ fn role(control: Control) -> Role {
         Control::RadioItem => Role::RadioMenuItem,
         Control::List => Role::ListBox,
         Control::ListItem => Role::ListItem,
+        Control::TabList => Role::PageTabList,
+        Control::Tab => Role::PageTab,
         Control::ComboBox => Role::ComboBox,
         Control::Edit => Role::Entry,
         Control::Dialog => Role::Dialog,
@@ -372,7 +376,8 @@ fn role(control: Control) -> Role {
         Control::Alert => Role::Notification,
         Control::Status => Role::StatusBar,
         Control::Navigation => Role::Landmark,
-        Control::Group | Control::Other => Role::Panel,
+        // AT-SPI has no role of its own for what a tab shows.
+        Control::TabPanel | Control::Group | Control::Other => Role::Panel,
     }
 }
 
@@ -413,7 +418,8 @@ pub(super) fn nodes(
             let checked = element.toggled.or(element.selected.filter(|_| radio));
             set(checked.is_some(), flag::CHECKABLE);
             set(checked == Some(true), flag::CHECKED);
-            let option = element.control == Control::ListItem;
+            let tab = element.control == Control::Tab;
+            let option = tab || element.control == Control::ListItem;
             set(option && !disabled, flag::SELECTABLE);
             set(option && element.selected == Some(true), flag::SELECTED);
             set(element.modal, flag::MODAL);
@@ -422,7 +428,7 @@ pub(super) fn nodes(
                 element.selection.is_some_and(|list| list.multiple),
                 flag::MULTISELECTABLE,
             );
-            let (choose, deselect) =
+            let (mut choose, mut deselect) =
                 details
                     .choices
                     .others(node.id)
@@ -449,6 +455,22 @@ pub(super) fn nodes(
                             decided(elements::remove_from_selection(choice)),
                         )
                     });
+            if tab {
+                // One tab of the list is always chosen by choosing another.
+                let choice = Choice {
+                    disabled,
+                    press: element.press,
+                    selected: element.selected == Some(true),
+                    multiple: false,
+                    others: true,
+                };
+                choose = match elements::select_child(choice) {
+                    Request::Nothing => Choose::Nothing,
+                    Request::Press => Choose::Press,
+                    Request::Refuse(_) => Choose::Refuse,
+                };
+                deselect = Choose::Refuse;
+            }
             if let Some(editor) = &element.editor {
                 // On every editor, so that no interface comes or goes: these
                 // states say what it takes.

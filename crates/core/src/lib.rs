@@ -104,8 +104,8 @@ pub mod prelude {
         Progress, Questionnaire, QuestionnaireLayout, RadioCards, RadioFields, RadioGroup,
         RadioItem, RangeSlider, ScrollArea, SegmentedSelect, Select, SelectOption, Separator,
         SeparatorOrientation, ShortcutTooltip, Skeleton, Slider, Spinner, Switch, SwitchSize,
-        Table, TableCell, TableRow, Tabs, Text, TextField, Textarea, TextureHandle, ToastPlacement,
-        ToastViewport, Toggle, ToggleGroup, ToggleGroupItem, Tooltip, View,
+        TabItem, Table, TableCell, TableRow, Tabs, Text, TextField, Textarea, TextureHandle,
+        ToastPlacement, ToastViewport, Toggle, ToggleGroup, ToggleGroupItem, Tooltip, View,
     };
 
     // Types that the components and their logic take or return.
@@ -120,7 +120,7 @@ pub mod prelude {
         AvatarGroupCount, AvatarSize, BadgeColors, BadgePalette, BreadcrumbList,
         ButtonIconPosition, CardContent, CardFooter, CardHeader, CardSize, CommandGroup,
         CommandItem, ItemSpacing, ItemWidth, MenubarPanel, PaginationLink, SliderOrientation,
-        TextFieldKind,
+        TabsOrientation, TabsReading, TabsVariant, TextFieldKind,
     };
     pub use crate::headless::code_block::{
         CodeAction, CodeLine, LineVariant as CodeLineVariant, Tone as CodeTone,

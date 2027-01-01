@@ -1,0 +1,26 @@
+{
+  "page": "tabs-placed",
+  "theme": "light",
+  "viewport": { "width": 1280, "height": 800 },
+  "query": ["variant", "orientation", "tabs", "selected", "content", "panels", "width", "height"],
+  "inputs": [
+    {"variant": ["default", "line"], "orientation": ["horizontal", "vertical"], "content": ["box"], "tabs": ["1", "3", "5"], "selected": ["0"]},
+    {"variant": ["default", "line"], "orientation": ["horizontal", "vertical"], "content": ["box"], "tabs": ["3"], "selected": ["2"]},
+    {"variant": ["default", "line"], "orientation": ["horizontal", "vertical"], "content": ["box"], "tabs": ["5"], "selected": ["4"]},
+    {"variant": ["default", "line"], "orientation": ["horizontal", "vertical"], "content": ["box"], "tabs": ["3"], "selected": ["0"], "width": ["400"]},
+    {"variant": ["default", "line"], "orientation": ["horizontal", "vertical"], "content": ["box"], "tabs": ["5"], "selected": ["0"], "width": ["100"]},
+    {"variant": ["default", "line"], "orientation": ["vertical"], "content": ["box"], "tabs": ["3"], "selected": ["0"], "width": ["60"]},
+    {"variant": ["default", "line"], "orientation": ["horizontal", "vertical"], "content": ["box"], "tabs": ["3"], "selected": ["0"], "height": ["200"]},
+    {"variant": ["default", "line"], "orientation": ["vertical"], "content": ["box"], "tabs": ["5"], "selected": ["4"], "height": ["80"]},
+    {"variant": ["default", "line"], "orientation": ["horizontal", "vertical"], "content": ["box"], "tabs": ["3"], "selected": ["1"], "panels": ["false"]},
+    {"variant": ["default", "line"], "orientation": ["horizontal", "vertical"], "content": ["box"], "tabs": ["3"], "selected": ["0"], "width": ["400"], "height": ["200"], "panels": ["false"]},
+    {"variant": ["default", "line"], "orientation": ["horizontal", "vertical"], "content": ["text"], "tabs": ["3"], "selected": ["0"]},
+    {"variant": ["default", "line"], "orientation": ["horizontal", "vertical"], "content": ["text"], "tabs": ["3"], "selected": ["1"], "width": ["200"]}
+  ],
+  "parts": {
+    "root": "[data-placed] [data-slot=tabs]",
+    "list": "[data-placed] [data-slot=tabs-list]",
+    "triggers": ["[data-placed] [data-slot=tabs-trigger]"],
+    "panel": "[data-placed] [data-slot=tabs-content]:not([hidden])"
+  }
+}

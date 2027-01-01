@@ -81,6 +81,27 @@ fn custom(tree: &AppTree, root: NodeId, kind: &str) -> NodeId {
         .unwrap_or_else(|| panic!("no {kind}"))
 }
 
+fn tabs_root(tree: &AppTree, root: NodeId) -> NodeId {
+    all(tree, root)
+        .into_iter()
+        .find(|&id| tabs::part(tree, id) == Some(tabs::TabsPart::Root))
+        .expect("no tabs")
+}
+
+/// The chosen index of the list of this kind.
+fn chosen_of(tree: &AppTree, root: NodeId, kind: &str) -> serde_json::Value {
+    if kind == "tabs" {
+        return tabs::read(tree, tabs_root(tree, root))
+            .unwrap()
+            .selected
+            .into();
+    }
+    match &tree.get(custom(tree, root, kind)).unwrap().kind {
+        NodeKind::Custom { props, .. } => props["selected"].clone(),
+        _ => unreachable!(),
+    }
+}
+
 fn button(tree: &AppTree, root: NodeId, label: &str) -> NodeId {
     all(tree, root)
         .into_iter()
@@ -246,7 +267,7 @@ fn show_tooltip(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
 }
 
 fn pick_tab(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
-    let id = custom(tree, root, "tabs");
+    let id = tabs_root(tree, root);
     tabs::select(tree, id, 1)
 }
 
@@ -1565,7 +1586,7 @@ fn a_kept_choice_stays_inside_a_list_that_became_shorter() {
                 v.child(tabs)
             },
             |tree, root| {
-                let id = custom(tree, root, "tabs");
+                let id = tabs_root(tree, root);
                 tabs::select(tree, id, 2)
             },
         ),
@@ -1583,11 +1604,7 @@ fn a_kept_choice_stays_inside_a_list_that_became_shorter() {
                 }),
                 step(move |window| {
                     let tree = &window.tree;
-                    let id = custom(tree, component(tree), kind);
-                    let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
-                        unreachable!()
-                    };
-                    let chosen = &props["selected"];
+                    let chosen = chosen_of(tree, component(tree), kind);
                     assert!(
                         chosen.is_null() || chosen.as_u64() == Some(0),
                         "{kind} chose {chosen} of one"
@@ -1967,7 +1984,7 @@ fn choose_last_match(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
 }
 
 fn pick_last_tab(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
-    let id = custom(tree, root, "tabs");
+    let id = tabs_root(tree, root);
     tabs::select(tree, id, 2)
 }
 

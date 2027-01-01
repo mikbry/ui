@@ -49,8 +49,13 @@ pub struct HostActions {
     pub press: bool,
 }
 
+/// A disabled tab is still a focus stop.
+fn reachable(node: &AccessNode) -> bool {
+    !node.disabled || matches!(node.role, AccessRole::Tab(_))
+}
+
 fn supports(node: &AccessNode, action: NativeAction, host: HostActions) -> bool {
-    if node.disabled {
+    if node.disabled && !(action == NativeAction::Focus && reachable(node)) {
         return false;
     }
     match action {
@@ -291,7 +296,7 @@ impl NativeProjection {
                 name: node.name.clone(),
                 description: node.description.clone(),
                 disabled: node.disabled,
-                focusable: node.focusable && !node.disabled,
+                focusable: node.focusable && reachable(node),
                 actions: [NativeAction::Focus, NativeAction::Press]
                     .into_iter()
                     .filter(|&action| supports(node, action, host))
@@ -303,7 +308,7 @@ impl NativeProjection {
             .filter(|&target| {
                 source
                     .node(target)
-                    .is_some_and(|node| node.focusable && !node.disabled)
+                    .is_some_and(|node| node.focusable && reachable(node))
             })
             .map_or(NativeNodeId::WINDOW, |target| self.ids[&target]);
         let positions = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();

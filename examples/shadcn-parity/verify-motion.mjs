@@ -1,4 +1,4 @@
-// How the Switch, Select, Slider, Button and Badge move: our canvas against the
+// How the Switch, Select, Slider, Button, Tabs and Badge move: our canvas against the
 // reference at the same times of the same motion.
 //
 //   node verify-motion.mjs [part[:i/n]...]
@@ -8,12 +8,13 @@
 // Needs Chrome and a build (build.sh). The reference's animations are paused and
 // set to each time. The canvas has a clock of its own for tests
 // (debug_set_motion_time). The Switch and the trigger are compared by what the
-// painter was given, as are the Button, the Badge and the ring of the Slider's thumb, the
-// list by pixels.
+// painter was given, as are the Button, the Tabs, the Badge and the ring of the
+// Slider's thumb, the list by pixels.
 import { setTimeout as delay } from 'node:timers/promises';
 import { underOutline } from './badge-cells.mjs';
 import { cut, roles } from './button-cells.mjs';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from './canvas-paint.mjs';
+import { tabsMotion } from './motion-tabs.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 import { over, parse, settle } from './measured/verify-canvas.mjs';
 
@@ -64,8 +65,10 @@ const button = (cdp, type, point) => cdp.send('Input.dispatchMouseEvent',
 // Where no Button is.
 const corner = { x: 1, y: 1 };
 
-async function page(url, height, run, source) {
-  const size = cdp => cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: 1, mobile: false });
+// Another `scale` than 1 is Chrome's own: an emulated one does not cut an
+// outline to device pixels.
+async function page(url, height, run, { source, scale = 1 } = {}) {
+  const size = cdp => cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: scale === 1 ? 1 : 0, mobile: false });
   const before = async cdp => {
     await size(cdp);
     await cdp.send('Page.enable');
@@ -77,11 +80,11 @@ async function page(url, height, run, source) {
     await media(cdp, false);
     await evaluate(cdp, `document.fonts.ready.then(() => ${settle})`, { awaitPromise: true });
     await run(cdp);
-  }, { coldStart: true, before: source && before });
+  }, { coldStart: true, scale, before: source && before });
 }
 
 // The canvas page, made so that the drawn texture can be read.
-async function canvasPage(query, height, run) {
+async function canvasPage(query, height, run, scale) {
   const url = `${origin}/webgpu.html?${query}`;
   await page(url, height, async cdp => {
     await delay(500);
@@ -91,7 +94,7 @@ async function canvasPage(query, height, run) {
     const time = ms => api(`api.debug_set_motion_time?.(${ms}); await ${settle};`);
     const running = () => api('return api.debug_motion_running?.();');
     await run(cdp, { api, time, running, linear });
-  }, `if (navigator.gpu) { ${CANVAS_BACKDROP}; (${trackMessagePaint})(); }`);
+  }, { scale, source: `if (navigator.gpu) { ${CANVAS_BACKDROP}; (${trackMessagePaint})(); }` });
 }
 
 // ---- The Switch.
@@ -891,6 +894,7 @@ const PARTS = {
   still,
   slider: () => sliderRing('light', 'en'),
   'slider-dark': () => sliderRing('dark', 'ar'),
+  tabs: () => tabsMotion({ origin, times, page, canvasPage, crawl, hold, finish, move, click, press, media, same, LENGTH, COLOR }),
   button: () => buttons('light', 'en', VARIANT, POINTER),
   // Invalid, its border is translucent here: what lies under it shows.
   'button-dark': () => buttons('dark', 'ar', VARIANT,

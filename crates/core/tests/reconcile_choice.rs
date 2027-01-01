@@ -171,24 +171,32 @@ fn pages(labels: &[&str]) -> Tabs {
     })
 }
 
+fn pages_root(screen: &Screen) -> NodeId {
+    let tree = screen.live.borrow();
+    let found = below(&tree, tree.root())
+        .into_iter()
+        .find(|&id| tabs::part(&tree, id) == Some(tabs::TabsPart::Root));
+    found.expect("the node")
+}
+
 /// The label of the selected tab and the texts of the shown panels.
 fn page(screen: &Screen) -> (String, Vec<String>) {
-    let (_, bar) = props(screen, "tabs");
-    let selected = bar["selected"].as_u64().unwrap() as usize;
-    let label = bar["labels"][selected].as_str().unwrap().to_owned();
+    let root = pages_root(screen);
     let tree = screen.live.borrow();
+    let reading = tabs::read(&tree, root).unwrap();
+    let label = reading.labels[reading.selected.unwrap()].clone();
     let shown = texts(&tree)
         .into_iter()
         .filter(|(id, _)| {
             let panel = tree.get(*id).unwrap().parent.unwrap();
-            !tree.get(panel).unwrap().resolved.hidden
+            reading.panels.contains(&Some(panel)) && !tree.get(panel).unwrap().resolved.hidden
         })
         .map(|(_, text)| text);
     (label, shown.collect())
 }
 
 fn select_tab(screen: &Screen, index: usize) {
-    let id = props(screen, "tabs").0;
+    let id = pages_root(screen);
     tabs::select(&mut screen.live.borrow_mut(), id, index);
 }
 

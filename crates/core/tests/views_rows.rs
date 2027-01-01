@@ -1223,11 +1223,9 @@ fn a_chosen_tab_is_followed_by_its_key_before_its_label() {
     let chosen = |window: &RunningWindow| {
         nodes(window)
             .into_iter()
-            .find_map(|id| match &window.tree.get(id).unwrap().kind {
-                NodeKind::Custom { type_name, props } if type_name == "tabs" => {
-                    Some((id, props["selected"].as_u64().unwrap()))
-                }
-                _ => None,
+            .find_map(|id| {
+                let reading = tabs::read(&window.tree, id)?;
+                Some((id, reading.selected.unwrap()))
             })
             .expect("a bar")
     };
@@ -1250,7 +1248,9 @@ fn a_chosen_tab_is_followed_by_its_key_before_its_label() {
                         NodeKind::Text(text) => {
                             let panel = window.tree.get(id).unwrap().parent.unwrap();
                             let hidden = window.tree.get(panel).unwrap().resolved.hidden;
-                            (!hidden).then(|| text.content.clone())
+                            let in_panel =
+                                tabs::part(&window.tree, panel) == Some(tabs::TabsPart::Panel);
+                            (in_panel && !hidden).then(|| text.content.clone())
                         }
                         _ => None,
                     })

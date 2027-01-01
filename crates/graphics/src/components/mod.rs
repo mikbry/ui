@@ -211,7 +211,6 @@ pub use scroll_area::{forget_painted_scroll_areas, painted_scroll_areas, painted
 pub(crate) use scroll_area::{paint_bar, AreaBar, LaidBar};
 pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions, ScrollAreaViewport};
 pub use scrollbar::scrollbar;
-pub(crate) use segmented_select::segmented_select_quads;
 pub use segmented_select::{
     segmented_select, DEFAULT_HEIGHT_PX as SEGMENTED_SELECT_HEIGHT_PX,
     SEGMENT_WIDTH_PX as SEGMENTED_SELECT_SEGMENT_WIDTH_PX,

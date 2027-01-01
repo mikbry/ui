@@ -179,7 +179,12 @@ fn reduced_motion_cancels_textarea_tabs_and_select_transitions() {
 
     set_reduced_motion(false);
     for control in &controls {
-        assert!(computed(control, "transition-property").contains("color"));
+        // The Tabs trigger moves every property, as the reference does.
+        let moved = computed(control, "transition-property");
+        match control.tag_name().as_str() {
+            "BUTTON" => assert_eq!(moved, "all"),
+            _ => assert!(moved.contains("color")),
+        }
         let style = control.unchecked_ref::<HtmlElement>().style();
         style.set_property("color", "white").unwrap();
         assert_eq!(transition_count(control), 1);

@@ -245,10 +245,14 @@ On the Web (wasm32) there are no threads to block: `Blocking`, `BlockingError`,
 - `SurfaceEdge`
 - `SvgError`
 - `SwitchSize`
+- `TabItem`
 - `TableAction`
 - `TableCell`
 - `TableController`
 - `TableRow`
+- `TabsOrientation`
+- `TabsReading`
+- `TabsVariant`
 - `TextAlign`
 - `TextError`
 - `TextFieldKind`
@@ -396,12 +400,14 @@ The state and behavior of a component, with no drawing.
 - `NoopPlatformHost`
 - `OverlayEntry`
 - `OverlayStack`
+- `page_query` (root only)
 - `place_anchored`
 - `PlatformError`
 - `PlatformHost`
 - `PointerButton`
 - `PopoverState`
 - `reduced_motion`
+- `replace_page_query` (root only)
 - `ResolvedStyle`
 - `Routed`
 - `set_reduced_motion`

@@ -199,6 +199,8 @@ fn the_bridge_reads_the_roles_and_flags_the_translation_writes() {
         (Role::Entry, "ENTRY", "entry"),
         (Role::PasswordText, "PASSWORD_TEXT", "password text"),
         (Role::Slider, "SLIDER", "slider"),
+        (Role::PageTab, "PAGE_TAB", "page tab"),
+        (Role::PageTabList, "PAGE_TAB_LIST", "page tab list"),
     ];
     assert_eq!(entries.len(), roles.len());
     for (index, ((role, constant, name), entry)) in roles.into_iter().zip(entries).enumerate() {
