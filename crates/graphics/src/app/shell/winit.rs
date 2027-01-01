@@ -167,6 +167,8 @@ impl Shell<WinitHost> {
 
 /// Run `application`, which has one window, on winit. With `HEADLESS` set,
 /// its content is laid out once and no window opens.
+// With the UIKit window as well, `run_in_window` takes that one.
+#[cfg_attr(uikit_shell, allow(dead_code))]
 pub(super) fn run_on_winit(
     application: Application,
     host: Option<Rc<dyn PlatformHost>>,

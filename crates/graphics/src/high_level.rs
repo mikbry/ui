@@ -599,7 +599,7 @@ impl Mikui {
                 .run_app(&mut app)
                 .map_err(|e| MikuiError::rendering(format!("event loop run failed: {e}")))
         }
-        #[cfg(uikit_shell)]
+        #[cfg(all(uikit_shell, not(winit_shell)))]
         return Err(MikuiError::initialization(
             "on iOS only an `Application` opens a window; use `mikui::run` or `Application::run`",
         ));
