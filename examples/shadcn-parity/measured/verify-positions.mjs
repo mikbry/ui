@@ -81,7 +81,7 @@ export async function verifyPositions(system, folder, { data, parts, painted, ce
       box && origin && { x: box.x - origin.x, y: box.y - origin.y, width: box.width, height: box.height }])));
   };
   const differences = [];
-  let compared = 0;
+  let compared = 0, largest = 0;
   await Promise.all(Object.keys(system.directions).map(dir => {
     const mine = cases.filter(one => one.dir === dir);
     const start = `http://127.0.0.1:${port}/${pane}?component=${config.page}`;
@@ -125,6 +125,7 @@ export async function verifyPositions(system, folder, { data, parts, painted, ce
           const halved = renderer === 'webgpu' && centred.includes(name.split(' ')[0]);
           const compare = box => halved ? { x: box.x, width: box.width, middle: box.y + box.height / 2 } : box;
           const [a, b] = [want && compare(want), found && compare(found)];
+          if (want && found) largest = Math.max(largest, ...Object.keys(a).map(side => Math.abs(a[side] - b[side])));
           if (!want || !found || Object.keys(a).some(side => !(Math.abs(a[side] - b[side]) <= NEAR))) {
             differences.push(`${at} ${name}: expected ${JSON.stringify(want ?? null)}, found ${JSON.stringify(found ?? null)}`);
           }
@@ -135,5 +136,5 @@ export async function verifyPositions(system, folder, { data, parts, painted, ce
   for (const entry of mirrored.filter(entry => !used.has(entry))) {
     differences.push(`ours mirrors no box of ${entry.part} in ${entry.dir}`);
   }
-  return { differences, compared, cases: cases.length, mirrored, centred: renderer === 'webgpu' ? centred : [] };
+  return { differences, compared, largest, cases: cases.length, mirrored, centred: renderer === 'webgpu' ? centred : [] };
 }

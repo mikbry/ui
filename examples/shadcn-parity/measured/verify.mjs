@@ -975,7 +975,7 @@ async function main(args) {
                 console.log(`not compared in ${name}: the height of the box of ${component}'s ${found.centred.join(', ')}, `
                   + 'which the canvas has no inline box for; the middle is compared');
               }
-              console.log(`${component}: compared the places of ${found.compared} of ${found.cases} cases in ${name}`);
+              console.log(`${component}: compared the places of ${found.compared} of ${found.cases} cases in ${name}, at most ${Number(found.largest.toFixed(3))} px apart`);
             });
           }
         }
