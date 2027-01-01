@@ -1073,3 +1073,27 @@ fn an_anchor_in_a_row_that_is_away_can_still_be_extended() {
     let to = text(&tree, "name 3");
     assert!(!state.extend(&mut tree, at(to, 1)));
 }
+
+#[test]
+fn a_cell_over_several_columns_copies_as_one_cell() {
+    use crate::components::{Table, TableCell, TableRow};
+
+    let app = crate::components::Mikui::new().child(
+        Table::new()
+            .row(
+                TableRow::new()
+                    .cell(TableCell::text("a"))
+                    .cell(TableCell::text("b"))
+                    .cell(TableCell::text("c")),
+            )
+            .row(
+                TableRow::new()
+                    .cell(TableCell::text("Total").col_span(2))
+                    .cell(TableCell::text("d")),
+            ),
+    );
+    let mut copied = CopiedText::new(None);
+    copied.push(app.tree(), app.tree().root(), (0, 0)..(END, END));
+    // One tab for each cell boundary, whatever the columns.
+    assert_eq!(copied.finish().as_deref(), Some("a\tb\tc\nTotal\td"));
+}

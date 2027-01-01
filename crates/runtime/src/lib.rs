@@ -120,9 +120,10 @@ pub use style::{
     BREAKPOINT_MD_PX, BREAKPOINT_SM_PX,
 };
 pub use tree::{
-    AppTree, AspectRatioValue, ButtonProps, Direction, FieldOrientation, FieldSlot, HeldText,
-    IconColor, IconLabel, IconProps, ImageProps, ImageSource, Node, NodeId, NodeKind,
-    TextFieldKind, TextFieldProps, TextProps, TextureHandle, Transform, ViewProps,
+    table_row_columns, AppTree, AspectRatioValue, ButtonProps, Direction, FieldOrientation,
+    FieldSlot, HeldText, IconColor, IconLabel, IconProps, ImageProps, ImageSource, Node, NodeId,
+    NodeKind, TextFieldKind, TextFieldProps, TextProps, TextureHandle, Transform, ViewProps,
+    MAX_COL_SPAN,
 };
 
 pub mod windowed;

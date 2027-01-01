@@ -27,8 +27,9 @@ use crate::terminal_text::{clip_to_columns, column_width, display_width, fit_to_
 use mikui_core::components::slider;
 use mikui_core::components::view_input::ViewInput;
 use mikui_runtime::{
-    tree_access_semantics, AccessChecked, AccessRole, ActionId, AppTree, ButtonVariant, ColorRole,
-    FieldSlot, Node, NodeId, NodeKind, ResolvedStyle, TableSectionKind, TextVariant,
+    table_row_columns, tree_access_semantics, AccessChecked, AccessRole, ActionId, AppTree,
+    ButtonVariant, ColorRole, FieldSlot, Node, NodeId, NodeKind, ResolvedStyle, TableSectionKind,
+    TextVariant,
 };
 
 /// Console-side projection of a runtime `Button` node.
@@ -3376,7 +3377,8 @@ fn push_table_lines(
     let column_count = sections
         .iter()
         .flat_map(|s| s.rows.iter())
-        .map(Vec::len)
+        .filter_map(|row| table_row_columns(tree, row).last())
+        .map(|(_, first, span)| first + span)
         .max()
         .unwrap_or(0);
     if column_count == 0 {
@@ -3487,12 +3489,21 @@ fn push_table_lines(
 
     for section in &sections {
         for row in &section.rows {
-            let cells: Vec<_> = row
-                .iter()
-                .zip(&widths)
-                .map(|(&id, &width)| table_cell_text(tree, id, viewport_width_px, width))
-                .collect();
-            let formatted = clamp_line_width(format_table_row(&cells, &widths), term_width);
+            // A cell over several columns takes theirs and the separators
+            // between them.
+            let mut cells = Vec::with_capacity(row.len());
+            let mut taken = Vec::with_capacity(widths.len());
+            for (id, first, span) in table_row_columns(tree, row) {
+                let width =
+                    widths[first..first + span].iter().sum::<usize>() + sep_width * (span - 1);
+                cells.push(table_cell_text(tree, id, viewport_width_px, width));
+                taken.push(width);
+            }
+            let used = table_row_columns(tree, row)
+                .last()
+                .map_or(0, |(_, first, span)| first + span);
+            taken.extend_from_slice(&widths[used..]);
+            let formatted = clamp_line_width(format_table_row(&cells, &taken), term_width);
             let line = match section.kind {
                 TableSectionKind::Header => Line::TableHeaderRow(formatted),
                 TableSectionKind::Footer => Line::TableFooterRow(formatted),
@@ -6513,6 +6524,51 @@ mod tests {
         );
     }
     // DEBUG_PROBE_1
+
+    #[test]
+    fn a_cell_over_several_columns_takes_them_and_the_separators_between() {
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let row = |texts: &[(&str, u16)]| {
+            texts
+                .iter()
+                .fold(CoreTableRow::new(), |row, &(text, span)| {
+                    row.cell(TableCell::text(text).col_span(span))
+                })
+        };
+        let app = Mikui::new().child(
+            Table::new()
+                .row(row(&[("one", 1), ("two", 1), ("three", 1), ("x", 1)]))
+                .row(row(&[("Total", 3), ("9", 1)]))
+                .row(row(&[("a", 1), ("spanning text", 2)])),
+        );
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            80,
+        );
+        let rows: Vec<&str> = layout
+            .iter()
+            .filter_map(|line| match line {
+                Line::TableRow(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        // It asks for nothing, so its text is cut to the columns it takes,
+        // and the columns past a short row stay empty.
+        assert_eq!(
+            rows,
+            [
+                "one │ two │ three │ x",
+                "Total             │ 9",
+                "a   │ spanning t… │  ",
+            ]
+        );
+    }
 
     #[test]
     fn an_explicit_w_20_table_negotiates_its_columns_against_20_columns_not_the_terminal() {

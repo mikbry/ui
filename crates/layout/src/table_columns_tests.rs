@@ -139,6 +139,8 @@ struct Built {
     sections: Vec<NodeId>,
     /// Every row's cells, the head's first.
     rows: Vec<Vec<NodeId>>,
+    /// The measured area of each of those.
+    places: Vec<Vec<Area>>,
     row_ids: Vec<NodeId>,
     /// Each text and control with the area it was measured at, and a text's
     /// width on one line.
@@ -172,6 +174,7 @@ fn build(case: &Value) -> Built {
     let table = tree.push_table_unchecked(around, class(""));
     let mut sections = Vec::new();
     let mut rows = Vec::new();
+    let mut places = Vec::new();
     let mut row_ids = Vec::new();
     let mut placed_texts = Vec::new();
     let mut placed_controls = Vec::new();
@@ -189,12 +192,19 @@ fn build(case: &Value) -> Built {
         let row = tree.push_table_row_unchecked(*sections.last().unwrap(), class(""));
         row_ids.push(row);
         let mut row_cells = Vec::new();
-        for (column, head) in heads.iter().enumerate() {
-            let place = Area {
-                x: head.x,
-                width: head.width,
-                ..*band
+        let row_places: Vec<Area> = if index == 0 {
+            heads.clone()
+        } else {
+            cells.iter().filter(|c| c.y == band.y).copied().collect()
+        };
+        for &place in &row_places {
+            // A cell takes the columns whose heads' middles it is across.
+            let across = |head: &Area| {
+                let middle = head.x + head.width / 2.0;
+                middle >= place.x && middle < place.x + place.width
             };
+            let column = heads.iter().position(across).expect("a column");
+            let span = heads.iter().filter(|head| across(head)).count();
             let control = controls.iter().find(|c| place.holds(**c));
             let written = if index == 0 {
                 width_class(kind, column)
@@ -202,7 +212,7 @@ fn build(case: &Value) -> Built {
                 ""
             };
             // The last column of these two is `text-right` in every row.
-            let names = if matches!(kind, "demo" | "actions") && column + 1 == heads.len() {
+            let names = if matches!(kind, "demo" | "actions") && column + span == heads.len() {
                 "text-right"
             } else if kind == "wrap" && index > 0 {
                 "whitespace-normal"
@@ -215,6 +225,7 @@ fn build(case: &Value) -> Built {
                 TableCellKind::Data
             };
             let cell = tree.push_table_cell_unchecked(row, cell_kind, class(names));
+            tree.set_table_cell_col_span(cell, span as u16);
             if let Some(&control) = control {
                 let id = if control.width == 16.0 {
                     tree.push_custom(cell, "checkbox", Value::Null, "").unwrap()
@@ -253,6 +264,7 @@ fn build(case: &Value) -> Built {
             row_cells.push(cell);
         }
         rows.push(row_cells);
+        places.push(row_places);
     }
     Built {
         tree,
@@ -260,6 +272,7 @@ fn build(case: &Value) -> Built {
         table,
         sections,
         rows,
+        places,
         row_ids,
         texts: placed_texts,
         controls: placed_controls,
@@ -282,7 +295,8 @@ fn compare(case: &Value) -> (Vec<String>, f32) {
     }
     for (r, row) in built.rows.iter().enumerate() {
         for (c, &cell) in row.iter().enumerate() {
-            got.push((format!("row {r} column {c}"), size(cell), heads[c].width));
+            let measured = built.places[r][c].width;
+            got.push((format!("row {r} cell {c} width"), size(cell), measured));
         }
     }
     // The second pass is the Web's, which asks again with the table's own width.
@@ -304,7 +318,7 @@ fn compare(case: &Value) -> (Vec<String>, f32) {
     }
 
     // Heights and positions down the page, from the table's top. The caption
-    // and a cell over several columns are not built here.
+    // is not built here.
     let rect = |id: NodeId| layout.get(id).expect("a rect");
     let top = rect(built.table).origin.y;
     let sections = areas(&case["sections"]);
@@ -339,15 +353,33 @@ fn compare(case: &Value) -> (Vec<String>, f32) {
     assert_eq!(built.texts.len(), areas(&case["texts"]).len(), "every text");
     assert_eq!(built.controls.len(), areas(&case["controls"]).len());
     let left = rect(built.table).origin.x;
+    for (r, row) in built.rows.iter().enumerate() {
+        for (c, &cell) in row.iter().enumerate() {
+            downward.push((
+                format!("row {r} cell {c} x"),
+                rect(cell).origin.x - left,
+                built.places[r][c].x - table.x,
+            ));
+        }
+    }
+    let head_bottom = heads[0].y + heads[0].height;
+    let sided = case["kind"] == "demo" || case["kind"] == "actions";
     for (i, &(id, measured, widest)) in built.texts.iter().enumerate() {
         // A text's box spans its cell, and its line stands on one side of it.
         let node = built.tree.get(id).expect("a text");
         let spare = (rect(id).size.width - widest).max(0.0);
-        let x = match layout.text_style(id, &node.resolved).text_side {
-            Some(mikui_runtime::style::TextSide::Right) => rect(id).origin.x + spare,
-            _ => rect(id).origin.x,
+        let right = match layout.text_style(id, &node.resolved).text_side {
+            Some(side) => side == mikui_runtime::style::TextSide::Right,
+            None => case["dir"] == "rtl",
         };
-        downward.push((format!("text {i} x"), x - left, measured.x - table.x));
+        let x = rect(id).origin.x + if right { spare } else { 0.0 };
+        // Right to left, a head without a class is left out: ours starts at
+        // the inline start, which is not where the data has it.
+        let last = heads[heads.len() - 1];
+        let unsided_head = measured.y < head_bottom && !(sided && last.holds(measured));
+        if case["dir"] != "rtl" || !unsided_head {
+            downward.push((format!("text {i} x"), x - left, measured.x - table.x));
+        }
         downward.push((
             format!("text {i} y"),
             rect(id).origin.y - top + GLYPH_TOP,
@@ -379,6 +411,7 @@ fn compare(case: &Value) -> (Vec<String>, f32) {
         };
         let entry = worst.entry(measure).or_default();
         *entry = entry.max(off);
+        largest = largest.max(off);
         if off > TOLERANCE {
             wrong.push(format!("{name}: {ours}, measured {theirs}"));
         }
@@ -395,11 +428,15 @@ fn compare(case: &Value) -> (Vec<String>, f32) {
 }
 
 fn columns_of(kind: &str) {
+    measured_cases(kind, "ltr");
+}
+
+fn measured_cases(kind: &str, dir: &str) {
     let mut wrong = Vec::new();
     let mut largest = 0.0_f32;
     let mut seen = 0;
     for case in cases() {
-        if case["kind"] != kind || case["dir"] != "ltr" {
+        if case["kind"] != kind || case["dir"] != dir {
             continue;
         }
         seen += 1;
@@ -414,7 +451,7 @@ fn columns_of(kind: &str) {
         }
     }
     assert_eq!(seen, 4, "one case per width");
-    println!("{kind}: largest difference {largest} px");
+    println!("{kind} {dir}: largest difference {largest} px");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
@@ -446,6 +483,17 @@ fn the_columns_of_check_are_the_measured_ones() {
 #[test]
 fn the_columns_of_wrap_are_the_measured_ones() {
     columns_of("wrap");
+}
+
+#[test]
+fn the_columns_of_span_are_the_measured_ones() {
+    columns_of("span");
+}
+
+#[test]
+fn cells_over_several_columns_are_as_measured_right_to_left() {
+    measured_cases("span", "rtl");
+    measured_cases("demo", "rtl");
 }
 
 #[test]
@@ -734,4 +782,69 @@ fn a_cell_that_arranges_itself_is_not_centred() {
             "{cell_class:?} {child_class:?}"
         );
     }
+}
+
+/// A table of one body, each row's cells given as a text and a column count.
+fn spans(rows: &[&[(&str, u16)]], cell_class: &str) -> (AppTree, Exact, NodeId, Vec<NodeId>) {
+    let mut tree = AppTree::new();
+    let mut measure = Exact::default();
+    for (text, width) in [("a", 20.0), ("b", 40.0), ("long", 184.0), ("c", 4.0)] {
+        measure.widths.insert(text.into(), width);
+    }
+    let table = tree.push_table_unchecked(tree.root(), class(""));
+    let body = tree.push_table_section_unchecked(table, TableSectionKind::Body, class(""));
+    let mut cells = Vec::new();
+    for row in rows {
+        let row_id = tree.push_table_row_unchecked(body, class(""));
+        for &(text, span) in *row {
+            let kind = TableCellKind::Data;
+            let cell = tree.push_table_cell_unchecked(row_id, kind, class(cell_class));
+            tree.set_table_cell_col_span(cell, span);
+            tree.push_text(cell, text, TextVariant::Body, "").unwrap();
+            cells.push(cell);
+        }
+    }
+    (tree, measure, table, cells)
+}
+
+fn close(found: &[f32], expected: &[f32]) {
+    let all = found.iter().zip(expected);
+    assert!(
+        found.len() == expected.len() && { all }.all(|(a, b)| (a - b).abs() < TOLERANCE),
+        "{found:?}, expected {expected:?}"
+    );
+}
+
+#[test]
+fn a_span_past_the_single_cells_makes_columns() {
+    let (tree, measure, table, _) = spans(&[&[("long", 3)], &[("a", 1)]], "");
+    let widths = table_column_widths(&tree, &measure, 100.0, table, 100.0);
+    // 200 px asked of columns of 36, 0 and 0: the first has all the content.
+    close(&widths, &[200.0, 0.0, 0.0]);
+    let (tree, measure, table, _) = spans(&[&[("long", 2)]], "");
+    let widths = table_column_widths(&tree, &measure, 100.0, table, 100.0);
+    close(&widths, &[100.0, 100.0]);
+}
+
+#[test]
+fn a_span_shares_what_it_asks_in_proportion_to_the_content() {
+    let (tree, measure, table, cells) = spans(&[&[("a", 1), ("b", 1)], &[("long", 2)]], "");
+    let widths = table_column_widths(&tree, &measure, 100.0, table, 100.0);
+    close(&widths, &[78.26, 121.74]);
+    let layout = compute_layout(&tree, Size::new(100.0, 600.0), &measure);
+    let spanning = layout.get(cells[2]).expect("a cell");
+    assert_eq!((spanning.origin.x, spanning.size.width), (0.0, 200.0));
+}
+
+#[test]
+fn a_span_asks_for_nothing_beside_flex_1_columns() {
+    let rows: &[&[(&str, u16)]] = &[&[("a", 1), ("b", 1)], &[("long", 2)]];
+    let (tree, measure, table, cells) = spans(rows, "flex-1");
+    let (plain_tree, plain_measure, plain, _) = spans(&rows[..1], "flex-1");
+    let widths = table_column_widths(&tree, &measure, 300.0, table, 300.0);
+    let without = table_column_widths(&plain_tree, &plain_measure, 300.0, plain, 300.0);
+    close(&widths, &without);
+    let layout = compute_layout(&tree, Size::new(300.0, 600.0), &measure);
+    let spanning = layout.get(cells[2]).expect("a cell");
+    assert_eq!(spanning.size.width, 300.0);
 }

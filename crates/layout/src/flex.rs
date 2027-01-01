@@ -3266,7 +3266,32 @@ fn place_along(
 /// width each cell is forced to is table-specific.
 struct TableRowInfo {
     id: NodeId,
-    cells: Vec<NodeId>,
+    /// Each visible cell with its first column and its number of columns.
+    cells: Vec<(NodeId, usize, usize)>,
+}
+
+impl TableRowInfo {
+    /// The cell that takes column `j` and no other.
+    fn single(&self, j: usize) -> Option<NodeId> {
+        let found = self
+            .cells
+            .iter()
+            .find(|&&(_, first, span)| first == j && span == 1);
+        found.map(|&(cell, ..)| cell)
+    }
+}
+
+/// The cells over several columns, those over the fewest first, which is the
+/// order a browser gives them their width in.
+fn spanning_cells(section_rows: &[(NodeId, Vec<TableRowInfo>)]) -> Vec<(NodeId, usize, usize)> {
+    let rows = section_rows.iter().flat_map(|(_, rows)| rows);
+    let mut cells: Vec<_> = rows
+        .flat_map(|row| &row.cells)
+        .filter(|&&(.., span)| span > 1)
+        .copied()
+        .collect();
+    cells.sort_by_key(|&(.., span)| span);
+    cells
 }
 
 /// Every row's cells, plus each column's negotiated *inputs* — basis
@@ -3336,6 +3361,7 @@ fn table_column_plan(
                 .map(|row_id| {
                     let row_node = tree.get(row_id).expect("visible row must exist");
                     let cells = visible_children(tree, measure, viewport_width, row_node);
+                    let cells = mikui_runtime::table_row_columns(tree, &cells).collect();
                     TableRowInfo { id: row_id, cells }
                 })
                 .collect();
@@ -3348,7 +3374,12 @@ fn table_column_plan(
         .flat_map(|(_, rows)| rows.iter())
         .collect();
 
-    let max_cols = all_rows.iter().map(|r| r.cells.len()).max().unwrap_or(0);
+    let max_cols = all_rows
+        .iter()
+        .filter_map(|r| r.cells.last())
+        .map(|&(_, first, span)| first + span)
+        .max()
+        .unwrap_or(0);
 
     // Every row shares one column-width table, so it only makes sense to
     // negotiate one shared gap too — the max across rows errs toward more
@@ -3376,21 +3407,27 @@ fn table_column_plan(
         && all_rows
             .iter()
             .flat_map(|r| &r.cells)
-            .all(|&cell| leaves_width_to_the_table(tree, cell));
+            .all(|&(cell, ..)| leaves_width_to_the_table(tree, cell));
     for &(section, ref rows) in &section_rows {
         for row in rows {
             // A cell's own default beats a `whitespace-normal` above it.
             let nowrap = follows_browser
                 || inherited_nowrap(tree, viewport_width, [row.id, section, node.id]) == Some(true);
-            for &cell in &row.cells {
+            for &(cell, ..) in &row.cells {
                 let above = Some([row.id, section, node.id]);
                 table_box::note_cell(tree, measure, viewport_width, cell, nowrap, above);
             }
         }
     }
     if follows_browser {
-        let (basis, columns) =
-            automatic_columns(tree, measure, viewport_width, &section_rows, max_cols);
+        let (basis, columns) = automatic_columns(
+            tree,
+            measure,
+            viewport_width,
+            &section_rows,
+            max_cols,
+            col_gap,
+        );
         return TableColumnPlan {
             section_rows,
             max_cols,
@@ -3407,8 +3444,12 @@ fn table_column_plan(
     let mut basis = vec![0.0_f32; max_cols];
     let mut grow = vec![false; max_cols];
     let mut ceiling = vec![f32::INFINITY; max_cols];
+    // A cell over several columns asks for nothing here.
     for row in &all_rows {
-        for (j, &cell_id) in row.cells.iter().enumerate() {
+        for &(cell_id, j, span) in &row.cells {
+            if span > 1 {
+                continue;
+            }
             let w = natural_width(tree, measure, viewport_width, cell_id);
             basis[j] = basis[j].max(w);
             let cell_style = &tree.get(cell_id).expect("cell must exist").resolved;
@@ -3494,11 +3535,15 @@ fn automatic_columns(
     viewport_width: f32,
     section_rows: &[(NodeId, Vec<TableRowInfo>)],
     max_cols: usize,
+    col_gap: f32,
 ) -> (Vec<f32>, Vec<AutomaticColumn>) {
     let mut content = vec![0.0_f32; max_cols];
     let mut columns = vec![AutomaticColumn::default(); max_cols];
     for row in section_rows.iter().flat_map(|(_, rows)| rows) {
-        for (j, &cell_id) in row.cells.iter().enumerate() {
+        for &(cell_id, j, span) in &row.cells {
+            if span > 1 {
+                continue;
+            }
             let node = tree.get(cell_id).expect("cell must exist");
             let style = node.resolved.at_viewport(viewport_width);
             let width = box_natural_width(tree, measure, viewport_width, node);
@@ -3512,7 +3557,7 @@ fn automatic_columns(
             }
         }
     }
-    let basis = (0..max_cols)
+    let mut basis: Vec<f32> = (0..max_cols)
         .map(|j| match columns[j].written {
             None => content[j],
             Some(w) if w >= content[j] => w,
@@ -3525,6 +3570,19 @@ fn automatic_columns(
             }
         })
         .collect();
+    for (cell_id, first, span) in spanning_cells(section_rows) {
+        let node = tree.get(cell_id).expect("cell must exist");
+        let written = explicit_width_px(&node.resolved.at_viewport(viewport_width));
+        let width = box_natural_width(tree, measure, viewport_width, node);
+        let asked = width.max(written.unwrap_or(0.0)) - col_gap * (span - 1) as f32;
+        let range = first..first + span;
+        if asked > basis[range.clone()].iter().sum() {
+            let shares = shared_widths(&basis[range.clone()], &columns[range.clone()], asked);
+            for (width, share) in basis[range].iter_mut().zip(shares) {
+                *width = width.max(share);
+            }
+        }
+    }
     (basis, columns)
 }
 
@@ -3542,8 +3600,8 @@ fn automatic_narrowest(
         section_rows
             .iter()
             .flat_map(|(_, rows)| rows)
-            .filter_map(|row| row.cells.get(j))
-            .map(|&cell_id| tree.get(cell_id).expect("cell must exist"))
+            .filter_map(|row| row.single(j))
+            .map(|cell_id| tree.get(cell_id).expect("cell must exist"))
             .filter(|node| !node.resolved.at_viewport(viewport_width).shrink_0)
             .map(|node| box_min_content_width(tree, measure, viewport_width, node))
             .fold(column.unshrunk, f32::max)
@@ -3560,32 +3618,47 @@ fn automatic_widths(
     available: f32,
 ) -> Vec<f32> {
     let preferred = &plan.basis;
-    let total: f32 = preferred.iter().sum();
-    if available >= total {
-        // Written columns keep their width and the others share the rest,
-        // unless every column is written.
-        let all_written = columns.iter().all(|c| c.written.is_some());
-        let shares = |c: &AutomaticColumn| all_written || c.written.is_none();
-        let sharing: Vec<usize> = (0..columns.len())
-            .filter(|&j| shares(&columns[j]))
-            .collect();
-        let weight: f32 = sharing.iter().map(|&j| preferred[j]).sum();
-        let rest = available - (total - weight);
-        let mut widths = preferred.clone();
-        for &j in &sharing {
-            widths[j] = if weight > 0.0 {
-                rest * preferred[j] / weight
-            } else {
-                rest / sharing.len() as f32
-            };
-        }
-        return widths;
+    if available >= preferred.iter().sum() {
+        return shared_widths(preferred, columns, available);
     }
-
     let narrowest = table_column_floor(tree, measure, viewport_width, plan);
+    between_widths(&narrowest, preferred, columns, available)
+}
+
+/// The widths where `available` is no less than the preferred ones: written
+/// columns keep theirs and the others share the rest, unless every column is
+/// written.
+fn shared_widths(preferred: &[f32], columns: &[AutomaticColumn], available: f32) -> Vec<f32> {
+    let total: f32 = preferred.iter().sum();
+    let all_written = columns.iter().all(|c| c.written.is_some());
+    let shares = |c: &AutomaticColumn| all_written || c.written.is_none();
+    let sharing: Vec<usize> = (0..columns.len())
+        .filter(|&j| shares(&columns[j]))
+        .collect();
+    let weight: f32 = sharing.iter().map(|&j| preferred[j]).sum();
+    let rest = available - (total - weight);
+    let mut widths = preferred.to_vec();
+    for &j in &sharing {
+        widths[j] = if weight > 0.0 {
+            rest * preferred[j] / weight
+        } else {
+            rest / sharing.len() as f32
+        };
+    }
+    widths
+}
+
+/// The widths where `available` is less than the preferred ones.
+fn between_widths(
+    narrowest: &[f32],
+    preferred: &[f32],
+    columns: &[AutomaticColumn],
+    available: f32,
+) -> Vec<f32> {
+    let total: f32 = preferred.iter().sum();
     let least: f32 = narrowest.iter().sum();
     if available <= least {
-        return narrowest;
+        return narrowest.to_vec();
     }
     // The written columns reach their width first, then the others grow.
     let first: Vec<f32> = (0..columns.len())
@@ -3599,9 +3672,9 @@ fn automatic_widths(
         .collect();
     let middle: f32 = first.iter().sum();
     let (from, to, from_total, to_total) = if available >= middle {
-        (&first, preferred, middle, total)
+        (&first[..], preferred, middle, total)
     } else {
-        (&narrowest, &first, least, middle)
+        (narrowest, &first[..], least, middle)
     };
     // `from_total <= available < to_total`, so the divisor is positive.
     let share = (available - from_total) / (to_total - from_total);
@@ -3634,7 +3707,7 @@ fn column_content_floor(
     section_rows
         .iter()
         .flat_map(|(_, rows)| rows.iter())
-        .filter_map(|row| row.cells.get(j).copied())
+        .filter_map(|row| row.single(j))
         .map(|cell_id| {
             let cell_style = &tree.get(cell_id).expect("cell must exist").resolved;
             if cell_style.shrink_0 {
@@ -3657,14 +3730,46 @@ fn table_column_floor(
     plan: &TableColumnPlan,
 ) -> Vec<f32> {
     let rows = &plan.section_rows;
-    (0..plan.max_cols)
+    let mut floor: Vec<f32> = (0..plan.max_cols)
         .map(|j| match &plan.automatic {
             Some(columns) => {
                 automatic_narrowest(tree, measure, viewport_width, rows, j, columns[j])
             }
             None => column_content_floor(tree, measure, viewport_width, rows, j),
         })
-        .collect()
+        .collect();
+    let Some(columns) = &plan.automatic else {
+        return floor;
+    };
+    for (cell_id, first, span) in spanning_cells(rows) {
+        let node = tree.get(cell_id).expect("cell must exist");
+        let style = node.resolved.at_viewport(viewport_width);
+        let narrowest = if style.shrink_0 {
+            let width = box_natural_width(tree, measure, viewport_width, node);
+            width.max(explicit_width_px(&style).unwrap_or(0.0))
+        } else {
+            box_min_content_width(tree, measure, viewport_width, node)
+        };
+        let asked = narrowest - plan.col_gap * (span - 1) as f32;
+        let range = first..first + span;
+        if asked > floor[range.clone()].iter().sum() {
+            let preferred = &plan.basis[range.clone()];
+            let shares = if asked >= preferred.iter().sum() {
+                shared_widths(preferred, &columns[range.clone()], asked)
+            } else {
+                between_widths(
+                    &floor[range.clone()],
+                    preferred,
+                    &columns[range.clone()],
+                    asked,
+                )
+            };
+            for (width, share) in floor[range].iter_mut().zip(shares) {
+                *width = width.max(share);
+            }
+        }
+    }
+    floor
 }
 
 /// Resolves a `Table`'s own outer box width down to the per-column
@@ -3918,10 +4023,12 @@ fn resolve_table_column_widths(
     // shrink *floor* each column gets is `floor` above, not this flag.
     let col_plans: Vec<ChildPlan> = (0..plan.max_cols)
         .map(|j| {
+            // A column may have no cell of its own, only part of a wider one.
             let placeholder = all_rows
                 .iter()
-                .find_map(|r| r.cells.get(j).copied())
-                .expect("every column index below max_cols has at least one cell");
+                .find_map(|r| r.cells.first())
+                .map(|&(cell, ..)| cell)
+                .expect("a table with columns has a cell");
             ChildPlan {
                 id: placeholder,
                 is_view: true,
@@ -4084,7 +4191,7 @@ fn layout_table(
             let mut cursor_x = plan.row_pad_x;
             let mut row_content_height = 0.0_f32;
             let (line_above, line_below) = lines.next().unwrap_or_default();
-            for (j, &cell_id) in row.cells.iter().enumerate() {
+            for (j, &(cell_id, first, span)) in row.cells.iter().enumerate() {
                 // #274 review round 4's P2: the gap used *here* must be
                 // the same shared `col_gap` the budget above negotiated
                 // columns against — a row with its own, different `gap-*`
@@ -4094,7 +4201,9 @@ fn layout_table(
                 if j > 0 && col_gap > 0.0 {
                     cursor_x += col_gap;
                 }
-                let w = col_widths.get(j).copied().unwrap_or(0.0);
+                let columns = col_widths.get(first..first + span);
+                let w = columns.map_or(0.0, |widths| widths.iter().sum::<f32>())
+                    + col_gap * (span - 1) as f32;
                 let computed =
                     layout_subtree_forced_width(tree, measure, viewport_width, cell_id, w, None);
                 let mut height = computed.size.height + line_above + line_below;

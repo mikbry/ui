@@ -409,10 +409,46 @@ pub struct TableRowProps {}
 /// only ever say "column header or not", with no way to represent a row
 /// header (`<th scope="row">`) even though this module's own doc always
 /// documented that use case — see [`TableCellKind`]'s own doc.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableCellProps {
     #[serde(default)]
     pub kind: TableCellKind,
+    /// The columns the cell takes, from 1 to [`MAX_COL_SPAN`].
+    #[serde(default = "one_column")]
+    pub col_span: u16,
+}
+
+/// The most columns a cell takes, as in a browser.
+pub const MAX_COL_SPAN: u16 = 1000;
+
+fn one_column() -> u16 {
+    1
+}
+
+impl Default for TableCellProps {
+    fn default() -> Self {
+        Self {
+            kind: TableCellKind::default(),
+            col_span: one_column(),
+        }
+    }
+}
+
+/// Each cell of a row with its first column and its number of columns. `cells`
+/// are the row's cells that take part, in order.
+pub fn table_row_columns<'a>(
+    tree: &'a AppTree,
+    cells: &'a [NodeId],
+) -> impl Iterator<Item = (NodeId, usize, usize)> + 'a {
+    cells.iter().scan(0, move |next, &cell| {
+        let span = match tree.get(cell).map(|node| &node.kind) {
+            Some(NodeKind::TableCell(props)) => props.col_span.clamp(1, MAX_COL_SPAN).into(),
+            _ => 1,
+        };
+        let first = *next;
+        *next += span;
+        Some((cell, first, span))
+    })
 }
 
 impl TableCellProps {
@@ -2169,8 +2205,28 @@ impl AppTree {
         kind: TableCellKind,
         class: StyleClass,
     ) -> NodeId {
-        let node_kind = NodeKind::TableCell(TableCellProps { kind });
+        let node_kind = NodeKind::TableCell(TableCellProps {
+            kind,
+            ..Default::default()
+        });
         self.alloc_and_attach(parent, node_kind, class)
+    }
+
+    /// Set the columns a `TableCell` takes; 0 counts as 1 and more than
+    /// [`MAX_COL_SPAN`] as that. Whether it changed.
+    pub fn set_table_cell_col_span(&mut self, id: NodeId, col_span: u16) -> bool {
+        let col_span = col_span.clamp(1, MAX_COL_SPAN);
+        let changed = match self.node_mut(id).map(|node| &mut node.kind) {
+            Some(NodeKind::TableCell(props)) if props.col_span != col_span => {
+                props.col_span = col_span;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.touch(id);
+        }
+        changed
     }
 
     /// Append a `TextField` under `parent` (#312): a single-line editable

@@ -269,6 +269,7 @@ fn lower_cells(
         let cell_style = StyleClass::from_str(cell_class);
         let _ = cell_style.parse()?;
         let cell_id = tree.push_table_cell_unchecked(row_id, cell.kind, cell_style);
+        tree.set_table_cell_col_span(cell_id, cell.col_span);
         registry.lower_children(&mut cell.children, tree, cell_id)?;
     }
     Ok(())
@@ -356,6 +357,7 @@ impl Default for TableRow {
 /// [`TableCell::row_header`]/[`TableCell::row_header_text`].
 pub struct TableCell {
     kind: TableCellKind,
+    col_span: u16,
     class: String,
     children: Vec<Box<dyn Component>>,
 }
@@ -365,6 +367,7 @@ impl TableCell {
     pub fn new() -> Self {
         Self {
             kind: TableCellKind::Data,
+            col_span: 1,
             class: String::new(),
             children: Vec::new(),
         }
@@ -375,6 +378,7 @@ impl TableCell {
     pub fn header() -> Self {
         Self {
             kind: TableCellKind::ColumnHeader,
+            col_span: 1,
             class: String::new(),
             children: Vec::new(),
         }
@@ -386,6 +390,7 @@ impl TableCell {
     pub fn row_header() -> Self {
         Self {
             kind: TableCellKind::RowHeader,
+            col_span: 1,
             class: String::new(),
             children: Vec::new(),
         }
@@ -406,6 +411,23 @@ impl TableCell {
     /// child.
     pub fn row_header_text(content: impl Into<String>) -> Self {
         Self::row_header().child(Text::new(content))
+    }
+
+    /// The columns the cell takes, as `colSpan` in a browser: 1 by default,
+    /// and 0 counts as 1. At most 1000.
+    ///
+    /// ```
+    /// use mikui_core::components::{Table, TableCell, TableRow};
+    ///
+    /// let table = Table::new().footer_row(
+    ///     TableRow::new()
+    ///         .cell(TableCell::text("Total").col_span(3))
+    ///         .cell(TableCell::text("$2,500.00")),
+    /// );
+    /// ```
+    pub fn col_span(mut self, columns: u16) -> Self {
+        self.col_span = columns.max(1);
+        self
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {

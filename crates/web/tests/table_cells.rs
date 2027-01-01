@@ -1098,3 +1098,71 @@ async fn clearing_and_remounting_releases_table_resize_subscriptions_synchronous
     host.remove();
     js_sys::eval("window.__mikuiTableResizeTest.restore();").expect("restore resize APIs");
 }
+
+/// `colspan` is written only above 1, follows the tree in place, and leaves
+/// each `<col>` as it was.
+#[wasm_bindgen_test]
+async fn a_cell_over_several_columns_has_a_colspan_that_follows_the_tree() {
+    let core = CoreMikui::new().child(
+        Table::new()
+            .row(
+                TableRow::new()
+                    .cell(TableCell::text("a"))
+                    .cell(TableCell::text("b"))
+                    .cell(TableCell::text("c"))
+                    .cell(TableCell::text("d")),
+            )
+            .footer_row(
+                TableRow::new()
+                    .cell(TableCell::text("Total").col_span(3))
+                    .cell(TableCell::text("e")),
+            ),
+    );
+    let (tree, _unused_registry) = core.into_parts();
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    inject_default_css(&doc);
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = render_tree(&tree_rc.borrow(), &doc, &registry, "", &tree_rc).expect("render");
+    doc.body()
+        .expect("document body")
+        .append_child(&wrapper)
+        .expect("append wrapper");
+
+    let find = |selector: &str| {
+        wrapper
+            .query_selector(selector)
+            .expect("query_selector")
+            .expect("an element")
+    };
+    let table = find("table");
+    let total = find("tfoot td");
+    let last = find("tfoot td:nth-child(2)");
+    assert_eq!(total.get_attribute("colspan").as_deref(), Some("3"));
+    assert_eq!(last.get_attribute("colspan"), None);
+    assert_eq!(col_count(&table), 4);
+    let width = |el: &web_sys::Element| el.get_bounding_client_rect().width();
+    let spanned: f64 = (1..=3)
+        .map(|i| width(&find(&format!("tbody td:nth-child({i})"))))
+        .sum();
+    assert!((width(&total) - spanned).abs() < 0.1, "{}", width(&total));
+
+    let cell = {
+        let tree = tree_rc.borrow();
+        let found = tree.nodes().find_map(|node| match &node.kind {
+            mikui_runtime::NodeKind::TableCell(props) if props.col_span == 3 => Some(node.id),
+            _ => None,
+        });
+        found.expect("the spanning cell")
+    };
+    for (columns, attribute, cols) in [(1, None, 4), (3, Some("3"), 4), (5, Some("5"), 6)] {
+        tree_rc.borrow_mut().set_table_cell_col_span(cell, columns);
+        dispatch_window_resize();
+        wait_until(
+            || total.get_attribute("colspan").as_deref() == attribute && col_count(&table) == cols,
+            "the colspan and the columns follow the tree",
+        )
+        .await;
+    }
+    wrapper.remove();
+}

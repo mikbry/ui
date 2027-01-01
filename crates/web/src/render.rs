@@ -1717,6 +1717,16 @@ fn set_hidden_display(el: &Element, hidden: bool) -> Result<(), JsValue> {
     }
 }
 
+/// The `colspan` of a cell over several columns, and none on any other.
+pub(crate) fn set_col_span(cell: &mikui_runtime::Node, el: &Element) -> Result<(), JsValue> {
+    match &cell.kind {
+        NodeKind::TableCell(props) if props.col_span > 1 => {
+            el.set_attribute("colspan", &props.col_span.to_string())
+        }
+        _ => el.remove_attribute("colspan"),
+    }
+}
+
 /// Recomputes and reapplies `table_id`'s F1 column plan against the
 /// *current* `tree` and `table_el`'s current real available width (its
 /// parent's `client_width`, falling back to [`viewport_width_px`] only
@@ -1814,6 +1824,7 @@ fn apply_table_plan(
                     cell_el,
                     cell_node.resolved.at_viewport(viewport_width).hidden,
                 )?;
+                set_col_span(cell_node, cell_el)?;
             }
         }
     }

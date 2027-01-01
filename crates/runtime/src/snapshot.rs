@@ -151,6 +151,8 @@ pub enum KindSnapshot {
     TableRow,
     TableCell {
         cell_kind: crate::props::TableCellKind,
+        #[serde(skip_serializing_if = "is_one_column")]
+        col_span: u16,
     },
     TextField {
         value: String,
@@ -193,6 +195,10 @@ pub enum KindSnapshot {
         type_name: String,
         props: serde_json::Value,
     },
+}
+
+fn is_one_column(col_span: &u16) -> bool {
+    *col_span == 1
 }
 
 fn is_not_password(kind: &crate::tree::TextFieldKind) -> bool {
@@ -256,7 +262,10 @@ impl NodeSnapshot {
                 section_kind: s.kind,
             },
             crate::tree::NodeKind::TableRow(_) => KindSnapshot::TableRow,
-            crate::tree::NodeKind::TableCell(c) => KindSnapshot::TableCell { cell_kind: c.kind },
+            crate::tree::NodeKind::TableCell(c) => KindSnapshot::TableCell {
+                cell_kind: c.kind,
+                col_span: c.col_span,
+            },
             crate::tree::NodeKind::TextField(f) => KindSnapshot::TextField {
                 value: f.display_value().into_owned(),
                 placeholder: f.placeholder.clone(),

@@ -161,6 +161,7 @@ impl Output {
                     }
                 }
             }
+            NodeKind::TableCell(_) => super::set_col_span(node, &self.el)?,
             NodeKind::Table(_) => {
                 for (&section, section_el) in table_sections(tree, self.id, &self.el) {
                     let Some(section) = tree.get(section) else {
