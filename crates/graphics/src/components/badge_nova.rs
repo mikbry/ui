@@ -89,13 +89,20 @@ pub(crate) fn paint(
     if fill.a > 0.0 && fill.a < 1.0 {
         fill = composite_over(fill, ctx.current_background, BlendSpace::SrgbDirect);
     }
+    let mut edge = shown.border.unwrap_or(wanted.border);
+    if focus {
+        // The browser's ring of a focused link also paints the border, in its
+        // `outline-color`: that of a valid link's ring, invalid or not.
+        let valid = BadgeState {
+            invalid: false,
+            ..state
+        };
+        let tint = recipe_color(recipe.paint("default", dark, valid, None).ring, tokens);
+        edge = composite_over(tint, edge, BlendSpace::SrgbDirect);
+    }
     // The border lies over the badge's own fill.
-    let border = crate::theme::stroke_for_blend_space(
-        shown.border.unwrap_or(wanted.border),
-        fill,
-        ctx.current_background,
-        ctx.blend_space,
-    );
+    let border =
+        crate::theme::stroke_for_blend_space(edge, fill, ctx.current_background, ctx.blend_space);
     let text = shown.label.unwrap_or(wanted.label);
     let radius = recipe.radius_px(ctx.theme.tokens.spacing.radius_relaxed);
     let corner_radii = CornerRadii::all(radius);

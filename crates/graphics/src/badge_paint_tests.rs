@@ -302,7 +302,14 @@ fn an_invalid_badge_has_its_border_and_rings_only_with_focus() {
                     .and_then(|quad| quad.stroke)
                     .expect("a border");
                 let named = measured::link_border_color(measured_variant, true, focused);
-                assert_eq!(border.color, themed(&page, named), "{at}");
+                let mut expected = themed(&page, named);
+                if focused {
+                    // The browser's ring paints the border too, in the colour of
+                    // a valid link's ring.
+                    let valid = measured::link_shadows(Variant::Default, false, true);
+                    expected = srgb_over(themed(&page, valid[0].color), expected);
+                }
+                assert_eq!(border.color, expected, "{at}");
                 let ring = around(&output, node, width).and_then(|quad| quad.stroke);
                 let wanted = measured::link_shadows(measured_variant, true, focused)
                     .first()
