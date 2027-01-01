@@ -1,14 +1,16 @@
-// Packs the crates for crates.io, makes a project outside the repository from
-// the packages alone, then builds it and starts two programs in it: the first
-// Rust block of README.md and the `live_table` example. It opens windows and
-// needs a display and a GPU adapter; without them it fails.
+// Packs the crates for crates.io and makes a project outside the repository from
+// the packages alone. Each example that the package of `mikui` lists is copied,
+// unchanged, into a package of its own, whose only dependency is `mikui`; the
+// first Rust block of README.md is one more, `readme`. It builds them all, then
+// starts each in a real window. It needs a display and a GPU adapter; without
+// them it fails.
 //
 //   node scripts/check-outside-project.mjs [--minimum] [--allow-dirty] [--keep]
 //
 // `--minimum` instead compiles the project with the `rust-version` of `mikui`,
 // the versions of its dependencies chosen anew, as for a new user. It opens no
-// window, and takes the crates from their folders: the cargo of that version
-// cannot pack crates that need each other.
+// window, and takes the crates, the list and the examples from their folders:
+// the cargo of that version cannot pack crates that need each other.
 // `--allow-dirty` packs a tree with changes. `--keep` leaves the temporary
 // folder, which is made in RUNNER_TEMP when that is set.
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -16,11 +18,13 @@ import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileS
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileOf, formFaults, LIST, readList } from '../.github/scripts/examples-list.mjs';
 import { PUBLISHED } from '../.github/scripts/published-crates.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const SOURCES = join(root, 'crates/mikui/tests/fixtures/outside-project');
-const PROGRAMS = ['hello', 'live_table'];
+// The program of README.md, beside those of the list.
+const README = 'readme';
 // How long one program may run.
 const LIMIT = 60_000;
 const START = '\npub fn start() -> Result<(), mikui::MikuiError> { main() }\n';
@@ -34,16 +38,23 @@ export function firstRustBlock(markdown) {
   return found[1];
 }
 
+// The package of one listed example. A name can start with a digit, which Cargo
+// refuses, or be that of another package.
+const packageOf = name => `example-${name}`;
+
 /**
- * The manifests of the project: the workspace and its two packages. `crates`
- * are the packed crates, `{ name, path }`, the path from the workspace with `/`.
+ * The manifests of the project: the workspace, `plain`, `starts` and one package
+ * for each of the `examples` names. `crates` are the packed crates,
+ * `{ name, path }`, the path from the workspace with `/`.
  */
-export function manifests(version, crates) {
+export function manifests(version, crates, examples = []) {
   const own = name => `[package]\nname = "${name}"\nversion = "0.0.0"\nedition = "2021"\npublish = false\n`;
   const alone = name => `${name} = { version = "${version}", default-features = false }\n`;
+  const members = ['plain', 'starts', ...examples.map(packageOf)];
   return {
+    examples: Object.fromEntries(examples.map(name => [name, `${own(packageOf(name))}\n[dependencies]\nmikui = "${version}"\n`])),
     workspace: [
-      '[workspace]\nresolver = "2"\nmembers = ["plain", "starts"]\n',
+      `[workspace]\nresolver = "2"\nmembers = ${JSON.stringify(members).replaceAll(',', ', ')}\n`,
       `[patch.crates-io]\n${crates.map(({ name, path }) => `${name} = { path = ${JSON.stringify(path)} }\n`).join('')}`,
       '[profile.dev]\ndebug = 0\nincremental = false\n',
     ].join('\n'),
@@ -139,17 +150,18 @@ function checkSources(folder, env) {
 }
 
 /**
- * Builds the project in `folder` with the Rust version `channel` and starts its
- * programs. The file that names the version does not count outside the repository.
+ * Builds the project in `folder` with the Rust version `channel` and starts the
+ * `programs`. The file that names the version does not count outside the repository.
  */
-export function checkProject(folder, channel) {
+export function checkProject(folder, channel, programs) {
   const project = join(folder, 'project');
   const env = { ...outsideEnvironment(folder), RUSTUP_TOOLCHAIN: channel };
   checkVersion(project, env, channel);
   const cargo = args => run('cargo', args, { cwd: project, env });
   // With the version: a crate of crates.io in the build can have the same name.
   const own = name => `${name}@0.0.0`;
-  step('build plain', () => cargo(['build', '-p', own('plain')]));
+  const packages = ['plain', ...programs.filter(name => name !== README).map(packageOf)].flatMap(name => ['-p', own(name)]);
+  step('build plain and the examples', () => cargo(['build', ...packages]));
   step('crates come from the packages', () => checkSources(folder, env));
   step('features of mikui-graphics', () => {
     const [plain, starts] = ['plain', 'starts'].map(name =>
@@ -163,7 +175,7 @@ export function checkProject(folder, channel) {
   const windowed = { ...env };
   delete windowed.HEADLESS;
   delete windowed.MIKUI_APPKIT;
-  const failed = PROGRAMS.filter(name => {
+  const failed = programs.filter(name => {
     try {
       step(`start ${name}`, () => run(binary, [name], { cwd: project, env: windowed, timeout: LIMIT, killSignal: 'SIGKILL' }));
       return false;
@@ -182,13 +194,11 @@ function checkVersion(cwd, env, wanted) {
   if (!isVersion(printed, wanted)) throw new Error(`Rust ${wanted} is needed, and this is ${printed}`);
 }
 
-// Compiles both packages with the minimum Rust version and no lockfile.
+// Compiles every package with the minimum Rust version and no lockfile.
 function checkMinimum(folder, minimum) {
   const options = { cwd: join(folder, 'project'), env: minimumEnvironment(outsideEnvironment(folder), minimum) };
   checkVersion(options.cwd, options.env, minimum);
-  for (const name of ['plain', 'starts']) {
-    step(`check ${name} with Rust ${minimum}`, () => run('cargo', ['check', '-p', `${name}@0.0.0`], options));
-  }
+  step(`check the project with Rust ${minimum}`, () => run('cargo', ['check', '--workspace'], options));
 }
 
 function isInside(folder, path) {
@@ -215,29 +225,45 @@ function pack(folder, version, allowDirty) {
   }
 }
 
-// `pathOf` gives the path of a crate from the workspace, with `/`.
-function writeProject(folder, version, pathOf) {
+// The examples of the list in the folder of `mikui`: `{ name, path }`, the path
+// of the source.
+function listedExamples(mikui) {
+  const list = readList(mikui);
+  const faults = formFaults(list);
+  if (list.examples.some(({ name }) => [README, 'main', 'visible'].includes(name))) faults.push(`an example has a name of this check`);
+  if (faults.length) throw new Error(`${LIST}: ${faults.join('; ')}`);
+  return list.examples.map(example => ({ name: example.name, path: join(mikui, fileOf(example)) }));
+}
+
+// `pathOf` gives the path of a crate from the workspace, with `/`, and `mikui`
+// is the folder of that crate. Returns the names of the programs to start.
+function writeProject(folder, version, pathOf, mikui) {
   const project = join(folder, 'project');
   const write = (path, text) => {
     mkdirSync(join(project, path, '..'), { recursive: true });
     writeFileSync(join(project, path), text);
   };
-  const texts = manifests(version, PUBLISHED.map(name => ({ name, path: pathOf(name) })));
+  const examples = listedExamples(mikui);
+  const texts = manifests(version, PUBLISHED.map(name => ({ name, path: pathOf(name) })), examples.map(({ name }) => name));
   write('Cargo.toml', texts.workspace);
   write('plain/Cargo.toml', texts.plain);
   write('starts/Cargo.toml', texts.starts);
-  const programs = {
-    hello: firstRustBlock(readFileSync(join(root, 'README.md'), 'utf8')),
-    live_table: lines(readFileSync(join(root, 'crates/mikui/examples/live_table.rs'), 'utf8')),
-  };
-  for (const name of PROGRAMS) {
-    write(`plain/src/bin/${name}.rs`, programs[name]);
-    write(`starts/src/${name}.rs`, programs[name] + START);
+  // A module of `starts` has no `-` in its name.
+  const module = (name, source) => write(`starts/src/${name.replaceAll('-', '_')}.rs`, source + START);
+  const readme = firstRustBlock(readFileSync(join(root, 'README.md'), 'utf8'));
+  write(`plain/src/bin/${README}.rs`, readme);
+  module(README, readme);
+  for (const { name, path } of examples) {
+    const source = readFileSync(path);
+    write(`${packageOf(name)}/Cargo.toml`, texts.examples[name]);
+    write(`${packageOf(name)}/src/main.rs`, source);
+    module(name, source.toString('utf8'));
   }
   copyFileSync(join(SOURCES, 'main.rs'), join(project, 'starts/src/main.rs'));
   if (process.platform === 'darwin') {
     copyFileSync(join(root, 'crates/graphics/tests/common/visible.rs'), join(project, 'starts/src/visible.rs'));
   }
+  return [README, ...examples.map(({ name }) => name)];
 }
 
 function sizeOf(path) {
@@ -258,12 +284,13 @@ function main(args) {
   try {
     if (args.includes('--minimum')) {
       const pathOf = name => dirname(crate(name).manifest_path).split(sep).join('/');
-      step('write the project', () => writeProject(folder, version, pathOf));
+      step('write the project', () => writeProject(folder, version, pathOf, pathOf('mikui')));
       checkMinimum(folder, minimum);
     } else {
       step('pack and extract', () => pack(folder, version, args.includes('--allow-dirty')));
-      step('write the project', () => writeProject(folder, version, name => `../crates/${name}-${version}`));
-      checkProject(folder, channelOf(readFileSync(join(root, 'rust-toolchain.toml'), 'utf8')));
+      const mikui = join(folder, 'crates', `mikui-${version}`);
+      const programs = step('write the project', () => writeProject(folder, version, name => `../crates/${name}-${version}`, mikui));
+      checkProject(folder, channelOf(readFileSync(join(root, 'rust-toolchain.toml'), 'utf8')), programs);
     }
   } catch (error) {
     console.log(`FAIL ${error.message}`);

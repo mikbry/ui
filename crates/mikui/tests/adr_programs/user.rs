@@ -15,7 +15,9 @@ fn user(cx: Cx) -> impl Component {
     let status = if name.loading() {
         "Loading".to_string()
     } else {
-        name.error().map(|error| format!("Error: {error}")).unwrap_or_default()
+        name.error()
+            .map(|error| format!("Error: {error}"))
+            .unwrap_or_default()
     };
     View::new()
         // Stays during a reload, also when it fails.

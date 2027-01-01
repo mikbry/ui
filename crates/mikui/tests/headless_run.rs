@@ -15,7 +15,7 @@ use mikui::{Application, Window};
 
 /// The first program of ADR 0026, which the other renderers refuse.
 mod counter {
-    include!("adr_programs/counter.rs");
+    include!("../examples/counter.rs");
 
     pub fn run() -> Result<(), MikuiError> {
         main()

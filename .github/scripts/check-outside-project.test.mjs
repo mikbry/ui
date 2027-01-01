@@ -31,6 +31,16 @@ test('the manifests patch every crate and ask for no feature', () => {
   assert.match(texts.starts, /\[target\.'cfg\(target_os = "macos"\)'\.dependencies\]\nmikui-native /);
 });
 
+test('the package of each example needs only mikui, with its default features', () => {
+  const { examples, workspace, plain } = manifests('1.2.0', [], ['hello', 'live_table']);
+  assert.match(workspace, /^members = \["plain", "starts", "example-hello", "example-live_table"\]$/m);
+  assert.deepEqual(Object.keys(examples), ['hello', 'live_table']);
+  for (const [name, text] of Object.entries(examples)) {
+    assert.equal(text, `[package]\nname = "example-${name}"\nversion = "0.0.0"\nedition = "2021"\npublish = false\n\n[dependencies]\nmikui = "1.2.0"\n`);
+  }
+  assert.match(plain, /^name = "plain"$/m);
+});
+
 test('the build with the minimum version gets no help from cargo', () => {
   const env = { PATH: 'p', RUSTUP_TOOLCHAIN: '9.9', CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: 'fallback' };
   assert.deepEqual(minimumEnvironment(env, '1.2'), {

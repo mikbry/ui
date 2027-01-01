@@ -1,6 +1,6 @@
-//! The four programs of ADR 0026. Each file in `adr_programs/` is one block of
-//! the ADR, word for word. Their views run here on the test platform, with the
-//! state set up as their `main` does.
+//! The four programs of ADR 0026. `examples/counter.rs` and each file in
+//! `adr_programs/` is one block of the ADR, word for word. Their views run here
+//! on the test platform, with the state set up as their `main` does.
 
 mod markdown;
 
@@ -30,19 +30,49 @@ fn the_programs_are_the_blocks_of_the_adr() {
         .expect("the section");
     let (section, _) = section.split_once("\n### ").expect("the next section");
     let programs = [
-        ("counter", include_str!("adr_programs/counter.rs")),
-        ("live_table", include_str!("adr_programs/live_table.rs")),
-        ("two_windows", include_str!("adr_programs/two_windows.rs")),
-        ("user", include_str!("adr_programs/user.rs")),
+        (
+            "examples/counter.rs",
+            include_str!("../examples/counter.rs"),
+        ),
+        (
+            "tests/adr_programs/live_table.rs",
+            include_str!("adr_programs/live_table.rs"),
+        ),
+        (
+            "tests/adr_programs/two_windows.rs",
+            include_str!("adr_programs/two_windows.rs"),
+        ),
+        (
+            "tests/adr_programs/user.rs",
+            include_str!("adr_programs/user.rs"),
+        ),
     ];
     let blocks = rust_blocks(section);
     assert_eq!(blocks.len(), programs.len(), "each block needs a program");
-    for (block, (name, program)) in blocks.iter().zip(programs) {
-        assert!(
-            *block == lf(program),
-            "the ADR and tests/adr_programs/{name}.rs differ"
-        );
+    for (block, (path, program)) in blocks.iter().zip(programs) {
+        assert!(*block == lf(program), "the ADR and {path} differ");
     }
+}
+
+/// The example is the program with its own `fetch_user`, which the tests
+/// replace with a controlled one.
+#[test]
+fn the_user_example_is_the_program_and_its_request() {
+    let example = lf(include_str!("../examples/user.rs"));
+    let example: String = example
+        .split_inclusive('\n')
+        .skip_while(|line| line.starts_with("//!"))
+        .filter(|&line| line != "#[cfg(not(target_arch = \"wasm32\"))]\n")
+        .collect();
+    let program = lf(include_str!("adr_programs/user.rs"));
+    let program: String = program
+        .split_inclusive('\n')
+        .skip_while(|line| line.starts_with("//"))
+        .collect();
+    let rest = example
+        .strip_prefix(&program)
+        .expect("examples/user.rs and tests/adr_programs/user.rs differ");
+    assert!(rest.contains("\nfn fetch_user("), "no `fetch_user`");
 }
 
 /// One thing to wait for: it is asked again until it is done.
@@ -179,7 +209,7 @@ impl Platform for Closer {
 
 #[allow(dead_code)]
 mod counter {
-    include!("adr_programs/counter.rs");
+    include!("../examples/counter.rs");
 
     mod runs {
         use super::super::*;
