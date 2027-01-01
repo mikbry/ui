@@ -590,6 +590,11 @@ impl CanvasApp {
             return false;
         };
         self.interaction.pointer_input(Some(member));
+        if let Some(root) = group_of(self.core.tree(), member) {
+            if is_interactive(self.core.tree(), member) {
+                self.dispatch_view_event(root, ViewEvent::SecondaryPress(member));
+            }
+        }
         self.press_view_member(member);
         self.rebuild_and_render();
         self.pressed_disabled_member(member)

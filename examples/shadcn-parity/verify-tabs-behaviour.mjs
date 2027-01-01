@@ -2,11 +2,16 @@
 // step.
 //
 //   node verify-tabs-behaviour.mjs reference
+//   node verify-tabs-behaviour.mjs dom
+//   node verify-tabs-behaviour.mjs canvas
 //
-// Prints the states of the reference and fails if a second run differs. Needs
-// Chrome and a build (build.sh). The pages are the `tabs-placed` ones.
+// "reference" prints the states of the reference and fails if a second run
+// differs. "dom" and "canvas" run the same on ours and fail on any difference
+// from the reference, but for the decided ones below. Needs Chrome and a build
+// (build.sh). The pages are the `tabs-placed` ones.
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
+import { CANVAS_STILL } from './canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 
 const origin = `http://127.0.0.1:${port}`;
@@ -16,15 +21,19 @@ const BESIDE = 3;
 // ---- What reads the reference ----
 
 // Runs in the page: what a user or a screen reader can tell about the Tabs.
-function state() {
+function state(ours) {
   const all = selector => [...document.querySelectorAll(`[data-placed] ${selector}`)];
   const tabs = all('[role=tab]');
-  const panels = all('[role=tabpanel]');
+  // Ours keeps the other panels in the page, hidden: what shows is read.
+  const panels = all('[role=tabpanel]').filter(panel => panel.checkVisibility());
   const active = document.activeElement;
   const name = () => {
     if (tabs.includes(active)) return `tab ${tabs.indexOf(active)}`;
     if (panels.includes(active)) return `panel ${active.dataset.panel}`;
     if ('inside' in active.dataset) return 'inside';
+    // Every View of ours can take a press's focus: on one around the whole
+    // Tabs, nothing of the page's controls has it.
+    if (ours && active.contains(document.querySelector('[data-placed] [role=tablist]'))) return 'body';
     return active.dataset.stop ?? active.tagName.toLowerCase();
   };
   const panelOf = tab => document.getElementById(tab.getAttribute('aria-controls'));
@@ -65,13 +74,86 @@ function locate(target) {
     return { x: list.x + list.width / 2, y: list.y + 1 };
   }
   if (target.panel) {
-    const panel = box('[role=tabpanel]:not([hidden])');
+    const panel = [...document.querySelectorAll('[data-placed] [role=tabpanel]')]
+      .find(found => found.checkVisibility()).getBoundingClientRect();
     return { x: panel.right - 4, y: panel.bottom - 4 };
   }
   return { x: 100, y: 600 };
 }
 
-const REFERENCE = { path: 'viewer-reference/index.html', state: `(${state})()`, locate: `(${locate})` };
+const page = ours => ({ state: `(${state})(${ours})`, locate: `(${locate})` });
+const REFERENCE = { path: 'viewer-reference/index.html', ...page(false) };
+const DOM = { path: 'mikui.html', ...page(true) };
+
+// The canvas has no element for a part and tells a screen reader nothing in the
+// page: its state is what its tree holds, which a native window reads, and where
+// its focus is.
+const CANVAS_API = `import('./pkg-canvas/shadcn_parity.js').then(api => {
+  const canvas = document.querySelector('canvas');
+  const [tabs] = JSON.parse(api.debug_painted_tabs());
+  return { api, canvas, tabs };
+})`;
+
+// Runs in the page: what the reference's `state` reads, of the canvas.
+function canvasState({ api, canvas, tabs: { list, triggers, panels } }) {
+  const held = part => part.attributes;
+  const active = document.activeElement;
+  const focused = () => {
+    const tab = triggers.findIndex(trigger => trigger.focused);
+    if (tab >= 0) return `tab ${tab}`;
+    const panel = panels.find(found => found.focused);
+    if (panel) return `panel ${panel.panel}`;
+    const control = api.debug_focused_control();
+    if (control === '') return 'body';
+    return { 'Button: before': 'before', 'Button: after': 'after', 'Button: Inside': 'inside' }[control] ?? control;
+  };
+  const trigger = triggers.find(found => found.focused);
+  return {
+    selected: triggers.flatMap((found, i) => held(found)['aria-selected'] === 'true' ? [i] : []),
+    focus: active === canvas ? focused() : active.tagName.toLowerCase(),
+    ring: trigger ? trigger.ring : null,
+    tabindex: triggers.map(found => Number(held(found).tabindex)),
+    panels: panels.map(found => ({ panel: found.panel, visible: true, tabindex: Number(held(found).tabindex) })),
+    ariaDisabled: triggers.map(found => held(found)['aria-disabled'] ?? null),
+    orientation: held(list)['aria-orientation'] ?? null,
+    controls: triggers.map((found, i) => held(found)['aria-controls'] === undefined ? null
+      : panels.some(panel => panel.panel === i && held(panel).id === held(found)['aria-controls'])),
+    labelledby: panels.map(found => held(found)['aria-labelledby'] === undefined ? null
+      : held(found)['aria-labelledby'] === held(triggers[found.panel]).id),
+  };
+}
+
+// Runs in the page: the point of a target, as `locate` finds it.
+function canvasLocate({ canvas, tabs: { list, triggers, panels } }, target) {
+  const origin = canvas.getBoundingClientRect();
+  const box = ({ box: [x, y, width, height] }) => new DOMRect(x + origin.x, y + origin.y, width, height);
+  const tabs = triggers.map(box);
+  const middle = ({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 });
+  if (target.tab !== undefined) return middle(tabs[target.tab]);
+  if (target.gap !== undefined) {
+    const a = middle(tabs[target.gap]);
+    const [first, second] = [tabs[target.gap], tabs[target.gap + 1]].sort((one, two) => one.x - two.x || one.y - two.y);
+    return first.y === second.y ? { x: (first.right + second.x) / 2, y: a.y } : { x: a.x, y: (first.bottom + second.y) / 2 };
+  }
+  if (target.padding) {
+    const found = box(list);
+    return { x: found.x + found.width / 2, y: found.y + 1 };
+  }
+  if (target.panel) {
+    const panel = box(panels[0]);
+    return { x: panel.right - 4, y: panel.bottom - 4 };
+  }
+  return { x: 100, y: 600 };
+}
+
+const CANVAS = {
+  path: 'webgpu.html',
+  canvas: true,
+  state: `${CANVAS_API}.then(${canvasState})`,
+  locate: `(target => ${CANVAS_API}.then(found => (${canvasLocate})(found, target)))`,
+  // No element of its own, so no `disabled` to read.
+  unstated: ['disabled'],
+};
 
 // ---- What drives the page ----
 
@@ -88,7 +170,7 @@ function input(cdp, side) {
   let at = { x: 100, y: 700 };
   let held = null;
   let touching = false;
-  const point = target => evaluate(cdp, `${side.locate}(${JSON.stringify(target)})`);
+  const point = target => evaluate(cdp, `${side.locate}(${JSON.stringify(target)})`, { awaitPromise: true });
   const mouse = (type, button, extra) => cdp.send('Input.dispatchMouseEvent',
     { type, ...at, button: button ?? 'none', buttons: held ? BUTTONS[held] : 0, ...extra });
   // In small steps, as a hand moves.
@@ -288,20 +370,25 @@ async function walk(side, one, cdp) {
   }
   const frames = 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))';
   const settle = async () => {
+    if (side.canvas) await evaluate(cdp, CANVAS_STILL, { awaitPromise: true });
     await evaluate(cdp, frames, { awaitPromise: true });
     await evaluate(cdp, 'Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))', { awaitPromise: true });
     await evaluate(cdp, frames, { awaitPromise: true });
   };
   const page = input(cdp, side);
   await page.park();
-  await evaluate(cdp, `document.fonts.ready.then(() => document.querySelector('[data-stop=before]').focus())`, { awaitPromise: true });
+  const readState = () => evaluate(cdp, side.state, { awaitPromise: true });
+  const first = side.canvas ? 'canvas' : '[data-stop=before]';
+  await evaluate(cdp, `document.fonts.ready.then(() => document.querySelector('${first}').focus())`, { awaitPromise: true });
   await settle();
-  const states = [['start', await evaluate(cdp, side.state)]];
+  // Focus on the canvas is on its first control, the button before the Tabs.
+  if (side.canvas) assert.equal((await readState()).focus, 'before', `${one.name}: the start`);
+  const states = [['start', await readState()]];
   for (const [name, step] of one.steps) {
     await step(page);
     await settle();
     assert.equal(await evaluate(cdp, 'location.href'), url, `${one.name}: ${name} left the page`);
-    const read = await evaluate(cdp, side.state);
+    const read = await readState();
     if (name.endsWith('Tab')) assert.notEqual(read.focus, 'body', `${one.name}: ${name} left the page`);
     states.push([name, read]);
   }
@@ -310,32 +397,91 @@ async function walk(side, one, cdp) {
 }
 
 // The states of every case, in the order of the cases.
-async function run(side) {
-  const found = new Array(CASES.length);
+async function run(side, cases = CASES) {
+  const found = new Array(cases.length);
   let next = 0;
   await Promise.all(Array.from({ length: BESIDE }, () => withPage(`${origin}/${side.path}?component=tabs-placed`, async cdp => {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-    while (next < CASES.length) {
+    while (next < cases.length) {
       const i = next++;
-      found[i] = await walk(side, CASES[i], cdp);
+      found[i] = await walk(side, cases[i], cdp);
     }
   })));
-  return found.flatMap((states, i) => states.map(([step, read], n) =>
-    `${CASES[i].name} | ${n} ${step} | ${JSON.stringify(read)}`));
+  return found.flatMap((states, i) => states.map(([step, read], n) => ({ case: cases[i].name, step: `${n} ${step}`, read })));
 }
 
-if (process.argv[2] !== 'reference') throw new Error('usage: node verify-tabs-behaviour.mjs reference');
+// ---- Where ours is decided to differ ----
+
+// Ours never takes a value of the application's that no tab has as "nothing
+// selected", or as the first tab: it takes the last. So in these cases ours is
+// expected to do what the reference does when it is given the last tab.
+const LAST_TAB = ['value matching no tab', 'value matching no tab, first disabled',
+  'controlled, no value', 'controlled, value matching no tab'];
+
+// After a right press on an unselected tab with activate on focus, the
+// reference no longer selects that tab when an arrow comes back to it. Ours
+// does: in these steps it has tab 1 selected.
+const COMES_BACK = { case: 'right button, activate on focus',
+  steps: ['4 key ArrowLeft', '6 key ArrowRight', '9 key ArrowLeft'] };
+const selecting = (read, tab) => ({
+  ...read,
+  selected: [tab],
+  controls: read.controls.map((_, i) => i === tab ? true : null),
+  panels: read.panels.map(panel => ({ ...panel, panel: tab })),
+});
+
+// What ours is expected to show. Fails when a difference that is listed here is
+// no longer one, or its case or step is gone.
+async function expected(first) {
+  const given = LAST_TAB.map(name => {
+    const one = CASES.find(found => found.name === name);
+    assert.ok(one, `no case ${name}`);
+    return { ...one, selected: (one.tabs ?? 3) - 1 };
+  });
+  const last = await run(REFERENCE, given);
+  let used = 0;
+  let back = 0;
+  const states = first.map(state => {
+    let read = state.read;
+    if (LAST_TAB.includes(state.case)) read = last[used++].read;
+    else if (state.case === COMES_BACK.case && COMES_BACK.steps.includes(state.step)) {
+      read = selecting(read, 1);
+      back++;
+    } else return state;
+    assert.notDeepEqual(read, state.read, `${state.case} | ${state.step}: no longer differs`);
+    return { ...state, read };
+  });
+  assert.equal(used, last.length);
+  assert.equal(back, COMES_BACK.steps.length, 'a step of the right press case is missing');
+  console.log(`Decided differences: ${used} states of ${LAST_TAB.length} cases take the last tab (${LAST_TAB.join('; ')})`);
+  console.log(`Decided differences: ${back} states of "${COMES_BACK.case}" select tab 1 (${COMES_BACK.steps.join('; ')})`);
+  return states;
+}
+
+// ---- The run ----
+
+const SIDES = { reference: REFERENCE, dom: DOM, canvas: CANVAS };
+const name = process.argv[2];
+if (!Object.hasOwn(SIDES, name)) throw new Error('usage: node verify-tabs-behaviour.mjs reference|dom|canvas');
+const line = (state, unstated = []) => `${state.case} | ${state.step} | ${
+  JSON.stringify(Object.fromEntries(Object.entries(state.read).filter(([field]) => !unstated.includes(field))))}`;
 try {
+  const side = SIDES[name];
+  const ours = side !== REFERENCE;
   const first = await run(REFERENCE);
-  const second = await run(REFERENCE);
-  for (const line of first) console.log(line);
-  const differing = first.map((line, i) => [line, second[i]]).filter(([want, got]) => want !== got);
+  const second = await run(side);
+  const wanted = ours ? await expected(first) : first;
+  if (!ours) for (const state of first) console.log(line(state));
+  if (side.unstated) console.log(`This side cannot state: ${side.unstated.join(', ')}`);
+  const differing = wanted.map((state, i) => [line(state, side.unstated), second[i] && line(second[i])])
+    .filter(([want, got]) => want !== got);
   if (differing.length || first.length !== second.length) {
-    for (const [want, got] of differing) console.error(`reference: ${want}\nagain    : ${got}`);
+    for (const [want, got] of differing) console.error(`${ours ? 'expected' : 'reference'}: ${want}\n${ours ? 'ours    ' : 'again   '}: ${got}`);
     console.error(`${differing.length} of ${first.length} states differ`);
     process.exitCode = 1;
-  } else console.log(`Two runs agree on ${first.length} states of ${CASES.length} cases`);
+  } else if (ours) console.log(`Ours matches what is expected on ${first.length} states of ${CASES.length} cases`);
+  else console.log(`Two runs agree on ${first.length} states of ${CASES.length} cases`);
 } finally {
   closeServer();
 }

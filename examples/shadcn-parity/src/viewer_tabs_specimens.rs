@@ -127,7 +127,8 @@ pub(super) fn examples() -> View {
 /// The content of a panel of `tabs-placed`; the first holds something to focus.
 fn panel(index: usize, boxed: bool) -> View {
     if index == 0 {
-        let button = Button::new(if boxed { "" } else { "Inside" });
+        // A Button without a handler is no Tab stop.
+        let button = Button::new(if boxed { "" } else { "Inside" }).on_press(|| {});
         View::new().child(if boxed {
             button.class("w-20 h-10 p-0")
         } else {
@@ -153,14 +154,12 @@ pub(super) fn placed_example() -> View {
         .variant(variant(&query("variant").unwrap_or_default()))
         .orientation(orientation(&query("orientation").unwrap_or_default()))
         .activate_on_focus(is("activate", "true"));
-    // TODO: a Tabs cannot be given no selection, so a controlled one without a
-    // value, or a value that no tab has, is not yet the reference's.
-    if let Some(selected) = number("selected") {
-        tabs = if is("controlled", "true") {
-            tabs.selected(selected)
-        } else {
-            tabs.default_selected(selected)
-        };
+    // A Tabs cannot be given no selection: a controlled one without a value
+    // gets one that no tab has.
+    if is("controlled", "true") {
+        tabs = tabs.selected(number("selected").unwrap_or(usize::MAX));
+    } else if let Some(selected) = number("selected") {
+        tabs = tabs.default_selected(selected);
     }
     for index in 0..number("tabs").unwrap_or(3) {
         let mut item =
@@ -185,9 +184,9 @@ pub(super) fn placed_example() -> View {
         (tabs, placed.class(format!("flex flex-col w-{width}")))
     };
     let around = View::new()
-        .child(Button::new("before"))
+        .child(Button::new("before").on_press(|| {}))
         .child(placed.child(tabs))
-        .child(Button::new("after"));
+        .child(Button::new("after").on_press(|| {}));
     // Clear of the page's edges, where the DOM pane's fixed box is.
     #[cfg(feature = "webgpu-canvas")]
     let around = around.class("p-50");

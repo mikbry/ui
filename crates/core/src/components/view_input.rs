@@ -267,6 +267,10 @@ pub enum ViewEvent<'a> {
     /// The user moved the focus to this member of a [`TabindexFocus`] group:
     /// a press, a completed tap or Tab.
     Focus(NodeId),
+    /// A secondary press is about to give this member the focus. A group that
+    /// chooses on [`ViewEvent::Focus`] takes the focus here and chooses
+    /// nothing, so that the [`ViewEvent::Focus`] is not heard.
+    SecondaryPress(NodeId),
     /// Continuous pointer position along a view's main axis, as a fraction of
     /// its length (`width`): from the inline start, or from the bottom of a
     /// [`VerticalDrag`] surface. A host need not clamp it to the view.
@@ -551,7 +555,7 @@ impl ViewInput {
             return false;
         };
         let handle = input.handle;
-        if let ViewEvent::Focus(member) = event {
+        if let ViewEvent::Focus(member) | ViewEvent::SecondaryPress(member) = event {
             // A move the view asked for must not come back to it.
             if tree.presentation::<TabindexFocus>(root).is_none()
                 || input.focus == Some(member)

@@ -1,6 +1,7 @@
 //! What a browser check reads of the painted `Tabs`.
 
 use mikui_core::components::tabs::{self, Orientation, TabsPart, Variant};
+use mikui_runtime::view_geometry::ElementAttributes;
 use serde_json::{json, Value};
 
 use super::*;
@@ -103,10 +104,19 @@ pub(super) fn report(app: &CanvasApp, primitives: &[Primitive], linear: bool) ->
             .filter(|hit| hit.node == id)
             .map(|hit| array(hit.rect))
             .collect();
+        let attributes: serde_json::Map<_, _> = tree
+            .presentation::<ElementAttributes>(id)
+            .map(|held| held.0.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), json!(value)))
+            .collect();
         Some(json!({
             "box": array(rect),
             "hits": hits,
             "focused": app.interaction.focused_node == Some(id),
+            "ring": app.interaction.ring_focus(tree) == Some(id),
+            "attributes": attributes,
         }))
     };
     app.layouts
@@ -162,7 +172,21 @@ pub(super) fn report(app: &CanvasApp, primitives: &[Primitive], linear: bool) ->
                     .map_or(Value::Null, |rect| json!(texts(primitives, rect, linear)));
                 found
             });
+            // Every panel that shows, with the place of its tab.
+            let panels: Vec<_> = reading
+                .panels
+                .iter()
+                .enumerate()
+                .filter_map(|(at, &id)| {
+                    let id =
+                        id.filter(|&id| !tree.is_hidden_at_viewport(id, app.logical_size.0))?;
+                    let mut found = part(id)?;
+                    found["panel"] = json!(at);
+                    Some(found)
+                })
+                .collect();
             Some(json!({
+                "panels": panels,
                 "root": part(root)?,
                 "list": part(layout.node)?,
                 "triggers": triggers,

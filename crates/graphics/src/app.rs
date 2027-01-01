@@ -6496,9 +6496,12 @@ impl WgpuApp {
         // does.
         let moves_focus = !matches!(event, ViewEvent::Value(..) | ViewEvent::Drag { .. });
         // A disabled member of a marked group holds the focus and hears these.
-        let reaches_disabled = matches!(event, ViewEvent::Key(..) | ViewEvent::Focus(_));
+        let reaches_disabled = matches!(
+            event,
+            ViewEvent::Key(..) | ViewEvent::Focus(_) | ViewEvent::SecondaryPress(_)
+        );
         // Only a move the view asks for follows the user's own.
-        let follows_stop = !matches!(event, ViewEvent::Focus(_));
+        let follows_stop = !matches!(event, ViewEvent::Focus(_) | ViewEvent::SecondaryPress(_));
         let Some(core) = &self.core else { return false };
         let (next, overlay_changed, notify) = {
             let mut core = core.borrow_mut();

@@ -261,7 +261,7 @@ fn the_elements_carry_the_references_attributes() {
     assert_eq!(at(first, "tabindex").unwrap(), "0");
     assert_eq!(at(first, "aria-controls"), at(panel, "id"));
     assert_eq!(at(first, "aria-label"), None);
-    assert_eq!(at(first, "aria-disabled"), None);
+    assert_eq!(at(first, "aria-disabled").unwrap(), "false");
     assert_eq!(at(second, "aria-selected").unwrap(), "false");
     assert_eq!(at(second, "data-active"), None);
     assert_eq!(at(second, "tabindex").unwrap(), "-1");
@@ -379,6 +379,21 @@ fn a_held_enter_or_space_is_dropped_and_held_arrows_go_on() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn a_secondary_press_moves_the_stop_and_selects_nothing() {
+    let log = Log::default();
+    let mut app = Mikui::new().child(three(&log).activate_on_focus(true));
+    let root = wrapper(&app);
+    let third = reading(&app).triggers[2];
+
+    assert!(send(&mut app, root, ViewEvent::SecondaryPress(third)));
+    // The focus that the press gives is then not heard.
+    assert!(!send(&mut app, root, ViewEvent::Focus(third)));
+
+    assert_eq!(state(&app), (Some(0), Some(2)));
+    assert!(log.borrow().is_empty());
 }
 
 #[test]

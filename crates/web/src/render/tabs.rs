@@ -413,6 +413,15 @@ pub(super) fn wire(projection: &Rc<Projection>) -> Result<(), JsValue> {
                 "focus" if own && p.owner.try_borrow_mut().is_ok() => {
                     p.change(ViewEvent::Focus(id));
                 }
+                // Before the focus that the press gives: it chooses nothing.
+                "mousedown"
+                    if !disabled
+                        && event
+                            .dyn_ref::<MouseEvent>()
+                            .is_some_and(|press| press.button() != 0) =>
+                {
+                    p.change(ViewEvent::SecondaryPress(id));
+                }
                 // A press on a disabled tab leaves the focus on no element.
                 "mousedown" if disabled && event.dyn_ref::<MouseEvent>().is_some() => {
                     event.prevent_default();

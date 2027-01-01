@@ -60,6 +60,18 @@ impl WgpuApp {
         }
     }
 
+    /// As [`Self::press_member`], for a press that chooses nothing.
+    pub(super) fn secondary_press_member(&mut self, member: NodeId) {
+        let enabled = self.core.as_ref().is_some_and(|core| {
+            let core = core.borrow();
+            !crate::walker::view_disabled(core.tree(), member)
+        });
+        if enabled {
+            self.dispatch_view_input(member, ViewEvent::SecondaryPress(member));
+        }
+        self.press_member(member);
+    }
+
     /// The user moved the focus to `member`: its view hears it, if it is one
     /// of a marked group.
     pub(super) fn focus_member(&mut self, member: NodeId) -> bool {

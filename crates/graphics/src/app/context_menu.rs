@@ -186,7 +186,7 @@ impl WgpuApp {
         let mut closed = self.dismiss_context_popup();
         if let Some(member) = self.member_at(cursor) {
             self.note_focus_input(Some(Some(member)));
-            self.press_member(member);
+            self.secondary_press_member(member);
             closed = true;
         }
         let Some(hit) = hit_test(&self.hit_tests, cursor) else {

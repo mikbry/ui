@@ -482,12 +482,12 @@ fn project(tree: &mut AppTree, wrapper: NodeId) {
                 list.push(("aria-controls", element_id("panel", panel)));
             }
         }
-        if group_disabled || config.disabled_tabs[index] {
-            list.push(("aria-disabled", "true".into()));
+        let disabled = group_disabled || config.disabled_tabs[index];
+        list.push(("aria-disabled", disabled.to_string()));
+        if disabled {
             list.push(("data-disabled", String::new()));
         }
         tree.set_presentation(trigger, ElementAttributes(list));
-        let disabled = group_disabled || config.disabled_tabs[index];
         tree.set_presentation(trigger, element(TabsPart::Trigger, selected, disabled));
         let Some(panel) = panel else { continue };
         tree.set_presentation(
@@ -704,6 +704,12 @@ fn handle(tree: &mut AppTree, wrapper: NodeId, event: ViewEvent<'_>, _: f32) -> 
             let mut model = config.model(state.selected, Some(index));
             let rtl = tree.direction(parts.list) == Direction::Rtl;
             (model.key(key, rtl), model)
+        }
+        ViewEvent::SecondaryPress(id) => {
+            let Some(index) = at(id) else { return false };
+            let model = config.model(state.selected, Some(index));
+            commit(tree, wrapper, &model);
+            return true;
         }
         _ => return false,
     };

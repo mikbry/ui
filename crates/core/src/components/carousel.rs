@@ -296,7 +296,8 @@ fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, width: f32) -> 
         | ViewEvent::Value(..)
         | ViewEvent::Activate(_)
         | ViewEvent::Key(..)
-        | ViewEvent::Focus(_) => return false,
+        | ViewEvent::Focus(_)
+        | ViewEvent::SecondaryPress(_) => return false,
         ViewEvent::Swipe { dx, dy } => Navigation::Swipe { dx, dy },
         ViewEvent::Resize => Navigation::Resize,
         ViewEvent::Tick => Navigation::Autoplay,
