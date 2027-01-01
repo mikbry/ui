@@ -974,7 +974,7 @@ struct NativeFrame {
     /// Rebuilt whenever the intermediate view is recreated (resize).
     present_bind_group: wgpu::BindGroup,
     /// Linearized window-clear color actually cleared every frame. Defaults
-    /// (#549 follow-up review) to [`crate::theme::WgpuTheme::default`]'s own
+    /// (#549 follow-up review) to `WgpuTheme::default`'s own
     /// `tokens.surface` — this constructor has no theme parameter of its
     /// own, so this is the best a caller who never overrides it gets, but it
     /// must actually match the library default theme (not this crate's old,
@@ -982,9 +982,9 @@ struct NativeFrame {
     /// direct `Renderer` consumer that renders default-themed content
     /// without ever calling [`Self::set_clear_color`] hits the exact
     /// unreadable-page bug this whole flip exists to fix. A real
-    /// [`WgpuApp`](crate::app::WgpuApp) window overrides this again right
+    /// `WgpuApp` window overrides this again right
     /// after construction (and on every
-    /// [`WgpuApp::set_theme`](crate::app::WgpuApp::set_theme) call) with its
+    /// `WgpuApp::set_theme` call) with its
     /// *own* theme, which may differ from the library default — so a real
     /// window always clears to a color that actually matches whatever its
     /// app's theme paints. See [`Self::set_clear_color`].
@@ -1005,7 +1005,7 @@ struct NativeFrame {
     /// for. When `true`, [`Self::set_clear_color`] keeps `color`'s own
     /// alpha instead of forcing it to `1.0` (e.g. so a macOS
     /// `NSVisualEffectView` installed behind this window, via
-    /// [`crate::app::apply_vibrancy`], shows through wherever a frame's
+    /// `apply_vibrancy`, shows through wherever a frame's
     /// alpha is less than `1.0`).
     transparent: bool,
     /// Multisampled color attachment the UI pass renders into when
@@ -1087,38 +1087,14 @@ struct NativeFrame {
 
 #[cfg(all(winit_shell, not(target_arch = "wasm32")))]
 impl Renderer {
-    /// Async constructor — requests an adapter, creates the device + queue,
-    /// configures the surface, builds the UI pipeline.
-    ///
-    /// `transparent` (#558 vibrancy review Finding 2): when `true`, the
-    /// surface is configured with a real alpha-compositing mode when the
-    /// adapter/surface combination advertises one —
-    /// `wgpu::CompositeAlphaMode::PostMultiplied` on Metal,
-    /// `PreMultiplied` on every other backend (#558 vibrancy review round
-    /// 15, Finding 1: `PostMultiplied` is only this renderer's already-
-    /// premultiplied shader output's own real match on Metal's own
-    /// non-standard handling of it — see `pick_alpha_mode`'s own doc for
-    /// why) — falling back to opaque, with a warning, if it advertises
-    /// neither, and
-    /// [`Self::set_clear_color`] stops forcing the clear alpha to `1.0` —
-    /// so a frame's own alpha actually reaches the window compositor
-    /// instead of being discarded. Pass `false` for the ordinary opaque
-    /// window every caller got before this parameter existed. **Breaking
-    /// (pre-1.0):** this constructor gained a parameter; every caller must
-    /// pass a value (`false` reproduces the old behavior exactly).
-    ///
-    /// The window is an application of its own; see [`Self::new_in`].
-    pub async fn new(window: Arc<Window>, transparent: bool) -> Result<Self, MikuiError> {
-        Self::new_in(&ApplicationRenderer::default(), window, transparent).await
-    }
-
-    /// [`Self::new`] for a window of `application`, reusing the device and
-    /// caches its earlier windows built.
-    #[doc(hidden)]
-    pub async fn new_in(
+    /// Builds the renderer of a window of `application`. `clear` is the
+    /// colour a frame starts from until [`Self::set_clear_color`] gives
+    /// another; the caller resolves it, this module knows no theme.
+    pub(crate) async fn new_in_with_clear(
         application: &ApplicationRenderer,
         window: Arc<Window>,
         transparent: bool,
+        clear: crate::types::Color,
     ) -> Result<Self, MikuiError> {
         let size = window.inner_size();
         let width = size.width.max(1);
@@ -1153,7 +1129,7 @@ impl Renderer {
             window,
             instance,
             surface,
-            Kept::new((width, height), scale, transparent),
+            Kept::new((width, height), scale, transparent, clear),
             Some(remake),
         )
         .await
@@ -1162,23 +1138,13 @@ impl Renderer {
 
 #[cfg(target_os = "macos")]
 impl<'window> AppKitRenderer<'window> {
-    /// Attach to the retained content view at its current backing extent.
-    /// Call on process main with a visible, nonempty window.
-    ///
-    /// The window is an application of its own; see [`Self::for_appkit_in`].
-    pub fn for_appkit(
-        window: &'window mikui_native::appkit::AppKitWindow,
-    ) -> Result<Self, MikuiError> {
-        Self::for_appkit_in(&ApplicationRenderer::default(), window)
-    }
-
-    /// [`Self::for_appkit`] for a window of `application`, reusing the device
-    /// and caches its earlier windows built.
-    #[doc(hidden)]
+    /// Attach to the retained content view of a window of `application`;
+    /// `clear` is the colour its frames start from.
     #[allow(unsafe_code)]
-    pub fn for_appkit_in(
+    pub(crate) fn for_appkit_in_with_clear(
         application: &ApplicationRenderer,
         window: &'window mikui_native::appkit::AppKitWindow,
+        clear: crate::types::Color,
     ) -> Result<Self, MikuiError> {
         use wgpu::rwh::{
             AppKitDisplayHandle, AppKitWindowHandle, RawDisplayHandle, RawWindowHandle,
@@ -1205,7 +1171,7 @@ impl<'window> AppKitRenderer<'window> {
             })
         }
         .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
-        let mut kept = Kept::new((width, height), device_loss::Scale::any(), false);
+        let mut kept = Kept::new((width, height), device_loss::Scale::any(), false, clear);
         kept.bounded_drawables = true;
         // AppKit keeps its surface across devices: nothing remakes it.
         pollster::block_on(Self::from_surface(
@@ -1231,12 +1197,13 @@ impl<'window> AppKitRenderer<'window> {
 #[cfg(uikit_shell)]
 impl UIKitRenderer {
     /// Draw in the view of `window`, whose layer is a `CAMetalLayer`, at a size
-    /// that is not empty.
+    /// that is not empty. `clear` is the colour its frames start from.
     #[allow(unsafe_code)]
     pub(crate) fn for_uikit_in(
         application: &ApplicationRenderer,
         window: &'static mikui_native::uikit::UIKitWindow,
         [width, height]: [u32; 2],
+        clear: crate::types::Color,
     ) -> Result<Self, MikuiError> {
         use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, UiKitDisplayHandle, UiKitWindowHandle};
 
@@ -1255,7 +1222,7 @@ impl UIKitRenderer {
             })
         }
         .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
-        let mut kept = Kept::new((width, height), device_loss::Scale::any(), false);
+        let mut kept = Kept::new((width, height), device_loss::Scale::any(), false, clear);
         kept.bounded_drawables = true;
         // The surface stays across devices: nothing remakes it.
         pollster::block_on(Self::from_surface(
@@ -1724,6 +1691,7 @@ fn surface_frame(
         intermediate_format,
         sample_count,
         (width, height),
+        kept.first_clear,
     );
     Ok((config, frame))
 }
@@ -1740,9 +1708,12 @@ pub struct DebugFrame {
 
 #[cfg(native_shell)]
 impl DebugFrame {
-    /// The format, sample count and default faces that an opaque window of
-    /// `width` by `height` physical pixels takes on Metal.
-    pub fn new(width: u32, height: u32) -> Result<Self, MikuiError> {
+    /// [`Self::new`] with the colour its frames start from.
+    pub(crate) fn new_with_clear(
+        width: u32,
+        height: u32,
+        clear: crate::types::Color,
+    ) -> Result<Self, MikuiError> {
         let format = wgpu::TextureFormat::Bgra8UnormSrgb;
         let application = ApplicationRenderer::default();
         let instance = application.instance(wgpu::Instance::default);
@@ -1786,6 +1757,7 @@ impl DebugFrame {
             intermediate,
             sample_count,
             (width, height),
+            clear,
         );
         #[cfg(feature = "slug")]
         {
@@ -1919,6 +1891,7 @@ impl NativeFrame {
             intermediate_format,
             sample_count,
             size,
+            crate::render_defaults::default_page_colour(),
         )
     }
 
@@ -1931,6 +1904,7 @@ impl NativeFrame {
         intermediate_format: wgpu::TextureFormat,
         sample_count: u32,
         (width, height): (u32, u32),
+        clear: crate::types::Color,
     ) -> Self {
         let device = shared.device.clone();
         let queue = shared.queue.clone();
@@ -1972,7 +1946,7 @@ impl NativeFrame {
             present_sampler,
             present_flags_buffer,
             present_bind_group,
-            clear_color: default_theme_clear_color(),
+            clear_color: linear_clear_color(clear),
             transparent,
             msaa_color_view,
             backdrop_blur,
@@ -4849,27 +4823,10 @@ fn clear_color() -> wgpu::Color {
     }
 }
 
-/// [`Renderer`]'s own `clear_color` field's (and
-/// [`super::capture::capture_scene_rgba_with_slug_weights`]'s own `None`
-/// fallback's) un-overridden default, sRGB and forced opaque: the library
-/// default theme's own `tokens.surface` — *not* `clear_color`/
-/// `native_clear_color`'s unrelated, theme-independent literal. A
-/// `Renderer`/offscreen-capture consumer who renders default-themed content
-/// and never overrides this must still get a backdrop that matches what
-/// that content actually paints against.
+/// `color` linearized for the linear intermediate, as the clear of a frame.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn default_theme_surface() -> crate::types::Color {
-    crate::types::Color {
-        a: 1.0,
-        ..crate::theme::WgpuTheme::default().tokens.surface
-    }
-}
-
-/// [`default_theme_surface`], linearized for the linear intermediate — the
-/// counterpart `clear_color` is for `native_clear_color`.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn default_theme_clear_color() -> wgpu::Color {
-    let [r, g, b, a] = default_theme_surface().to_linear_rgba();
+fn linear_clear_color(color: crate::types::Color) -> wgpu::Color {
+    let [r, g, b, a] = color.to_linear_rgba();
     wgpu::Color {
         r: r as f64,
         g: g as f64,

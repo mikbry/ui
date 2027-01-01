@@ -218,6 +218,7 @@ mod system {
                     &app.application_renderer,
                     window,
                     [width, height],
+                    crate::render_defaults::default_page_colour(),
                 )?),
             };
             if renderer.size() != (width, height) {

@@ -48,7 +48,12 @@ struct Owner {
 
 impl Owner {
     fn new(transparent: bool, fonts: &Fonts) -> Self {
-        let mut kept = Kept::new(SIZE, Scale::any(), transparent);
+        let mut kept = Kept::new(
+            SIZE,
+            Scale::any(),
+            transparent,
+            crate::render_defaults::default_page_colour(),
+        );
         kept.clear_color = Some(if transparent {
             Color::rgba(0.2, 0.1, 0.3, 0.5)
         } else {

@@ -144,3 +144,8 @@ pub(crate) const MIN_VISIBLE_SCALE_PX_PER_UNIT: f32 = 1e-4;
 
 /// The painter's linear falloff width per unit of `Shadow::blur_radius`.
 pub(crate) const BLUR_EXTENT_PER_RADIUS: f32 = 0.7;
+
+/// The opacity a layer most often has: that of a disabled control. A backend
+/// may keep what it needs for this one value ready; any other opacity draws
+/// the same, only without that shortcut.
+pub(crate) const READY_LAYER_OPACITY: f32 = mikui_style::button::DISABLED_OPACITY;
