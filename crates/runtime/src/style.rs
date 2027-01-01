@@ -224,20 +224,24 @@ impl StyleClass {
         let mut resolved = ResolvedStyle::default();
         let mut margin_y = None;
         let mut size = None;
+        let mut width_max = false;
         for token in self.raw.split_whitespace() {
             if let Some(n) = scale_suffix(token, "my-") {
                 margin_y = Some(n);
             } else if let Some(n) = scale_suffix(token, "size-") {
                 size = Some(n);
             } else {
+                width_max |= token == "w-max";
                 apply_token(token, &mut resolved);
             }
         }
         // `size-*` sets what no width or height utility does, in either order.
-        if resolved.width_fraction.is_none() {
+        if resolved.width_fraction.is_none() && !width_max {
             resolved.width = resolved.width.or(size);
         }
-        resolved.height = resolved.height.or(size);
+        if !resolved.height_auto {
+            resolved.height = resolved.height.or(size);
+        }
         // As in Tailwind's stylesheet, `mt-*` and `mb-*` win over `my-*` in
         // either order.
         if !resolved.mt_auto {
@@ -1590,6 +1594,12 @@ mod tests {
         }
         for class in ["w-1/2 size-8", "size-8 w-1/2"] {
             assert_eq!(sides(class), (None, Some(30), Some(8)), "{class}");
+        }
+        for class in ["h-auto size-8", "size-8 h-auto"] {
+            assert_eq!(sides(class), (Some(8), None, None), "{class}");
+        }
+        for class in ["w-max size-8", "size-8 w-max"] {
+            assert_eq!(sides(class), (None, None, Some(8)), "{class}");
         }
         for class in ["size-3.5", "size-full", "size-"] {
             let style = StyleClass::from_str(class).parse().unwrap();

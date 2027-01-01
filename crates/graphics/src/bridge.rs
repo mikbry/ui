@@ -431,15 +431,10 @@ impl WgpuRendererRegistry {
         self.animation_seconds = seconds.filter(|s| s.is_finite());
         #[cfg(target_arch = "wasm32")]
         {
-            // Only the phase matters, which keeps a long-running clock in range.
-            let period = mikui_core::components::Spinner::animation().duration;
-            let phase = self
-                .animation_seconds
-                .unwrap_or_default()
-                .rem_euclid(period.as_secs_f32());
-            self.set_spinner_rotation(crate::components::spinner::rotation(
-                std::time::Duration::from_secs_f32(phase),
-            ));
+            let elapsed =
+                std::time::Duration::try_from_secs_f32(self.animation_seconds.unwrap_or_default())
+                    .unwrap_or_default();
+            self.set_spinner_rotation(crate::components::spinner::rotation(elapsed));
         }
     }
 

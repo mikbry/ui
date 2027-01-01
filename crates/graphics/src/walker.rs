@@ -11832,8 +11832,9 @@ mod tests {
 
         let mut core = CoreMikui::new().child(
             View::new().class("flex items-center").child(
-                Button::new("Save")
-                    .size(ButtonSize::Sm)
+                Button::new("")
+                    .accessible_name("Save")
+                    .size(ButtonSize::IconXs)
                     .loading(ButtonIconPosition::Start)
                     .on_press(|| {}),
             ),
@@ -11847,15 +11848,48 @@ mod tests {
             .unwrap();
         core.tree_mut().set_presentation(id, ButtonIconSize(20));
         let output = walk(&core);
-        let [(_, painted)] = painted_spinners(&output)[..] else {
+        let [(center, painted)] = painted_spinners(&output)[..] else {
             panic!("one spinner");
         };
         assert!((painted - 20.0).abs() < 0.001, "{painted}");
-        let generated = mikui_style::button::spinner_size(Some("sm")).unwrap().0;
-        let after = button_rects(&core, &output)[0];
-        // The label keeps its place beside the larger box.
-        assert_eq!(after.size.height, before.size.height);
-        assert!(after.size.width >= before.size.width, "{generated}");
+        assert_eq!(button_rects(&core, &output)[0], before);
+        assert_eq!(center.x, before.center().x);
+    }
+
+    #[test]
+    fn a_loading_input_group_action_has_the_buttons_spinner() {
+        use mikui_core::components::{
+            Button, ButtonIconPosition, ButtonSize, InputGroup, InputGroupAlign, TextField,
+        };
+        use mikui_style::measured::shadcn_nova::spinner::{root_height, Place};
+
+        for (size, place, label) in [
+            (ButtonSize::Xs, Place::Xs, "Send"),
+            (ButtonSize::IconXs, Place::IconXs, ""),
+        ] {
+            let action = Button::new(label)
+                .accessible_name("Send")
+                .size(size)
+                .loading(ButtonIconPosition::Start)
+                .on_press(|| {});
+            let core = CoreMikui::new().child(
+                InputGroup::new(TextField::new(""))
+                    .nova()
+                    .addon_end_action(InputGroupAlign::InlineEnd, action),
+            );
+            let output = walk(&core);
+            let [(center, painted)] = painted_spinners(&output)[..] else {
+                panic!("one spinner");
+            };
+            let side = root_height(place);
+            assert!((painted - side).abs() < 0.001, "{size:?}: {painted}");
+            let button = button_rects(&core, &output)[0];
+            assert!(
+                center.x - side / 2.0 >= button.origin.x
+                    && center.x + side / 2.0 <= button.width_end(),
+                "{size:?}: {center:?} {button:?}"
+            );
+        }
     }
 
     #[test]

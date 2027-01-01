@@ -702,7 +702,9 @@ fn assert_measured_turn(arc: &Element) {
 
 #[wasm_bindgen_test]
 fn spinner_takes_the_measured_size_of_its_place() {
-    use mikui_core::components::{Badge, Button, ButtonIconPosition, Spinner};
+    use mikui_core::components::{
+        Badge, Button, ButtonIconPosition, InputGroup, InputGroupAlign, Spinner, TextField,
+    };
     use mikui_runtime::{ButtonSize, NodeKind};
     use mikui_style::element::ButtonIconSize;
     use mikui_style::measured::shadcn_nova::spinner::{root_height, root_width, Place};
@@ -735,7 +737,13 @@ fn spinner_takes_the_measured_size_of_its_place() {
         .child(Spinner::new())
         .child(Spinner::new().class("size-8"))
         .child(button(ButtonSize::Inline))
-        .child(button(ButtonSize::Sm).class("chosen"));
+        .child(button(ButtonSize::Sm).class("chosen"))
+        .child(
+            InputGroup::new(TextField::new(""))
+                .nova()
+                .addon_end_action(InputGroupAlign::InlineEnd, button(ButtonSize::Xs))
+                .addon_end_action(InputGroupAlign::InlineEnd, button(ButtonSize::IconXs)),
+        );
     let (mut tree, _) = app.into_parts();
     let chosen = tree
         .nodes()
@@ -769,6 +777,9 @@ fn spinner_takes_the_measured_size_of_its_place() {
             (32.0, 32.0),
             (inline, inline),
             (20.0, 20.0),
+            generated(Place::Xs),
+            // The group chooses its `icon-xs` actions' icon size.
+            generated(Place::IconXs),
         ])
         .collect();
     let spinners = wrapper.query_selector_all("svg.mikui-spinner").unwrap();

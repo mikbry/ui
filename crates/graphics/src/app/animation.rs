@@ -326,6 +326,14 @@ mod tests {
     use mikui_core::components::{Mikui, View};
     use std::f32::consts::TAU;
 
+    /// The generated turn after `ms`, in radians.
+    fn measured(ms: u64) -> f32 {
+        use mikui_style::measured::shadcn_nova::spinner::ROOT_ANGLE;
+        ROOT_ANGLE
+            .value_at(Duration::from_millis(ms), 0.0)
+            .to_radians()
+    }
+
     fn indices(animations: &Animations) -> Vec<usize> {
         animations.slots.iter().map(|&(slot, _)| slot).collect()
     }
@@ -831,7 +839,7 @@ mod tests {
         assert!(!app.focus_node(children[0]));
         let anchor = app.animations.anchor.unwrap();
         assert!(!app.animations.tick(&mut app.scene, anchor));
-        for (ms, turn) in [(250, 0.25), (500, 0.5), (1000, 0.0), (2250, 0.25)] {
+        for ms in [250, 500, 1000, 2250] {
             assert!(app
                 .animations
                 .tick(&mut app.scene, anchor + Duration::from_millis(ms)));
@@ -839,7 +847,7 @@ mod tests {
                 let Primitive::PushTransform(t) = app.scene.primitives[slot] else {
                     panic!()
                 };
-                assert!((t.rotation - turn * TAU).abs() < 0.001);
+                assert_eq!(t.rotation, measured(ms));
             }
             assert!(!core.borrow().tree().is_dirty());
         }
@@ -1174,7 +1182,7 @@ mod tests {
                 .scene
                 .primitives
                 .iter()
-                .any(|p| matches!(p, Primitive::PushTransform(t) if (t.rotation - 0.5 * TAU).abs() < 0.001)));
+                .any(|p| matches!(p, Primitive::PushTransform(t) if t.rotation == measured(500))));
         }
     }
 }
