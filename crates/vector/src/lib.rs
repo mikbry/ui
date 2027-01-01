@@ -103,6 +103,7 @@ pub mod gradient;
 pub mod outline;
 pub mod paint;
 pub mod path;
+pub mod placed;
 pub mod sfnt_bridge;
 pub mod slug;
 pub mod stroke;
@@ -117,6 +118,10 @@ pub use gradient::{normalize_stops, Gradient, GradientKind, Stop};
 pub use outline::glyph_outline_to_path;
 pub use paint::Paint;
 pub use path::{Affine2, Bounds, FillRule, PathCommand, Vec2, VectorPath};
+pub use placed::{
+    GlyphQuad, GradientUnits, PathPaint, PlacedGradientPath, PlacedSlugGlyph, PlacedStroke,
+    PlacedVectorPath,
+};
 pub use sfnt_bridge::{extract_slug_glyph, TextExtractionError};
 pub use slug::{
     encode_slug_glyph, BandRange, GlyphBounds, SlugBlobCache, SlugConfig, SlugCurve,
