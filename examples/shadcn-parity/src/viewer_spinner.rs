@@ -1,12 +1,16 @@
 //! The eight Spinner examples, composed from the shared `Spinner` and the
 //! Item, Button, Badge, InputGroup and Empty components that hold it.
 use mikui_core::components::{
-    Badge, Button, ButtonIconPosition, ButtonSize, Empty, InputGroup, InputGroupAlign, Item,
-    ItemVariant, Spinner, Text, TextField, Textarea, View,
+    Button, ButtonIconPosition, ButtonSize, Empty, InputGroup, InputGroupAlign, Item, ItemVariant,
+    Spinner, Text, TextField, Textarea, View,
 };
-use mikui_core::{components::BadgeVariant, headless::ButtonVariant};
+use mikui_core::headless::ButtonVariant;
 
 use super::{viewer_icons::document, viewer_rows::Rows, viewer_rtl::localized};
+
+mod badge;
+
+use badge::badge;
 
 const ARROW_UP: &str = r#"<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>"#;
 
@@ -56,26 +60,6 @@ fn button() -> View {
                     .size(ButtonSize::Sm)
                     .loading(ButtonIconPosition::Start)
                     .disabled(true),
-            )
-        },
-    )
-}
-
-fn badge() -> View {
-    [
-        ("Syncing", BadgeVariant::Default),
-        ("Updating", BadgeVariant::Secondary),
-        ("Processing", BadgeVariant::Outline),
-    ]
-    .into_iter()
-    .fold(
-        View::new().class("flex items-center gap-4"),
-        |row, (label, variant)| {
-            row.child(
-                Badge::new(label)
-                    .variant(variant)
-                    .nova()
-                    .spinner(ButtonIconPosition::Start),
             )
         },
     )
