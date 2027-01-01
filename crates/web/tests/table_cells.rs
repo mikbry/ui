@@ -1196,6 +1196,8 @@ async fn a_caption_leaves_the_columns_and_rows_alone() {
     assert_eq!(children(&table), ["CAPTION", "COLGROUP", "TBODY"]);
     let caption = find("table > caption[data-slot=table-caption]").expect("a caption");
     assert_eq!(caption.text_content().as_deref(), Some("Invoices"));
+    // The element names the table: a copy of its text would go stale.
+    assert_eq!(table.get_attribute("aria-label"), None);
     let cells = wrapper.query_selector_all("tbody td").expect("cells");
     assert_eq!(cells.length(), 2);
     wrapper.remove();
@@ -1273,6 +1275,20 @@ fn a_caption_stays_first_through_every_change_of_a_mounted_table() {
 
     tree.borrow_mut().remove_node(id);
     replan(&plain, "removed");
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_tables_own_name_is_its_label_over_the_caption() {
+    let mut core = CoreMikui::new().child(Table::new().caption("Invoices"));
+    let table_id = core.tree().get(core.tree().root()).unwrap().children[0];
+    core.tree_mut().set_presentation(
+        table_id,
+        mikui_runtime::view_geometry::ElementAttributes(vec![("aria-label", "Bills".into())]),
+    );
+    let wrapper = render(core);
+    let table = wrapper.query_selector("table").unwrap().expect("a table");
+    assert_eq!(table.get_attribute("aria-label").as_deref(), Some("Bills"));
     wrapper.remove();
 }
 

@@ -250,12 +250,64 @@ pub fn tree_access_semantics(tree: &crate::AppTree, node: &Node) -> AccessSemant
     if let Some(label) = tree.presentation::<crate::view_geometry::ScrollAreaLabel>(node.id) {
         semantics.name = Some(label.0.clone());
     }
+    if matches!(node.kind, NodeKind::Table(_)) {
+        let shown = |id| tree.get(id).is_some_and(|node| !node.resolved.hidden);
+        semantics.name = table_caption_name(tree, node.id, shown);
+    }
     if semantics.role != AccessRole::Generic {
         if let Some(name) = explicit_accessible_name(tree, node.id) {
             semantics.name = Some(name.to_owned());
         }
     }
     semantics
+}
+
+/// The text of a table's caption, which names the table. `shown` says which
+/// nodes are not hidden.
+pub fn table_caption_name(
+    tree: &crate::AppTree,
+    table: crate::NodeId,
+    shown: impl Fn(crate::NodeId) -> bool,
+) -> Option<String> {
+    let caption = tree.get(table)?.children.iter().copied().find(|&id| {
+        tree.get(id)
+            .is_some_and(|node| matches!(node.kind, NodeKind::TableCaption(_)))
+    })?;
+    let mut words = Vec::new();
+    collect_words(tree, caption, &shown, &mut words);
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+fn collect_words(
+    tree: &crate::AppTree,
+    id: crate::NodeId,
+    shown: &impl Fn(crate::NodeId) -> bool,
+    words: &mut Vec<String>,
+) {
+    let Some(node) = tree.get(id).filter(|_| shown(id)) else {
+        return;
+    };
+    let semantics = tree_access_semantics(tree, node);
+    let Some(semantics) = declared_access_semantics(tree, node, semantics) else {
+        return;
+    };
+    let mut add = |text: &str| words.extend(text.split_whitespace().map(str::to_owned));
+    if let Some(name) = explicit_accessible_name(tree, id) {
+        add(name);
+    } else if matches!(
+        semantics.role,
+        AccessRole::StaticText
+            | AccessRole::Heading(_)
+            | AccessRole::Button
+            | AccessRole::Link
+            | AccessRole::Image
+    ) {
+        add(semantics.name.as_deref().unwrap_or_default());
+    } else {
+        for &child in &node.children {
+            collect_words(tree, child, shown, words);
+        }
+    }
 }
 
 /// Apply the accessibility attributes a component declares on its element:
@@ -451,7 +503,7 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             role: AccessRole::Table,
             ..Default::default()
         },
-        // Accessibility does not show a Table's caption as one yet.
+        // The caption's text is its table's name.
         NodeKind::TableCaption(_) => AccessSemantics::default(),
         NodeKind::TableSection(_) => AccessSemantics {
             role: AccessRole::RowGroup,

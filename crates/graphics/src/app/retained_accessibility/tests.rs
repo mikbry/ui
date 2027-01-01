@@ -1193,3 +1193,34 @@ fn a_named_scroll_area_is_one_node_and_its_bars_are_none() {
     assert_eq!(areas(&unnamed), [area(None)]);
     assert_eq!(areas(&named), [area(Some("Release notes"))]);
 }
+
+#[test]
+fn a_tables_caption_names_a_group_the_hosts_keep() {
+    use mikui_core::components::{Table, TableCell, TableRow};
+
+    let row = || TableRow::new().cell(TableCell::text("Ada"));
+    let core = Mikui::new()
+        .child(Table::new().caption("Invoices").row(row()))
+        .child(Table::new().row(row()));
+    let app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let mut owner = Owner::new(app).unwrap();
+    let snapshot = frame(&mut owner);
+    let details = &owner.published.as_ref().unwrap().providers.details;
+    let tables: Vec<_> = snapshot
+        .iter()
+        .filter(|node| node.role == mikui_runtime::AccessRole::Table)
+        .map(|node| {
+            let element = elements::element(&snapshot, details, node);
+            (node.name.as_deref(), element.control)
+        })
+        .collect();
+    // The unnamed table stays left out.
+    assert_eq!(tables, [(Some("Invoices"), elements::Control::Group)]);
+    let named = find(&snapshot, "Invoices");
+    let texts: Vec<_> = snapshot
+        .iter()
+        .filter(|node| node.role == mikui_runtime::AccessRole::StaticText)
+        .map(|node| (node.name.as_deref(), node.parent == Some(named)))
+        .collect();
+    assert_eq!(texts, [(Some("Ada"), true), (Some("Ada"), false)]);
+}

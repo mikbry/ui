@@ -329,9 +329,11 @@ pub(super) fn offers(app: &WgpuApp, tree: &AppTree, walk: &WalkSnapshot) -> Offe
         let Some(node) = access.node(target) else {
             continue;
         };
+        // A table is published only to carry its name.
+        let named_table = node.role == AccessRole::Table && node.name.is_some();
         let candidate = !left_out(tree, &access, target)
             && match target {
-                AccessTarget::Node(id) => mapped(tree, &placed, id),
+                AccessTarget::Node(id) => named_table || mapped(tree, &placed, id),
                 AccessTarget::Part(_) => true,
             };
         let own = painted(walk, &placed, target, node.bounds);

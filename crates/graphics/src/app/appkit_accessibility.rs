@@ -941,6 +941,8 @@ fn native_nodes(
                 || within_panel.contains(&node.id) && node.actions.contains(&NativeAction::Focus));
         // Same built-in role and ancestor allowlist as the AppKit owner pilot.
         let name = node.name.clone();
+        // A table is published only to carry its name.
+        let named_table = matches!(runtime.kind, NodeKind::Table(_)) && name.is_some();
         let mut help = node.description.clone();
         let mut value = None;
         let role = match (&runtime.kind, node.role) {
@@ -956,6 +958,7 @@ fn native_nodes(
             }
             (NodeKind::View(_), AccessRole::Generic | AccessRole::Group | AccessRole::Alert)
             | (NodeKind::Card(_), AccessRole::Group) => AccessibilityRole::Group,
+            (_, AccessRole::Table) if named_table => AccessibilityRole::Group,
             (_, AccessRole::Group) if props(runtime, "chart").is_some() => {
                 if !node.actions.contains(&NativeAction::Focus)
                     || name.as_deref().is_none_or(|s| s.trim().is_empty())
@@ -1095,11 +1098,19 @@ fn native_nodes(
         let text = matches!(runtime.kind, NodeKind::Text(_));
         let table_leaf = text || matches!(runtime.kind, NodeKind::Image(_) | NodeKind::Icon(_));
         let mut parent = node.parent;
+        // A caption has no element, so what is in it is published above it.
+        let captioned =
+            std::iter::successors(runtime.parent, |&id| tree.get(id)?.parent).any(|id| {
+                tree.get(id)
+                    .is_some_and(|node| matches!(node.kind, NodeKind::TableCaption(_)))
+            });
         // A scrolled catalogue button must have a live, hit-tested route.
         // Never promote a custom Button hint or a hidden focus-only target.
         let routed_button = matches!(runtime.kind, NodeKind::Button(_))
             && node.actions.contains(&NativeAction::Press);
         if table_leaf
+            || named_table
+            || captioned
             || region
             || routed_button
             || matches!(value, Some(AccessibilityValue::Chart(_)))
@@ -1121,6 +1132,8 @@ fn native_nodes(
             // shows it, are transparent too.
             let shown_by = walk.frames.shown_by(source);
             let mut hidden_by_view = shown_by.is_some();
+            // Anything in a caption belongs to the table.
+            let mut in_caption = false;
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
                 let Some(ancestor) = snapshot.get(id) else {
                     break;
@@ -1131,11 +1144,14 @@ fn native_nodes(
                 };
                 let transparent = match wrapper.kind {
                     NodeKind::ScrollArea(_) | NodeKind::View(_) | NodeKind::Card(_) => true,
-                    NodeKind::Table(_)
-                    | NodeKind::TableSection(_)
-                    | NodeKind::TableRow(_)
-                    | NodeKind::TableCell(_)
-                    | NodeKind::TableCaption(_) => table_leaf,
+                    NodeKind::TableCaption(_) => {
+                        in_caption = true;
+                        true
+                    }
+                    NodeKind::Table(_) => table_leaf || in_caption,
+                    NodeKind::TableSection(_) | NodeKind::TableRow(_) | NodeKind::TableCell(_) => {
+                        table_leaf
+                    }
                     _ => false,
                 };
                 // FrameSnapshot already intersects the leaf with the root and
@@ -2044,6 +2060,84 @@ mod tests {
                     .is_none());
             }
         }
+    }
+
+    #[test]
+    fn a_tables_caption_names_its_group_and_keeps_its_controls() {
+        use mikui_core::components::{
+            Button, ScrollArea, Table, TableCaption, TableCell, TableRow, Text, View,
+        };
+
+        let table = |caption: TableCaption| {
+            Table::new()
+                .caption(caption)
+                .row(TableRow::new().cell(TableCell::text("Ada")))
+        };
+        let core = Mikui::new().child(
+            ScrollArea::new().class("w-80 h-96").child(
+                View::new()
+                    .class("flex flex-col")
+                    .child(table(TableCaption::text("Invoices")))
+                    .child(table(
+                        TableCaption::text("Orders")
+                            .child(View::new().child(Text::new("open")))
+                            .child(Button::new("All").on_press(|| {}))
+                            .child(Button::new("None").disabled(true)),
+                    )),
+            ),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let published = || {
+            let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+            plan(&app.borrow(), None, walk.unwrap()).unwrap()
+        };
+        let named = |plan: &Plan| {
+            let name = |id| {
+                let node = plan.nodes.iter().find(|node| node.id == id)?;
+                node.name.clone()
+            };
+            plan.nodes
+                .iter()
+                .filter_map(|node| Some((node.name.clone()?, node.parent.and_then(name))))
+                .collect::<Vec<_>>()
+        };
+        let expected = |first: &str| {
+            let orders = "Orders open All None";
+            [
+                (first, None),
+                ("Ada", Some(first)),
+                (orders, None),
+                ("Orders", Some(orders)),
+                ("open", None),
+                ("All", Some(orders)),
+                ("None", Some(orders)),
+                ("Ada", Some(orders)),
+            ]
+            .map(|(name, parent)| (name.to_owned(), parent.map(str::to_owned)))
+        };
+        let initial = published();
+        assert_eq!(named(&initial), expected("Invoices"));
+
+        let text = {
+            let app = app.borrow();
+            let core = app.core().unwrap();
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            let text = tree
+                .nodes()
+                .find_map(|node| match &node.kind {
+                    NodeKind::Text(text) if text.content == "Invoices" => Some(node.id),
+                    _ => None,
+                })
+                .unwrap();
+            tree.set_text(text, "Bills");
+            assert!(!initial.published.version.is_current(tree));
+            text
+        };
+        assert_eq!(named(&published()), expected("Bills"), "{text:?}");
     }
 
     #[test]

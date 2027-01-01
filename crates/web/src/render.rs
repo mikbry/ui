@@ -2513,7 +2513,11 @@ fn apply_aria_attributes(
         }
         return Ok(());
     }
-    let semantics = mikui_runtime::tree_access_semantics(tree, node);
+    let mut semantics = mikui_runtime::tree_access_semantics(tree, node);
+    // The <caption> element names its table, and follows its text.
+    if matches!(node.kind, NodeKind::Table(_)) {
+        semantics.name = mikui_runtime::explicit_accessible_name(tree, node.id).map(str::to_owned);
+    }
     let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
     let is_text_field = matches!(node.kind, NodeKind::TextField(_));
     // Passive Avatar content should not gain programmatic focus via tabindex=-1.

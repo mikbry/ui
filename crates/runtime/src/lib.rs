@@ -112,8 +112,8 @@ pub use props::{
 };
 pub use semantics::{
     access_semantics, custom_has_explicit_access_hint, declared_access_semantics,
-    explicit_accessible_name, tree_access_semantics, AccessAction, AccessChecked, AccessRole,
-    AccessSemantics,
+    explicit_accessible_name, table_caption_name, tree_access_semantics, AccessAction,
+    AccessChecked, AccessRole, AccessSemantics,
 };
 pub use style::{
     ClassParseError, ColorRole, ResolvedStyle, ResponsiveOverride, StateStyle, StyleClass,
