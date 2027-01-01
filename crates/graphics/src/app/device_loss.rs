@@ -12,7 +12,11 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use super::WgpuApp;
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+use crate::render::RenderOutcome;
 use crate::render::{report, LostHandler, SurfaceRenderer};
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+use mikui_core::error::MikuiError;
 
 /// Cells, because a host notes the state of its renderer while it presents.
 #[derive(Default)]
@@ -85,6 +89,25 @@ impl WgpuApp {
     pub(crate) fn note_renderer<W>(&self, renderer: &SurfaceRenderer<'_, W>, visible: bool) {
         let wake = renderer.redraw_at().filter(|_| visible);
         self.device_loss.note(renderer.device().is_none(), wake);
+    }
+
+    /// Draw the scene with a host's renderer, in the app's fonts and colours.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    pub(crate) fn render_with<W>(
+        &self,
+        renderer: &mut SurfaceRenderer<'_, W>,
+    ) -> Result<RenderOutcome, MikuiError> {
+        #[cfg(feature = "slug")]
+        {
+            renderer.set_slug_font(self.slug_font_id());
+            renderer.set_slug_font_bold(self.slug_font_id_bold());
+            renderer.set_slug_font_medium(self.slug_font_id_medium());
+        }
+        let _text = self.text_draw_scope();
+        renderer.set_clear_color(self.clear_color_for_theme(renderer.is_transparent()));
+        let outcome = renderer.render(self.scene(), self.text_system().as_ref());
+        self.note_renderer(renderer, true);
+        outcome
     }
 
     /// The turn of the winit window for a lost device. It runs whatever the
