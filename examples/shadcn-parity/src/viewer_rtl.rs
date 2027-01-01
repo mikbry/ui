@@ -100,7 +100,10 @@ thread_local! {
 /// What the tree builders of this thread take from the page's address.
 #[cfg(all(test, feature = "webgpu-canvas", not(target_arch = "wasm32")))]
 pub(super) fn set_test_language(code: &str) {
-    TEST_LANGUAGE.set(language_index(&format!("?lang={code}")));
+    let query = format!("?lang={code}");
+    TEST_LANGUAGE.set(language_index(&query));
+    // For the examples that are files of their own.
+    mikui::replace_page_query(&query);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

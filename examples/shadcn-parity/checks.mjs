@@ -53,6 +53,7 @@ const sliced = (part, count) => Object.fromEntries(Array.from({ length: count },
 export const MOTION_PARTS = {
   motion: ['switch', 'switch-focus', 'switch-rtl', 'switch-dark', 'trigger', 'still'],
   'motion-list': ['list-below', 'list-above', 'list-below-direct', 'list-above-direct', 'slider', 'slider-dark'],
+  'motion-tabs': ['tabs'],
   'motion-button': ['button', 'button-link', 'button-ring-dark'],
   'motion-button-dark': ['button-dark', 'button-still'],
   'motion-button-focus': ['button-focus', 'button-focus-dark'],
@@ -187,6 +188,8 @@ export const CHECKS = [
   // The CI time of the two as one, shared out by a developer machine's times.
   motion('motion', 230),
   motion('motion-list', 360),
+  // Expected in CI, as the others.
+  motion('motion-tabs', 180),
   // Expected in CI, from a developer machine's times; `-focus` as CI measured it.
   motion('motion-button', 350),
   motion('motion-button-dark', 340),
@@ -222,6 +225,9 @@ export const CHECKS = [
   check('slider', 39),
   check('slider-behaviour', 120, 'webgpu', 'verify-slider-behaviour.mjs', ['dom']),
   check('slider-behaviour-canvas', 120, 'webgpu', 'verify-slider-behaviour.mjs', ['canvas']),
+  // Measured on a developer machine.
+  check('tabs-behaviour', 105, 'webgpu', 'verify-tabs-behaviour.mjs', ['dom']),
+  check('tabs-behaviour-canvas', 120, 'webgpu', 'verify-tabs-behaviour.mjs', ['canvas']),
   check('switch', 57),
   check('spinner', 86),
 

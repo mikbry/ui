@@ -402,6 +402,9 @@ pub(in crate::app) enum Control {
     RadioItem,
     List,
     ListItem,
+    TabList,
+    Tab,
+    TabPanel,
     ComboBox,
     /// A text editor that is no Combobox's.
     Edit,
@@ -437,6 +440,9 @@ pub(in crate::app) fn control(role: AccessRole) -> Control {
         AccessRole::MenuItemRadio(_) => Control::RadioItem,
         AccessRole::ListBox => Control::List,
         AccessRole::ListBoxOption(_) => Control::ListItem,
+        AccessRole::TabList => Control::TabList,
+        AccessRole::Tab(_) => Control::Tab,
+        AccessRole::TabPanel => Control::TabPanel,
         AccessRole::ComboBox => Control::ComboBox,
         AccessRole::Dialog => Control::Dialog,
         AccessRole::AlertDialog => Control::AlertDialog,
@@ -554,6 +560,17 @@ pub(in crate::app) fn element(
         }
     }
     described_by.retain(published);
+    let tabs = (control == Control::TabList).then(|| {
+        let chosen = node.children.iter().any(|&tab| {
+            snapshot
+                .get(tab)
+                .is_some_and(|tab| tab.role == AccessRole::Tab(true))
+        });
+        Selection {
+            multiple: false,
+            required: chosen,
+        }
+    });
     // A list hangs from its control, which holds the choice.
     let selection = (control == Control::List).then(|| {
         let holder = details.lists.get(&node.id).copied().or(node.parent);
@@ -577,10 +594,12 @@ pub(in crate::app) fn element(
             _ => None,
         },
         selected: match node.role {
-            AccessRole::ListBoxOption(chosen) | AccessRole::MenuItemRadio(chosen) => Some(chosen),
+            AccessRole::ListBoxOption(chosen)
+            | AccessRole::MenuItemRadio(chosen)
+            | AccessRole::Tab(chosen) => Some(chosen),
             _ => None,
         },
-        selection,
+        selection: selection.or(tabs),
         value: value.filter(|_| matches!(control, Control::ComboBox | Control::Slider)),
         editor: editor.cloned(),
         controls: snapshot.controls(id).filter(published),
@@ -797,7 +816,8 @@ pub(in crate::app) fn shown(
             control: said.control,
             name: node.name.clone(),
             announce: said.announce,
-            selected: said.control == Control::RadioItem && said.selected == Some(true),
+            selected: matches!(said.control, Control::RadioItem | Control::Tab)
+                && said.selected == Some(true),
             multiple: false,
             choice: None,
             of: None,
@@ -860,7 +880,7 @@ impl<Id: Copy + Eq + std::hash::Hash> Heard<Id> {
                 notices.push(Notice::Announced(new.id));
             }
             // A menu or a list that opens with its choice tells none.
-            if new.control == Control::RadioItem
+            if matches!(new.control, Control::RadioItem | Control::Tab)
                 && new.selected
                 && old.is_some_and(|old| !old.selected)
             {

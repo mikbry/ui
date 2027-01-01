@@ -409,7 +409,7 @@ pub(super) fn fade(painted: &mut [Primitive], opacity: f32, under: Color, space:
 }
 
 /// Four strips that cover what a panel's shadows reach, and not the panel.
-fn around(rect: Rect) -> [Rect; 4] {
+pub(super) fn around(rect: Rect) -> [Rect; 4] {
     const REACH: f32 = 64.;
     let (x, y) = (rect.origin.x, rect.origin.y);
     let (width, height) = (rect.size.width, rect.size.height);

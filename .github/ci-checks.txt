@@ -263,6 +263,8 @@ run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::declared_transform_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::device
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --test scrollbars_canvas
+run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --test tabs_keys_canvas --test tabs_panel_focus_canvas --test view_focus_canvas --test blank_press_canvas
+run wasm32-browser-tests: crates/web/tests/run_view_focus.sh
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- switch_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- button_style_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- render::table_
@@ -275,7 +277,7 @@ run shadcn-parity-build: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-build: examples/shadcn-parity/build.sh
 run shadcn-parity-build: .github/actions/parity-setup/artifact.sh pack "$RUNNER_TEMP/build.tar.gz"
 run shadcn-parity-browser: node examples/shadcn-parity/run-checks.mjs --part ${{ matrix.part }}/10 --budget-minutes 38
-run shadcn-parity-measured: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/10
+run shadcn-parity-measured: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/12
 run shadcn-parity-reference: node --test examples/shadcn-parity/measured/generate.test.mjs
 run shadcn-parity-reference: node examples/shadcn-parity/measured/generate.mjs --check
 run shadcn-parity-reference: node --test examples/shadcn-parity/measured/measure.test.mjs examples/shadcn-parity/measured/stylesheet.test.mjs
@@ -287,6 +289,7 @@ run shadcn-parity-reference: component="$(basename "$spec" .spec.json)"
 run shadcn-parity-reference: case "$component" in
 run shadcn-parity-reference: button | switch) part=1 ;;
 run shadcn-parity-reference: button-link | select-trigger | slider) part=2 ;;
+run shadcn-parity-reference: tabs | tabs-icon | tabs-trigger) part=4 ;;
 run shadcn-parity-reference: *) part=3 ;;
 run shadcn-parity-reference: esac
 run shadcn-parity-reference: [ "$part" = "${{ matrix.part }}" ] || continue
@@ -529,6 +532,7 @@ check message-scroller-motion-gpu: node verify-message-scroller.mjs gpu --motion
 check invalid: node verify-invalid.mjs edges colours ink light [webgpu]
 check motion: node verify-motion.mjs switch switch-focus switch-rtl switch-dark trigger still [webgpu-pointer]
 check motion-list: node verify-motion.mjs list-below list-above list-below-direct list-above-direct slider slider-dark [webgpu-pointer]
+check motion-tabs: node verify-motion.mjs tabs [webgpu-pointer]
 check motion-button: node verify-motion.mjs button button-link button-ring-dark [webgpu-pointer]
 check motion-button-dark: node verify-motion.mjs button-dark button-still [webgpu-pointer]
 check motion-button-focus: node verify-motion.mjs button-focus button-focus-dark [webgpu-pointer]
@@ -578,6 +582,8 @@ check skeleton: node verify-skeleton.mjs [webgpu]
 check slider: node verify-slider.mjs [webgpu]
 check slider-behaviour: node verify-slider-behaviour.mjs dom [webgpu]
 check slider-behaviour-canvas: node verify-slider-behaviour.mjs canvas [webgpu]
+check tabs-behaviour: node verify-tabs-behaviour.mjs dom [webgpu]
+check tabs-behaviour-canvas: node verify-tabs-behaviour.mjs canvas [webgpu]
 check switch: node verify-switch.mjs [webgpu]
 check spinner: node verify-spinner.mjs [webgpu]
 check checkbox-measure: node measure-checkbox.mjs [checkbox]

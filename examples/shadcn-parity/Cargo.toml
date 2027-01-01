@@ -91,6 +91,7 @@ serde = { workspace = true, features = ["derive"] }
 mikui-vector = { path = "../../crates/vector" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-mikui = { path = "../../crates/mikui", default-features = false }
+# `web`: an example reads the page's address.
+mikui = { path = "../../crates/mikui", default-features = false, features = ["web"] }
 mikui-runtime = { path = "../../crates/runtime" }
 showcase-common = { path = "../showcase-common", default-features = false }

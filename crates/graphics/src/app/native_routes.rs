@@ -8,6 +8,7 @@ use super::overlay_accessibility::{self, Hits, PartKind};
 use super::{WalkSnapshot, WgpuApp};
 use crate::components::navigation_menu::retained::{props, CONTROL};
 use mikui_a11y::{AccessNode, AccessTarget, AccessTree, PartId};
+use mikui_core::components::view_input::{TabStopOnly, TabindexFocus, ViewEvent, ViewInput};
 use mikui_core::headless::{MenubarFocus, MenubarSelection};
 use mikui_runtime::{
     view_geometry::ElementAttributes, AccessRole, ActionId, AppTree, LocalAction, NodeId, NodeKind,
@@ -27,6 +28,7 @@ pub(super) enum PressRoute {
     /// A routed View row or trigger of a menu.
     Overlay,
     Select,
+    Tab,
     /// The trigger of a Dialog or an Alert Dialog.
     DialogTrigger,
     /// A painted part, with the action it would run.
@@ -47,6 +49,8 @@ pub(super) enum Dispatch {
     /// Move a menubar's Tab stop to one of its triggers.
     BarFocus(NodeId),
     SelectPress(NodeId),
+    TabFocus(NodeId),
+    TabPress(NodeId),
     DialogPress(NodeId),
     ContextRow(NodeId, usize, bool),
     /// A row of the submenu that the second value's row owns.
@@ -125,6 +129,11 @@ pub(super) fn dispatch_of(
             Dispatch::RowFocus(source)
         } else if overlay_accessibility::is_bar_trigger(current, target) {
             Dispatch::BarFocus(source)
+        } else if current
+            .node(target)
+            .is_some_and(|node| matches!(node.role, AccessRole::Tab(_)))
+        {
+            Dispatch::TabFocus(source)
         } else if focus_routes.contains(&source) {
             Dispatch::Focus(source)
         } else {
@@ -144,6 +153,7 @@ pub(super) fn dispatch_of(
         PressRoute::Navigation => Some(Dispatch::NavigationPress(source)),
         PressRoute::Overlay => Some(Dispatch::OverlayPress(source)),
         PressRoute::Select => Some(Dispatch::SelectPress(source)),
+        PressRoute::Tab => Some(Dispatch::TabPress(source)),
         PressRoute::DialogTrigger => Some(Dispatch::DialogPress(source)),
         PressRoute::Part(..) => None,
     }
@@ -227,6 +237,22 @@ pub(super) fn routes(
             PressRoute::Select
         };
         return (live, live.then_some(press));
+    }
+    // A tab of a view's own list. With a tabindex group every member takes the
+    // focus, not only the one in the Tab order.
+    if matches!(node.role, AccessRole::Tab(_)) && ViewInput::may_focus(tree, source) {
+        let shown = walk.frames.get(source).is_ok();
+        let grouped = ViewInput::owner(tree, source, false)
+            .is_some_and(|root| tree.presentation::<TabindexFocus>(root).is_some());
+        let focus = shown && (grouped || routed);
+        // A press needs no focus route: a list without the group has one for
+        // its selected tab only.
+        let press = shown && !node.actions.is_empty();
+        return (focus, press.then_some(PressRoute::Tab));
+    }
+    // The shown panel of a view's own tabs, a stop of the Tab key and no more.
+    if node.role == AccessRole::TabPanel && tree.presentation::<TabStopOnly>(source).is_some() {
+        return (routed && walk.frames.get(source).is_ok(), None);
     }
     // The trigger or link of a Navigation Menu, which its menu routes.
     if matches!(node.role, AccessRole::Button | AccessRole::Link)
@@ -347,6 +373,18 @@ pub(super) fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) 
             if let Some(action) = action {
                 app.fire_action_id(action);
             }
+        }
+        Some(Dispatch::TabFocus(node)) => {
+            let mut app = app.borrow_mut();
+            app.blur_focused_text_field();
+            app.focus_tab_stop(node);
+            app.focus_member(node);
+        }
+        Some(Dispatch::TabPress(node)) => {
+            let mut app = app.borrow_mut();
+            app.begin_native_press(node);
+            app.focus_member(node);
+            return app.dispatch_view_input(node, ViewEvent::Activate(node));
         }
         Some(Dispatch::DialogPress(node)) => {
             let mut app = app.borrow_mut();

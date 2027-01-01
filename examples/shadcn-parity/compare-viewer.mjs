@@ -424,14 +424,20 @@ function samePixels(a, b) {
   return true;
 }
 
-function targetsOf(rows, controls, states) {
+// On the Tabs page a trigger opens no panel over the page, and the first tab is the selected one,
+// which shows no hover: the next one is hovered.
+const opensPanel = (component, c) => c.popup && !(component === 'tabs' && c.acts === 'tab');
+
+function targetsOf(component, rows, controls, states) {
   const targets = [];
   for (const row of rows) {
     const own = controls.filter(c => c.row === row.id);
+    const tabs = component === 'tabs' ? own.filter(c => c.acts === 'tab') : [];
+    const hoverable = tabs.length > 1 ? own.filter(c => c !== tabs[0]) : own;
     const sample = {
-      hover: own.filter((c, i) => own.findIndex(other => other.kind === c.kind) === i).slice(0, 2),
+      hover: hoverable.filter((c, i) => hoverable.findIndex(other => other.kind === c.kind) === i).slice(0, 2),
       focus: own.filter(c => c.focusable).slice(0, 1),
-      open: own.filter(c => c.popup).slice(0, 1),
+      open: own.filter(c => opensPanel(component, c)).slice(0, 1),
     };
     for (const state of states) {
       sample[state].forEach((control, n) => targets.push({
@@ -443,9 +449,9 @@ function targetsOf(rows, controls, states) {
 }
 
 /** Where the first popup control of a right-to-left example picks the language, the example's own, opened for structure only. */
-const ownPopups = (rows, controls) => rows.filter(row => row.id.includes('rtl')).flatMap(row => {
+const ownPopups = (component, rows, controls) => rows.filter(row => row.id.includes('rtl')).flatMap(row => {
   const own = controls.filter(c => c.row === row.id);
-  const popups = own.filter(c => c.popup);
+  const popups = own.filter(c => opensPanel(component, c));
   const control = popups[0]?.picker && popups.find(c => !c.picker);
   return control ? [{ state: 'open-own', n: 0, row, control, index: own.filter(c => squash(c.label) === squash(control.label)).indexOf(control) }] : [];
 });
@@ -1720,7 +1726,7 @@ async function restJob(context, worker, job, out) {
     if (!states.length) continue;
     try {
       if (reference) {
-        targets = targetsOf(loaded.rows, await loaded.controls(), states);
+        targets = targetsOf(component, loaded.rows, await loaded.controls(), states);
       }
       const wanted = target => (reference ? renderers : [pane]).some(renderer => wants(renderer, target));
       shots[pane] = { map: await captureStates(context, loaded, whole, targets, reference, wanted, read) };
@@ -1854,7 +1860,7 @@ async function openJob(context, worker, job, out) {
   try {
     loaded = await load('reference');
     const controls = await loaded.controls();
-    targets = [...targetsOf(loaded.rows, controls, ['open']), ...ownPopups(loaded.rows, controls)].filter(t => examples.includes(t.row.id));
+    targets = [...targetsOf(component, loaded.rows, controls, ['open']), ...ownPopups(component, loaded.rows, controls)].filter(t => examples.includes(t.row.id));
   } catch (error) {
     const reason = reasonOf(error, where);
     for (const renderer of job.renderers) {

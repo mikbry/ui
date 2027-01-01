@@ -311,6 +311,16 @@ impl Transitions {
         self.value(channel, [target, 0., 0., 0.], timing)[0]
     }
 
+    /// Up to four numbers of one property, which move together.
+    pub(crate) fn numbers(
+        &mut self,
+        channel: Channel,
+        target: [f32; 4],
+        timing: &Transition,
+    ) -> [f32; 4] {
+        self.value(channel, target, timing)
+    }
+
     /// The colour to paint for `target`, mixed as a browser mixes: in Oklab,
     /// with the colours multiplied by their alpha.
     pub(crate) fn color(&mut self, channel: Channel, target: Color, timing: &Transition) -> Color {

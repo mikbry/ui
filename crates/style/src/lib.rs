@@ -85,6 +85,9 @@ pub mod measured {
         pub mod switch;
         pub mod table_cell;
         pub mod table_row;
+        pub mod tabs;
+        pub mod tabs_icon;
+        pub mod tabs_trigger;
     }
 }
 pub mod menubar;

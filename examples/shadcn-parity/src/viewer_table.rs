@@ -1,7 +1,7 @@
 //! The four Table examples. Both hosts share this scene.
 use mikui_core::components::View;
 
-use super::{viewer_rows::Rows, viewer_rtl::localized};
+use super::viewer_rows::Rows;
 
 mod actions;
 mod demo;
@@ -18,6 +18,6 @@ pub(super) fn examples() -> View {
         .sample("demo", demo())
         .sample("footer", footer())
         .sample("actions", actions())
-        .sample("rtl", localized(rtl))
+        .sample("rtl", rtl())
         .finish()
 }

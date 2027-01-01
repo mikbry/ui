@@ -316,3 +316,34 @@ fn a_select_and_its_list_map_their_choice() {
         assert!(list.is_required() && !list.is_multiselectable());
     });
 }
+
+#[test]
+fn tabs_map_to_a_tab_list_tabs_and_a_panel() {
+    use mikui_core::components::{Mikui, TabItem, Tabs, Text};
+    let tabs = Tabs::new()
+        .item(TabItem::new("Account").content(Text::new("Your account")))
+        .item(TabItem::new("Team").content(Text::new("Your team")));
+    let app = crate::app::WgpuApp::with_app_tree(
+        Mikui::new().child(tabs),
+        crate::WgpuRendererRegistry::with_defaults(),
+    );
+    let mut owner = super::Owner::new(app).unwrap();
+    let tree = owner
+        .turn(
+            SIZE,
+            || {},
+            |_| {},
+            |_| true,
+            |snapshot, walk, _, providers| mapping::update(snapshot, walk, SIZE, None, providers),
+        )
+        .unwrap();
+    let of = |role| {
+        tree.nodes
+            .iter()
+            .filter(move |(_, node)| node.role() == role)
+    };
+    assert_eq!(of(Role::TabList).count(), 1);
+    assert_eq!(of(Role::TabPanel).count(), 1);
+    let chosen: Vec<_> = of(Role::Tab).map(|(_, node)| node.is_selected()).collect();
+    assert_eq!(chosen, [Some(true), Some(false)]);
+}

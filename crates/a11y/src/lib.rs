@@ -821,10 +821,14 @@ fn visit(
     };
 
     out.order.push(AccessTarget::Node(id));
-    // A menu row is one element: its label and marks are its name and state.
+    // A menu row or a tab is one element: its label and marks are its name and
+    // state.
     let row = matches!(
         semantics.role,
-        AccessRole::MenuItem | AccessRole::MenuItemCheckbox(_) | AccessRole::MenuItemRadio(_)
+        AccessRole::MenuItem
+            | AccessRole::MenuItemCheckbox(_)
+            | AccessRole::MenuItemRadio(_)
+            | AccessRole::Tab(_)
     );
     out.nodes.insert(
         id,
@@ -1053,6 +1057,9 @@ fn resolve_aria_attributes(
         AccessRole::MenuItemRadio(_) => Some("menuitemradio"),
         AccessRole::ListBox => Some("listbox"),
         AccessRole::ListBoxOption(_) => Some("option"),
+        AccessRole::TabList => Some("tablist"),
+        AccessRole::Tab(_) => Some("tab"),
+        AccessRole::TabPanel => Some("tabpanel"),
         AccessRole::Tooltip => Some("tooltip"),
         AccessRole::Dialog => Some("dialog"),
         AccessRole::AlertDialog => Some("alertdialog"),

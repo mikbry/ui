@@ -86,6 +86,15 @@ impl WgpuApp {
         let Some(core) = self.core.as_ref().map(Rc::clone) else {
             return (None, false);
         };
+        let place = self
+            .tab_place
+            .filter(|_| self.interaction.focused_node.is_none());
+        if let Some(id) = place.and_then(|place| {
+            crate::tab_place::next(core.borrow().tree(), &self.tab_order(), place, reverse)
+                .flatten()
+        }) {
+            return (Some(id), false);
+        }
         let cursor = TabCursor {
             order: self.tab_order(),
             origin: self.interaction.focused_node,

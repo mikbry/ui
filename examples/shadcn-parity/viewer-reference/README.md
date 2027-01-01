@@ -507,6 +507,15 @@ resolve locally, and Actions uses the shared Button and Dropdown Menu recipes.
 The RTL row imports `ui/table-rtl`, the same file with the class rules of
 the pinned `packages/registry/src/transformers/transform-rtl.ts` applied.
 
+## Tabs
+
+The six rows use the Base registry wrapper with the Nova classes expanded and
+the pinned examples. The icons resolve to Lucide, as in the pinned examples.
+[Tabs docs](https://ui.shadcn.com/docs/components/base/tabs)
+
+The RTL row imports `tabs-rtl.tsx`, the same file with the class rules of the
+pinned `transform-rtl.ts` applied, and the Card wrapper as it is.
+
 ## Spinner
 
 The eight rows use the Base registry wrappers with the Nova classes expanded and

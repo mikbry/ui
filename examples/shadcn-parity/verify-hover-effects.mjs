@@ -94,14 +94,6 @@ const listed = new Map([
   ].map(key => [key, ["the block's header here is not the reference's surface at rest",
     ['over bg', 'rest bg']]]),
   ...[
-    'code-block/tabs/.env.local/canvas', 'code-block/tabs/chat.tsx/canvas',
-  ].map(key => [key, ["the tab triggers are foreground at rest in the DOM, where the reference's are muted, and one node on the canvas",
-    ['control not found']]]),
-  ...[
-    'code-block/tabs/.env.local/dom', 'code-block/tabs/chat.tsx/dom',
-  ].map(key => [key, ["the tab triggers are foreground at rest in the DOM, where the reference's are muted, and one node on the canvas",
-    ['rest color']]]),
-  ...[
     'combobox/auto-highlight//canvas/dark', 'combobox/auto-highlight//dom/dark',
     'combobox/basic//canvas/dark', 'combobox/basic//dom/dark', 'combobox/custom//canvas/dark',
     'combobox/custom//dom/dark', 'combobox/demo//canvas/dark', 'combobox/demo//dom/dark',

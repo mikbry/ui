@@ -956,6 +956,25 @@ test('Switch shows the shared component, its generated values, Field labelling a
   }
 });
 
+test('Tabs shows the shared component, its parts, both hosts and the stylesheet', () => {
+  const rows = readJson('./viewer-tabs-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'line', 'vertical', 'disabled', 'icons', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['tabs/' + id];
+    assert.equal(sources[rust.Component].path, 'crates/core/src/components/tabs.rs');
+    assert.match(sources[rust.Component].code, /pub struct Tabs\b/);
+    assert.equal(sources[rust['Core parts']].path, 'crates/core/src/components/tabs/parts.rs');
+    assert.equal(sources[rust['DOM host']].path, 'crates/web/src/render/tabs.rs');
+    assert.match(sources[rust['DOM rules']].code, /generated: tabs-trigger, start/);
+    assert.equal(sources[rust['WebGPU host']].path, 'crates/graphics/src/walker/tabs.rs');
+    assert.equal('Card' in rust, id === 'demo' || id === 'rtl');
+    assert.equal(sources[rust.Example].path, `examples/shadcn-parity/src/viewer_tabs/${id}.rs`);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/tabs-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith(id === 'rtl' ? '/viewer-reference/tabs-rtl.tsx' : '/ui/tabs.tsx'));
+  }
+});
+
 test('Spinner shows the shared component and both hosts', () => {
   const rows = readJson('./viewer-spinner-rows.json');
   assert.deepEqual(rows.map(({id}) => id), ['demo', 'custom', 'size', 'button', 'badge', 'input-group', 'empty', 'rtl']);

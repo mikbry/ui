@@ -1,6 +1,49 @@
-use mikui::{Table, TableCell, TableRow};
+use mikui::{
+    page_query, replace_page_query, Direction, Select, SelectOption, Table, TableCell, TableRow,
+    View,
+};
 
-pub fn rtl(language: &str) -> Table {
+const LANGUAGES: [(&str, &str); 3] = [
+    ("en", "English"),
+    ("ar", "Arabic (العربية)"),
+    ("he", "Hebrew (עברית)"),
+];
+/// Arabic, when the address names no language.
+const DEFAULT_LANGUAGE: usize = 1;
+
+pub fn rtl() -> View {
+    let index = language_index(&page_query());
+    let language = LANGUAGES[index].0;
+    let direction = match language {
+        "en" => Direction::Ltr,
+        _ => Direction::Rtl,
+    };
+    let picker = Select::new()
+        .aria_label("Language")
+        .id("language-selector")
+        // One group without a heading, as the reference has it.
+        .group(
+            "",
+            LANGUAGES
+                .iter()
+                .map(|&(code, name)| SelectOption::new(code, name)),
+        )
+        .class("w-36")
+        .small(true)
+        .selected(index)
+        .on_change(select_language);
+    View::new()
+        .class("w-full flex flex-col items-center gap-2")
+        .child(picker)
+        .child(
+            View::new()
+                .class("w-full flex flex-col items-center")
+                .direction(direction)
+                .child(invoices(language)),
+        )
+}
+
+fn invoices(language: &str) -> Table {
     let [caption, invoice, status, method, amount, paid, pending, unpaid, credit_card, paypal, bank_transfer, total] =
         match language {
             "en" => [
@@ -80,4 +123,29 @@ pub fn rtl(language: &str) -> Table {
                 .cell(TableCell::text("$2,500.00").class("text-right")),
         )
         .caption(caption)
+}
+
+fn language_index(query: &str) -> usize {
+    query
+        .trim_start_matches('?')
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("lang="))
+        .and_then(|code| LANGUAGES.iter().position(|language| language.0 == code))
+        .unwrap_or(DEFAULT_LANGUAGE)
+}
+
+/// Puts the language into the address, which loads the page again in it.
+fn select_language(index: usize) {
+    let query = page_query();
+    if index == language_index(&query) {
+        return;
+    }
+    let mut params: Vec<_> = query
+        .trim_start_matches('?')
+        .split('&')
+        .filter(|pair| !pair.is_empty() && *pair != "lang" && !pair.starts_with("lang="))
+        .collect();
+    let selection = format!("lang={}", LANGUAGES[index].0);
+    params.push(&selection);
+    replace_page_query(&format!("?{}", params.join("&")));
 }

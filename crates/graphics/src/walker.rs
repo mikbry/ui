@@ -202,6 +202,12 @@ pub(crate) mod select_list;
 pub use row_areas::{rows_under, RowArea};
 pub(crate) mod selection;
 mod shimmer;
+pub(crate) mod tabs;
+mod tabs_motion;
+#[cfg(test)]
+mod tabs_motion_tests;
+#[cfg(test)]
+mod tabs_tests;
 pub use preformatted::{viewport as preformatted_text_viewport, TextViewport};
 
 /// Every active `ScrollArea` ancestor's own rounded clip shape (#511
@@ -2355,38 +2361,6 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .unwrap_or(default_side);
             return Measured::new(width, height);
         }
-        if type_name == "tabs" {
-            // Review follow-up (round 3), same bug class as `"checkbox"`
-            // above: `TabsRenderer` reuses `segmented_select`'s own paint
-            // pass and default sizing (see that renderer's own doc for
-            // the equal-width-segment simplification this mirrors), but
-            // a `class("w-*"/"h-*")` on a `Tabs` silently did nothing
-            // until `TabsRenderer::render`'s own matching fix below.
-            let tab_count = props
-                .get("labels")
-                .and_then(|v| v.as_array())
-                .map(|a| a.len())
-                .unwrap_or(0);
-            let default_width =
-                tab_count.max(1) as f32 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX;
-            let width = mikui_layout::explicit_width_px(style)
-                .or_else(|| {
-                    props
-                        .get("width")
-                        .and_then(|v| v.as_f64())
-                        .map(|v| v as f32)
-                })
-                .unwrap_or(default_width);
-            let height = mikui_layout::explicit_height_px(style)
-                .or_else(|| {
-                    props
-                        .get("height")
-                        .and_then(|v| v.as_f64())
-                        .map(|v| v as f32)
-                })
-                .unwrap_or(crate::components::SEGMENTED_SELECT_HEIGHT_PX);
-            return Measured::new(width, height);
-        }
         if type_name == "skeleton" {
             // A placeholder has no content, only authored sizes. The
             // properties are inline styles in the DOM, so they beat classes.
@@ -3174,6 +3148,9 @@ pub(crate) fn walk_app_tree_windowed_with_snapshot(
 pub(crate) fn is_tab_stop(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
     // A preview trigger is one with or without a handler: focus opens it.
     is_keyboard_focusable(node)
+        || tree
+            .presentation::<mikui_core::components::view_input::TabStopOnly>(node.id)
+            .is_some()
         || matches!(&node.kind, NodeKind::Button(button) if !button.disabled)
             && mikui_core::components::overlay::hover_anchor(tree, node.id)
 }
@@ -3230,7 +3207,6 @@ pub(crate) fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::
                 | "checkbox"
                 | "radio_group"
                 | "select"
-                | "tabs"
                 | "textarea"
                 | "input_otp"
                 | "command_query"
@@ -6482,13 +6458,14 @@ fn project_view_input_hit(
         return;
     }
     let disabled = view_disabled(tree, node);
-    let blocker = disabled && tree.presentation::<PreservePointerFocus>(node).is_some();
+    let blocker = disabled && tree.presentation::<PreservePointerFocus>(node).is_some()
+        || crate::tab_place::stops_press(tree, node);
     if (blocker || view_input_owner(tree, node).is_some()) && editor_target(tree, node).is_none() {
         hits.push(HitTestEntry {
             node,
             rect,
             action: None,
-            disabled,
+            disabled: disabled || blocker,
             corner_radii,
             clip_rect: None,
             rounded_clip: None,
@@ -6593,6 +6570,10 @@ fn render_view(
                 width,
             }),
         });
+    }
+    let tab = tabs::chrome(ctx, tree, node.id, rect);
+    if let Some(tab) = &tab {
+        surface_backdrop = Some(tab.backdrop);
     }
     if let Some(under) = crate::components::choice_card::field_option(ctx, node, rect) {
         surface_backdrop = Some(under);
@@ -6715,6 +6696,10 @@ fn render_view(
         view_ambient_foreground(style, ctx.theme, inherited)
     };
 
+    if let Some(tab) = &tab {
+        ctx.current_foreground = tab.foreground;
+    }
+
     // #506 review round 5: a disabled `Button` inside a `bg-*` `View`
     // dims toward that fill, same reasoning as `render_card` above — only
     // a `View` that actually painted a background quad changes it; one
@@ -6817,6 +6802,7 @@ fn render_view(
     if ctx.focused_node == Some(node.id)
         && !thumb
         && !select_list::is_item(node)
+        && !tab.as_ref().is_some_and(tabs::Painted::is_trigger)
         && !mikui_core::components::overlay::anchored(tree, node.id)
         && mikui_core::components::view_input::ViewInput::interactive(tree, node.id)
     {
@@ -6860,6 +6846,9 @@ fn render_view(
 
     ctx.current_foreground = saved_foreground;
     ctx.current_background = saved_background;
+    if let Some(tab) = tab {
+        tab.finish(ctx, rect, first_primitive);
+    }
 
     layouts.push(NodeLayout {
         node: node.id,
@@ -12286,87 +12275,9 @@ mod tests {
     }
 
     #[test]
-    fn clicking_tabs_second_tab_swaps_which_panels_text_actually_paints() {
-        // #581 review: every other Tabs test (walker's own `measure_
-        // custom` test, `bridge`'s `TabsRenderer` tests, `pointer`'s
-        // `dispatch_custom_click` test) checks a tree mutation in
-        // isolation — this is the one end-to-end proof that clicking a
-        // tab, then walking the tree again from scratch, actually stops
-        // painting panel 0's text and starts painting panel 1's: that
-        // `set_class`'s re-resolve, `mikui_layout::flex::is_visible`'s
-        // hidden-subtree exclusion, and this crate's own paint pass all
-        // agree, with no stale cache in the way.
-        use mikui_core::components::{Mikui as CoreMikui, Tabs};
-        use mikui_core::prelude::{Text as CoreText, View};
-
-        let mut core = CoreMikui::new().child(
-            Tabs::new()
-                .tab(
-                    "Account",
-                    View::new().child(CoreText::new("account panel content")),
-                )
-                .tab(
-                    "Password",
-                    View::new().child(CoreText::new("password panel content")),
-                ),
-        );
-
-        let before = walk(&core);
-        assert!(
-            text_primitives(&before.scene)
-                .iter()
-                .any(|t| t.content == "account panel content"),
-            "tab 0 is selected by default, its panel must paint"
-        );
-        assert!(
-            !text_primitives(&before.scene)
-                .iter()
-                .any(|t| t.content == "password panel content"),
-            "tab 1's panel must not paint while hidden"
-        );
-
-        let root = core.tree().get(core.tree().root()).unwrap();
-        let wrapper = root.children[0];
-        let bar = core.tree().get(wrapper).unwrap().children[0];
-        let bar_rect = before
-            .hit_tests
-            .iter()
-            .find(|h| h.node == bar)
-            .expect("the tabs bar must register a hit entry")
-            .rect;
-
-        let result = pointer::dispatch_custom_click(
-            core.tree_mut(),
-            bar,
-            bar_rect,
-            Point::new(
-                bar_rect.origin.x + bar_rect.size.width - 1.0,
-                bar_rect.origin.y,
-            ),
-        );
-        assert!(result.is_some(), "tabs must be dynamically activated");
-
-        let after = walk(&core);
-        assert!(
-            !text_primitives(&after.scene)
-                .iter()
-                .any(|t| t.content == "account panel content"),
-            "tab 0's panel must stop painting once it's no longer selected"
-        );
-        assert!(
-            text_primitives(&after.scene)
-                .iter()
-                .any(|t| t.content == "password panel content"),
-            "tab 1's panel must paint now that it's selected"
-        );
-    }
-
-    #[test]
     fn opening_then_picking_a_select_option_swaps_which_labels_actually_paint() {
-        // #581 review (same reasoning as Tabs' own
-        // `clicking_tabs_second_tab_swaps_which_panels_text_actually_
-        // paints` above): every other `Select` test checks a tree
-        // mutation in isolation — this proves clicking the trigger, then
+        // #581 review: every other `Select` test checks a tree mutation
+        // in isolation — this proves clicking the trigger, then
         // clicking an option row, each actually change what this
         // crate's own paint pass emits, with no stale cache in the way.
         use mikui_core::components::{Mikui as CoreMikui, Select};
@@ -14472,93 +14383,6 @@ mod tests {
             None,
         );
         assert_eq!(overridden.size.width, 300.0, "an explicit width still wins");
-    }
-
-    /// #581: `bridge::builtins::TabsRenderer` reuses `segmented_select`'s
-    /// own default sizing exactly (see that renderer's own doc for the
-    /// equal-width-segment simplification) — mirroring
-    /// `measure_custom_sizes_a_segmented_select_by_its_option_count`
-    /// above, reading `"labels"` instead of `"options"`.
-    #[test]
-    fn measure_custom_sizes_tabs_by_its_label_count() {
-        use mikui_runtime::style::ResolvedStyle;
-
-        let theme = WgpuTheme::default();
-        let text_system = BitmapTextSystem::new();
-        let measure = WgpuLeafMeasure {
-            theme: &theme,
-            text_system: &text_system,
-            slug_font_id: None,
-            slug_font_id_bold: None,
-            slug_font_id_medium: None,
-            viewport_width: 1024.0,
-        };
-        let style = ResolvedStyle::default();
-
-        let three_tabs = measure.measure_custom(
-            "tabs",
-            &serde_json::json!({ "labels": ["Account", "Password", "Billing"], "selected": 0 }),
-            &style,
-            None,
-        );
-        assert_eq!(
-            three_tabs.size.width,
-            3.0 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX
-        );
-        assert_eq!(
-            three_tabs.size.height,
-            crate::components::SEGMENTED_SELECT_HEIGHT_PX
-        );
-
-        let zero_tabs = measure.measure_custom("tabs", &serde_json::json!({}), &style, None);
-        assert_eq!(
-            zero_tabs.size.width,
-            crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
-            "a missing/empty `labels` array must still reserve at least one tab's width"
-        );
-    }
-
-    /// Review follow-up (round 3): if a `"tabs"` node's own `style` ever
-    /// does carry an explicit `w-*`/`h-*` (it doesn't via the public
-    /// `Tabs::class` API — see `components::tabs::lower_to_tree`'s own
-    /// doc for why that targets the wrapper `View`, not this bar node —
-    /// but `measure_custom` has no way to know that from here, and a
-    /// future caller could still push a raw `"tabs"` Custom node with its
-    /// own class, the same way this crate's own tests do for other kinds
-    /// elsewhere), it must win over the label-count-derived default,
-    /// matching `TabsRenderer::render`'s own `ctx.resolved_size` fix.
-    #[test]
-    fn measure_custom_honors_an_explicit_width_and_height_on_a_tabs_node() {
-        use mikui_runtime::style::ResolvedStyle;
-
-        let theme = WgpuTheme::default();
-        let text_system = BitmapTextSystem::new();
-        let measure = WgpuLeafMeasure {
-            theme: &theme,
-            text_system: &text_system,
-            slug_font_id: None,
-            slug_font_id_bold: None,
-            slug_font_id_medium: None,
-            viewport_width: 1024.0,
-        };
-        let style = ResolvedStyle {
-            width: Some(96),
-            height: Some(16),
-            ..ResolvedStyle::default()
-        };
-
-        let sized = measure.measure_custom(
-            "tabs",
-            &serde_json::json!({ "labels": ["Account", "Password"], "selected": 0 }),
-            &style,
-            None,
-        );
-        assert_eq!(sized.size.width, 384.0);
-        assert_eq!(
-            sized.size.height, 64.0,
-            "an explicit `w-96 h-16` must resolve to 384×64, not the \
-             label-count-derived segmented-select default"
-        );
     }
 
     #[test]

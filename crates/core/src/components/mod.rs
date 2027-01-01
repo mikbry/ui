@@ -212,7 +212,9 @@ pub use slider::{
 pub use spinner::Spinner;
 pub use switch::{Switch, SwitchSize};
 pub use table::*;
-pub use tabs::Tabs;
+pub use tabs::{
+    Orientation as TabsOrientation, TabItem, Tabs, TabsReading, Variant as TabsVariant,
+};
 pub use text::*;
 pub use text_field::{TextField, TextFieldKind};
 pub use textarea::*;
@@ -261,8 +263,7 @@ pub(crate) enum Identity {
 pub(crate) struct Identities(pub(crate) Vec<Identity>);
 
 /// Move an index, which `kind` has from the live node, to where its item is in
-/// the view's list. Of equal items it takes the one with as many equals before
-/// it, or the last of them. The index of an item that is gone stays.
+/// the view's list. The index of an item that is gone stays.
 pub(crate) fn follow_item(
     live: &AppTree,
     id: NodeId,
@@ -276,16 +277,22 @@ pub(crate) fn follow_item(
     let Some(at) = props[index].as_u64().map(|at| at as usize) else {
         return;
     };
-    let Some(item) = old.0.get(at) else { return };
+    if let Some(found) = find_item(old, at, items) {
+        props[index] = serde_json::json!(found);
+    }
+}
+
+/// Where the item at `at` of `old` is in `items`. Of equal items it takes the
+/// one with as many equals before it, or the last of them.
+pub(crate) fn find_item(old: &Identities, at: usize, items: &Identities) -> Option<usize> {
+    let item = old.0.get(at)?;
     let before = old.0[..at].iter().filter(|&other| other == item).count();
     let equal = items
         .0
         .iter()
         .enumerate()
         .filter(|(_, other)| *other == item);
-    if let Some((found, _)) = equal.take(before + 1).last() {
-        props[index] = serde_json::json!(found);
-    }
+    equal.take(before + 1).last().map(|(found, _)| found)
 }
 
 /// A comparison keeps an index that the user chose. The view may have

@@ -1281,6 +1281,12 @@ fn overlay_role(
             AccessibilityRole::Button,
             Some(AccessibilityValue::ListOption { selected }),
         ),
+        AccessRole::TabList => (AccessibilityRole::Group, Some(AccessibilityValue::TabList)),
+        AccessRole::Tab(selected) => (
+            AccessibilityRole::Button,
+            Some(AccessibilityValue::Tab { selected }),
+        ),
+        AccessRole::TabPanel => (AccessibilityRole::Group, None),
         AccessRole::Tooltip => (
             AccessibilityRole::StaticText,
             Some(AccessibilityValue::HelpTag),
@@ -3601,3 +3607,6 @@ mod menubar_tests;
 
 #[cfg(test)]
 mod overlay_tests;
+
+#[cfg(test)]
+mod tabs_tests;

@@ -31,6 +31,11 @@ impl WgpuApp {
         #[cfg(native_shell)]
         self.refuse_tap();
         self.armed_node = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.member_press = None;
+            self.tab_place = None;
+        }
         self.key_pressed_button = None;
         self.scroll_drag = None;
         self.slider_drag = None;

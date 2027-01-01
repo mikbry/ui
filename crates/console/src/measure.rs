@@ -149,6 +149,9 @@ impl LeafMeasure for ConsoleMeasure {
         tree: &mikui_runtime::AppTree,
         id: mikui_runtime::NodeId,
     ) -> Option<f32> {
+        if crate::components::is_tabs_list(tree, id) {
+            return Some(0.0);
+        }
         crate::components::slider_text(tree, id).map(|text| display_width(&text) as f32 * COLUMN_PX)
     }
 

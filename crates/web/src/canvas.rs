@@ -285,6 +285,8 @@ fn painted_quads(primitives: &[Primitive], within: Rect) -> Vec<serde_json::Valu
     quads
 }
 
+mod tabs_report;
+
 /// How far outside its node a shape still counts as the node's, as a ring does.
 const PAINT_REACH: f32 = 8.0;
 
@@ -894,6 +896,9 @@ struct CanvasApp {
     input_intervals: Vec<view_input::Interval>,
     live_views: Vec<NodeId>,
     view_notifications: Vec<Box<dyn FnOnce()>>,
+    member_press: Option<view_input::MemberPress>,
+    /// Where Tab goes on from while nothing has the focus.
+    tab_place: Option<NodeId>,
     swipe_start: Option<(NodeId, Point, i32)>,
     view_drag: Option<view_input::Drag>,
     cancelled_view_pointer: Option<i32>,
@@ -2372,6 +2377,9 @@ impl CanvasApp {
         if self.pan_refuses(pointer_id) {
             return;
         }
+        // Its release never arrived.
+        self.member_press
+            .take_if(|press| press.pointer == pointer_id);
         let at = Point::new(
             (x / self.device_pixel_ratio) as f32,
             (y / self.device_pixel_ratio) as f32,
@@ -2379,8 +2387,12 @@ impl CanvasApp {
         let mut bar = self.bar_under(at);
         // A press on a bar leaves the focus, and its ring, as they are.
         if bar.is_none() {
-            let pressed = hit_test(&self.hit_tests, at).map(|hit| hit.node);
-            self.interaction.pointer_input(pressed);
+            let member = self.member_at(at);
+            // A finger on a member does nothing before the tap is complete.
+            if !(touch && member.is_some()) {
+                let pressed = hit_test(&self.hit_tests, at).map(|hit| hit.node);
+                self.interaction.pointer_input(member.or(pressed));
+            }
         }
         if self.view_drag.is_some() {
             return;
@@ -2599,6 +2611,7 @@ impl CanvasApp {
             return;
         }
         self.key_pressed_button = None;
+        self.tab_place = None;
         if !self.input_views.is_empty() {
             self.begin_swipe(precheck_cursor, pointer_id);
         }
@@ -2631,9 +2644,22 @@ impl CanvasApp {
             self.pointer.cancel();
             None
         };
+        self.member_press = self
+            .member_at(cursor)
+            .map(|member| view_input::MemberPress {
+                pointer: pointer_id,
+                member,
+                touch,
+            });
+        if let Some(press) = self.member_press.filter(|press| !press.touch) {
+            self.press_view_member(press.member);
+        }
         if armed.is_some_and(|hit| self.begin_view_drag(hit, cursor, pointer_id)) {
             self.rebuild_and_render();
             return;
+        }
+        if self.member_press.is_none() {
+            self.press_blank(cursor, touch);
         }
         let now = now_ms();
         let click_count = self.text_field_click_count(armed, cursor, now);
@@ -2997,6 +3023,28 @@ impl CanvasApp {
         } else {
             click
         };
+        let press = self
+            .member_press
+            .take()
+            .filter(|press| press.pointer == pointer_id);
+        if let Some(press) = press {
+            // Released elsewhere: the focus stays where the press left it.
+            if click.is_none_or(|hit| hit.node != press.member) {
+                // A tap on a disabled member drops the focus, as a mouse does.
+                if press.touch
+                    && self.pressed_disabled_member(press.member)
+                    && self.member_at(cursor) == Some(press.member)
+                {
+                    self.press_view_member(press.member);
+                }
+                self.rebuild_and_render();
+                return None;
+            }
+        }
+        let tapped = press.filter(|press| press.touch).map(|press| press.member);
+        if let Some(member) = tapped {
+            self.interaction.pointer_input(Some(member));
+        }
         // #372/#446: a click on a `TextField` focuses it instead of firing
         // (text fields never carry an action); a click anywhere else — a
         // miss, or a hit on some other node — blurs whichever field was
@@ -3088,6 +3136,9 @@ impl CanvasApp {
                 })
                 .or_else(|| clicked_keyboard_focus(self.core.tree(), focus_target)),
         );
+        if let Some(member) = tapped {
+            self.focus_view_member(member);
+        }
         if let Some(click) = click {
             self.fire_action(click, cursor);
             self.activate_overlay(click.node);
@@ -3180,6 +3231,9 @@ impl CanvasApp {
                 }
             }
         }
+        if new_focus.is_some() {
+            self.tab_place = None;
+        }
         set_focused_node(
             self.core.tree_mut(),
             &mut self.interaction.focused_node,
@@ -3234,6 +3288,11 @@ impl CanvasApp {
         self.interaction.keyboard_input();
         self.reveal.arrive();
         self.reveal.keyboard();
+        self.move_focus(new_focus)
+    }
+
+    /// [`CanvasApp::apply_tab_press`] without saying that a key did it.
+    fn move_focus(&mut self, new_focus: NodeId) -> bool {
         // Also where the focus stays, out of view.
         self.reveal.request(new_focus);
         if Some(new_focus) == self.interaction.focused_node {
@@ -3274,6 +3333,14 @@ impl CanvasApp {
                 && (links::control_link(tree, id).is_none() || self.links.anchor(id).is_some())
         });
         order
+    }
+
+    /// Where a Tab key goes on to from a press on a blank place.
+    fn resumed_tab(&self, reverse: bool) -> Option<Option<NodeId>> {
+        let place = self
+            .tab_place
+            .filter(|_| self.interaction.focused_node.is_none())?;
+        mikui_graphics::tab_place::next(self.core.tree(), &self.tab_order(), place, reverse)
     }
 
     fn tab_target(owner: &RefCell<Self>, current: Option<NodeId>, reverse: bool) -> Option<NodeId> {
@@ -4047,16 +4114,12 @@ impl CanvasApp {
                 }
             }
         }
-        if !event.alt_key()
-            && !event.ctrl_key()
-            && !event.meta_key()
-            && !event.is_composing()
-            && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
-        {
-            if let Some(node) = self.interaction.focused_node {
+        if !event.alt_key() && !event.ctrl_key() && !event.meta_key() && !event.is_composing() {
+            let focused = self.interaction.focused_node;
+            if let Some(node) = focused.filter(|&id| open_dialog_allows(self.core.tree(), id)) {
                 let held_activation = event.repeat()
                     && button_activation_key(event).is_some()
-                    && view_input::is_interactive(self.core.tree(), node);
+                    && view_input::may_hold_focus(self.core.tree(), node);
                 if held_activation {
                     event.prevent_default();
                     return None;
@@ -4502,7 +4565,7 @@ impl CanvasApp {
         // #581 review round 5: tried before the `ScrollArea` key handling
         // below, same precedence the text-field path above already has
         // — an arrow/Home/End key aimed at a Tab-focused `checkbox`/
-        // `radio_group`/`select`/`tabs` must reach it, not an enclosing/
+        // `radio_group`/`select` must reach it, not an enclosing/
         // hovered `ScrollArea` instead.
         if let Some(focused) = self.interaction.focused_node {
             if !event.shift_key() && !event.ctrl_key() && !event.meta_key() && !event.alt_key() {
@@ -4544,12 +4607,12 @@ impl CanvasApp {
                 )
             {
                 event.prevent_default();
-                // The arrows move inside a radio group or tabs, and a Select
-                // can close: the focus stays.
+                // The arrows move inside a radio group, and a Select can
+                // close: the focus stays.
                 if matches!(
                     self.core.tree().get(focused).map(|node| &node.kind),
                     Some(NodeKind::Custom { type_name, .. })
-                        if matches!(type_name.as_str(), "radio_group" | "tabs" | "select")
+                        if matches!(type_name.as_str(), "radio_group" | "select")
                 ) {
                     self.reveal.request(focused);
                 }
@@ -4909,6 +4972,7 @@ impl CanvasApp {
         let menu_closed = self.dropdowns.close();
         let preview_closed = self.cancel_timed_anchors();
         let anchored_closed = self.close_anchored_overlays_on_blur();
+        self.tab_place = None;
         if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.interaction.focused_node)
             || menu_closed
             || anchored_closed
@@ -4978,6 +5042,7 @@ impl CanvasApp {
         let focus_changed = sync_text_field_focus_for_tab(self.core.tree_mut(), entry);
         self.restart_caret_blink_if_newly_focused(focus_changed);
         self.sync_focus_ring_fade_anchor(focus_changed);
+        self.focus_view_member(entry);
         self.rebuild_and_render();
     }
 
@@ -5184,6 +5249,8 @@ impl CanvasApp {
     /// `on_pointer_down`/`on_pointer_up`) — a second pointer's own
     /// cancellation must not disturb a gesture some other pointer owns.
     fn on_pointer_cancel(&mut self, pointer_id: i32) {
+        self.member_press
+            .take_if(|press| press.pointer == pointer_id);
         self.release_disabled_thumb();
         if self.end_bar_of(pointer_id) {
             return;
@@ -5552,7 +5619,7 @@ impl CanvasApp {
 }
 
 /// Whether a `Custom` node is a MenuList or one of the interactive controls —
-/// `"checkbox"`/`"radio_group"`/`"select"`/`"tabs"`/`"textarea"` — with
+/// `"checkbox"`/`"radio_group"`/`"select"`/`"textarea"` — with
 /// real keyboard operability, the canvas counterpart of the native
 /// `mikui_graphics::app::is_keyboard_focusable_custom` (not reusable directly:
 /// that function is `#[cfg(not(target_arch = "wasm32"))]`-gated and not
@@ -5585,7 +5652,6 @@ fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> b
                 | "checkbox"
                 | "radio_group"
                 | "select"
-                | "tabs"
                 | "textarea"
                 | "context_menu_trigger"
                 | mikui_core::components::context_menu::RICH_CONTEXT_TRIGGER
@@ -6341,6 +6407,14 @@ fn mouse_input_allowed_given_open_alert_dialog(
     })
 }
 
+/// Whether keys may reach `id`: with a dialog open, only what is inside it.
+fn open_dialog_allows(tree: &AppTree, id: NodeId) -> bool {
+    use mikui_core::components::alert_dialog;
+    let open = alert_dialog::open_trigger_ids(tree);
+    open.is_empty()
+        || alert_dialog::trigger_for(tree, id).is_some_and(|trigger| open.contains(&trigger))
+}
+
 /// Review (request-changes): cancels a stale armed press on a release
 /// [`mouse_input_allowed_given_open_alert_dialog`] above rejects
 /// (landing outside the open dialog's own subtree) — same bug class
@@ -6449,8 +6523,8 @@ fn clear_focus_on_canvas_blur(tree: &mut AppTree, focused_node: &mut Option<Node
 /// (#391), mirroring `mikui_graphics::app::WgpuApp::sync_focused_node_on_click`:
 /// a click on an enabled `TextField`, or one of #581's keyboard-operable
 /// `Custom` controls ([`is_keyboard_focusable_custom`] — `checkbox`/
-/// `radio_group`/`select`/`tabs`/`textarea`, round 4 scoped this to
-/// `"textarea"` alone, widened to all five by round 5's review), sets it;
+/// `radio_group`/`select`/`textarea`, round 4 scoped this to
+/// `"textarea"` alone, widened to the rest by round 5's review), sets it;
 /// any other outcome — a miss, a `Button`, anything else — clears it, so
 /// a Tab-focused `Button`'s ring never lingers once the mouse clicks
 /// elsewhere (real `:focus-visible` convention: a mouse-driven focus
@@ -7064,13 +7138,13 @@ fn apply_context_menu_key(
 }
 
 /// Routes a real keyboard key to the keyboard-focused `checkbox`/
-/// `radio_group`/`select`/`tabs` `Custom` node's own tree-level
+/// `radio_group`/`select` `Custom` node's own tree-level
 /// write-back (#581 review round 5 — "WebGPU canvas omits keyboard
 /// support for Checkbox, RadioGroup, Select, and Tabs"), the canvas
 /// counterpart of the native `WgpuApp::apply_custom_control_key_down`:
 /// the same functions a mouse click already dispatches through
 /// (`dispatch_custom_click`'s own per-`type_name` arms), reused here so
-/// Tab-focusing one of these four controls and using the keyboard
+/// Tab-focusing one of these controls and using the keyboard
 /// actually works on this backend too, not only a mouse. Must be tried
 /// in [`CanvasApp::on_key_down`] before [`CanvasApp::apply_key_to_scroll_area`],
 /// the same ordering [`apply_focused_text_field_key`]/
@@ -7079,11 +7153,9 @@ fn apply_context_menu_key(
 /// `ScrollArea` instead.
 ///
 /// Key semantics mirror the native method's own doc exactly: `checkbox`
-/// Space toggles; `radio_group`/`tabs` Arrow Right/Down and Left/Up cycle
-/// next/previous (wrapping); `tabs` additionally supports Home/End (its
-/// own tree-level `select_first`/`select_last` — `radio_group` never
-/// exposed those, so Home/End stays out of scope there, same as every
-/// other backend); `select` Enter/Space confirms the highlight if open,
+/// Space toggles; `radio_group` Arrow Right/Down and Left/Up cycle
+/// next/previous (wrapping), with no Home/End, same as every other
+/// backend; `select` Enter/Space confirms the highlight if open,
 /// else opens, and Arrow Down/Up moves the highlight if open, else opens
 /// (`select`'s own Escape-closes-if-open path is
 /// [`close_focused_open_select`]'s, not this function's — #581 review
@@ -7106,7 +7178,7 @@ fn apply_context_menu_key(
 /// mirrors `apply_custom_control_key_down`'s own identical rule.
 ///
 /// Returns `false` (nothing applied) when nothing is focused, the
-/// focused node isn't one of these four live `Custom` kinds, or `key`
+/// focused node isn't one of these three live `Custom` kinds, or `key`
 /// isn't one this control kind handles.
 fn apply_focused_custom_control_key(
     tree: &mut AppTree,
@@ -7116,10 +7188,7 @@ fn apply_focused_custom_control_key(
 ) -> bool {
     let (type_name, is_open) = match tree.get(focused).map(|node| &node.kind) {
         Some(NodeKind::Custom { type_name, props })
-            if matches!(
-                type_name.as_str(),
-                "checkbox" | "radio_group" | "select" | "tabs"
-            ) =>
+            if matches!(type_name.as_str(), "checkbox" | "radio_group" | "select") =>
         {
             let is_open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
             (type_name.clone(), is_open)
@@ -7144,13 +7213,6 @@ fn apply_focused_custom_control_key(
             Key::Left | Key::Up => {
                 mikui_core::components::radio_group::select_previous(tree, focused)
             }
-            _ => return false,
-        },
-        "tabs" => match key {
-            Key::Right | Key::Down => mikui_core::components::tabs::select_next(tree, focused),
-            Key::Left | Key::Up => mikui_core::components::tabs::select_previous(tree, focused),
-            Key::Home => mikui_core::components::tabs::select_first(tree, focused),
-            Key::End => mikui_core::components::tabs::select_last(tree, focused),
             _ => return false,
         },
         "select" => {
@@ -8281,6 +8343,19 @@ impl CanvasHandle {
         })
     }
 
+    /// Test/debug: for each Tabs, the boxes of its parts and everything painted
+    /// around it, in paint order.
+    pub fn debug_painted_tabs(&self) -> Vec<serde_json::Value> {
+        CanvasApp::update(&self.inner, |app| {
+            let Some((scene, mode)) = app.rebuild_scene() else {
+                return Vec::new();
+            };
+            let linear = mode == CanvasRenderMode::ReadableSrgb
+                || matches!(app.renderer.color_space(), EmbeddedColorSpace::Linear);
+            tabs_report::report(app, &scene.primitives, linear)
+        })
+    }
+
     /// Test/debug: each Button in the tree's order, with its box, its hit rects,
     /// whether it is disabled or has the focus, and every shape painted on or
     /// around it.
@@ -8721,7 +8796,18 @@ impl CanvasHandle {
             }
             NodeKind::TextField(field) => format!("TextField: {}", field.placeholder),
             NodeKind::ScrollArea(_) => "ScrollArea".into(),
-            NodeKind::View(_) if view_input::is_interactive(app.core.tree(), node.id) => {
+            NodeKind::View(_)
+                if mikui_core::components::tabs::part(app.core.tree(), node.id).is_some() =>
+            {
+                let tree = app.core.tree();
+                let role = view_input::attribute_ref(tree, node.id, "role").unwrap_or("View");
+                let said = mikui_runtime::tree_access_semantics(tree, node);
+                let name = mikui_runtime::declared_access_semantics(tree, node, said)
+                    .and_then(|said| said.name)
+                    .unwrap_or_default();
+                format!("{role}: {name}")
+            }
+            NodeKind::View(_) if view_input::may_hold_focus(app.core.tree(), node.id) => {
                 let tree = app.core.tree();
                 let role = view_input::attribute_ref(tree, node.id, "role").unwrap_or("View");
                 let label = view_input::attribute_ref(tree, node.id, "aria-label").unwrap_or("");
@@ -8754,7 +8840,6 @@ impl CanvasHandle {
                     "Textarea: filled".into()
                 }
                 "textarea" => "Textarea: empty".into(),
-                "tabs" => "Tabs".into(),
                 "select" => "Select".into(),
                 "disclosure_trigger" | "context_menu_trigger" | "alert_dialog_trigger" => {
                     let control = match type_name.as_str() {
@@ -8799,6 +8884,14 @@ impl CanvasHandle {
             rect.origin.x + rect.size.width / 2.0,
             rect.origin.y + rect.size.height / 2.0,
         ])
+    }
+
+    /// Test/debug: the focused node, and the node that shows the focus ring.
+    #[doc(hidden)]
+    pub fn debug_focus(&self) -> (Option<NodeId>, Option<NodeId>) {
+        let app = self.inner.borrow();
+        let ring = app.interaction.ring_focus(app.core.tree());
+        (app.interaction.focused_node, ring)
     }
 
     /// Smoke-test snapshot of the first hit-testable context menu trigger.
@@ -9205,6 +9298,8 @@ pub async fn mount_with_render_mode(
         input_intervals: Vec::new(),
         live_views: Vec::new(),
         view_notifications: Vec::new(),
+        member_press: None,
+        tab_place: None,
         swipe_start: None,
         view_drag: None,
         cancelled_view_pointer: None,
@@ -9362,8 +9457,14 @@ fn key_down(app: &Rc<RefCell<CanvasApp>>, event: &web_sys::KeyboardEvent) {
                 let app = app.borrow();
                 (app.interaction.focused_node, app.overlay_modal_open())
             };
-            let moved = CanvasApp::tab_target(app, current, event.shift_key())
-                .is_some_and(|target| CanvasApp::tab_to(app, target));
+            let reverse = event.shift_key();
+            let resumed = app.borrow().resumed_tab(reverse);
+            let target = match resumed {
+                // With no stop that way, the browser leaves the canvas.
+                Some(found) if found.is_some() || !trapped => found,
+                _ => CanvasApp::tab_target(app, current, reverse),
+            };
+            let moved = target.is_some_and(|target| CanvasApp::tab_to(app, target));
             if moved || trapped {
                 event.prevent_default();
             }
@@ -9454,8 +9555,17 @@ fn wire_listeners(
             // right/middle-click must never arm (and, on release, fire) a
             // canvas button.
             if event.button() != 0 {
+                // Before the press moves the focus: it scrolls nothing.
                 if let Ok(mut app) = app.try_borrow_mut() {
                     app.reveal.hold();
+                }
+                if event.button() == 2 && event.pointer_type() == "mouse" {
+                    let (left, top, _) = canvas_origin(&app);
+                    let (client_x, client_y) = crate::utils::client_position(&event);
+                    let at = Point::new((client_x - left) as f32, (client_y - top) as f32);
+                    if CanvasApp::update(&app, |app| app.right_press_member(at)) {
+                        event.prevent_default();
+                    }
                 }
                 return;
             }
@@ -9474,6 +9584,10 @@ fn wire_listeners(
                 app.held_bar
                     .as_ref()
                     .is_some_and(|held| held.pointer == event.pointer_id())
+                    || app.member_press.is_some_and(|press| {
+                        press.pointer == event.pointer_id()
+                            && app.pressed_disabled_member(press.member)
+                    })
             });
             // The browser would move its focus and selection.
             if held {
@@ -10740,9 +10854,25 @@ mod tests {
                     .disabled(true),
             );
 
+        // An enabled `Tabs` stops on its selected tab and on the panel, a
+        // disabled one on its panel.
+        let (tab, panel, disabled_panel) = {
+            let tree = core.tree();
+            let top = &tree.get(tree.root()).unwrap().children;
+            let read = |at: usize| mikui_core::components::tabs::read(tree, top[at]).unwrap();
+            let (enabled, disabled) = (read(7), read(8));
+            (
+                enabled.triggers[0],
+                enabled.panels[0].unwrap(),
+                disabled.panels[0].unwrap(),
+            )
+        };
         let node_kinds = |tree: &AppTree, ids: &[NodeId]| -> Vec<String> {
             ids.iter()
                 .map(|&id| match &tree.get(id).unwrap().kind {
+                    _ if id == tab => "tab".to_string(),
+                    _ if id == panel => "panel".to_string(),
+                    _ if id == disabled_panel => "disabled panel".to_string(),
                     NodeKind::Button(_) => "button".to_string(),
                     NodeKind::Custom { type_name, .. } => type_name.clone(),
                     other => format!("{other:?}"),
@@ -10754,47 +10884,46 @@ mod tests {
         let order = focus_order(core.tree(), &layouts);
         assert_eq!(
             node_kinds(core.tree(), &order),
-            vec!["button", "checkbox", "radio_group", "select", "tabs"],
+            vec![
+                "button",
+                "checkbox",
+                "radio_group",
+                "select",
+                "tab",
+                "panel",
+                "disabled panel"
+            ],
             "every enabled control must be a Tab stop, in document order, \
              and every disabled one must be skipped: {order:?}"
         );
     }
 
     /// #581 review round 5: a click on an enabled `checkbox`/
-    /// `radio_group`/`select`/`tabs` must also set [`CanvasApp::
+    /// `radio_group`/`select` must also set [`CanvasApp::
     /// focused_node`] via [`clicked_keyboard_focus`] (round 4 only
     /// widened this for `"textarea"`) — otherwise an arrow/Space key
-    /// right after clicking one of these four does nothing, and the
+    /// right after clicking one of these three does nothing, and the
     /// next Tab press restarts the cycle instead of advancing from it,
     /// the exact regression the native round-3 fix's own doc describes.
     /// A disabled one of each must still decline, same as a disabled
     /// `TextField` already does.
     #[wasm_bindgen_test::wasm_bindgen_test]
-    fn clicked_keyboard_focus_also_tracks_the_four_newly_keyboard_operable_custom_controls() {
-        use mikui_core::components::{Checkbox, Mikui as CoreMikui, RadioGroup, Select, Tabs};
+    fn clicked_keyboard_focus_also_tracks_the_three_newly_keyboard_operable_custom_controls() {
+        use mikui_core::components::{Checkbox, Mikui as CoreMikui, RadioGroup, Select};
 
         let core = CoreMikui::new()
             .child(Checkbox::new())
             .child(Checkbox::new().disabled(true))
             .child(RadioGroup::new().option("x").option("y"))
-            .child(Select::new().option("x").option("y"))
-            .child(Tabs::new().tab("A", mikui_core::components::View::new()));
-        // `Tabs::new()` wraps its own `"tabs"` bar node inside a `View`
-        // wrapper (see `tabs.rs`'s own doc: "`View` wrapper plus one
-        // panel per tab"), unlike `Checkbox`/`RadioGroup`/`Select`, so a
-        // plain `root.children[n]` index would resolve to that wrapper,
-        // not the real bar `focus_order`/`clicked_keyboard_focus` act
-        // on — `layouts_for`'s own real walk (and so `focus_order`)
-        // already resolves through it correctly, same as every other
-        // consumer of a `Tabs` fixture in this test module.
+            .child(Select::new().option("x").option("y"));
         let layouts = layouts_for(&core);
         let order = focus_order(core.tree(), &layouts);
         assert_eq!(
             order.len(),
-            4,
-            "fixture precondition: checkbox, radio_group, select, tabs: {order:?}"
+            3,
+            "fixture precondition: checkbox, radio_group, select: {order:?}"
         );
-        let (checkbox, radio_group, select, tabs) = (order[0], order[1], order[2], order[3]);
+        let (checkbox, radio_group, select) = (order[0], order[1], order[2]);
         let disabled_checkbox = core
             .tree()
             .nodes()
@@ -10806,7 +10935,7 @@ mod tests {
             .expect("fixture must contain a disabled checkbox")
             .id;
 
-        for &id in &[checkbox, radio_group, select, tabs] {
+        for &id in &[checkbox, radio_group, select] {
             assert_eq!(
                 clicked_keyboard_focus(core.tree(), Some(id)),
                 Some(id),
@@ -10930,57 +11059,6 @@ mod tests {
         assert_eq!(selected(&app), Some(0));
     }
 
-    /// #581 review round 5: Home/End on a Tab-focused `tabs` bar must
-    /// jump to the first/last tab via [`apply_focused_custom_control_key`]
-    /// — mirrors the native `home_and_end_keys_jump_a_focused_tabs_bar_to_first_and_last`
-    /// test exactly.
-    #[wasm_bindgen_test::wasm_bindgen_test]
-    fn apply_focused_custom_control_key_jumps_a_focused_tabs_bar_to_first_and_last_via_home_and_end(
-    ) {
-        use mikui_core::components::{Mikui as CoreMikui, Tabs, View};
-
-        let mut app = CoreMikui::new().child(
-            Tabs::new()
-                .tab("A", View::new())
-                .tab("B", View::new())
-                .tab("C", View::new()),
-        );
-        // `Tabs::new()` wraps its own `"tabs"` bar node inside a `View`
-        // wrapper (see `tabs.rs`'s own doc) — `root.children[0]` would
-        // resolve to that wrapper, not the real bar.
-        let tabs_id = app
-            .tree()
-            .nodes()
-            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "tabs"))
-            .expect("fixture must contain a tabs bar")
-            .id;
-
-        let selected = |app: &mikui_core::components::Mikui| -> u64 {
-            match &app.tree().get(tabs_id).unwrap().kind {
-                NodeKind::Custom { props, .. } => {
-                    props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0)
-                }
-                _ => panic!("expected a Custom tabs node"),
-            }
-        };
-        assert_eq!(selected(&app), 0);
-
-        assert!(apply_focused_custom_control_key(
-            app.tree_mut(),
-            tabs_id,
-            &Key::End,
-            false
-        ));
-        assert_eq!(selected(&app), 2);
-        assert!(apply_focused_custom_control_key(
-            app.tree_mut(),
-            tabs_id,
-            &Key::Home,
-            false
-        ));
-        assert_eq!(selected(&app), 0);
-    }
-
     /// #581 review round 5: a focused, closed `select` opens on
     /// ArrowDown (highlighting, not confirming); a focused, open one
     /// commits the live highlight on Enter — mirrors the native
@@ -11068,7 +11146,7 @@ mod tests {
 
         assert!(
             !apply_focused_custom_control_key(app.tree_mut(), text_field_id, &Key::Space, false),
-            "a TextField is not one of these four Custom kinds"
+            "a TextField is not one of these three Custom kinds"
         );
         assert!(
             !apply_focused_custom_control_key(app.tree_mut(), checkbox_id, &Key::Left, false),
@@ -14633,6 +14711,45 @@ mod tests {
             "opening must move keyboard focus to Cancel, same Radix convention \
              the native WgpuApp's own open_alert_dialog_if_trigger follows"
         );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn an_open_dialog_keeps_keys_from_the_tabs_behind_it() {
+        use mikui_core::components::{tabs, Dialog, Mikui as CoreMikui, Tabs, Text};
+
+        let tabs_of = || {
+            Tabs::new()
+                .tab("A", Text::new("a"))
+                .tab("B", Text::new("b"))
+        };
+        let mut core = CoreMikui::new()
+            .child(tabs_of())
+            .child(Dialog::new("Edit", "Title").child(tabs_of()));
+        let trigger = alert_dialog_trigger_node(&core);
+        let stops: Vec<_> = core
+            .tree()
+            .nodes()
+            .filter(|node| tabs::part(core.tree(), node.id) == Some(tabs::TabsPart::Trigger))
+            .map(|node| node.id)
+            .collect();
+        let inside = |tree: &AppTree, id| {
+            mikui_core::components::alert_dialog::trigger_for(tree, id) == Some(trigger)
+        };
+        assert_eq!(stops.len(), 4);
+        for &id in &stops {
+            assert!(open_dialog_allows(core.tree(), id), "nothing is open");
+        }
+        assert!(open_alert_dialog_trigger(
+            core.tree_mut(),
+            &mut None,
+            trigger
+        ));
+        let allowed: Vec<_> = stops
+            .iter()
+            .filter(|&&id| open_dialog_allows(core.tree(), id))
+            .collect();
+        assert_eq!(allowed.len(), 2);
+        assert!(allowed.iter().all(|&&id| inside(core.tree(), id)));
     }
 
     #[wasm_bindgen_test::wasm_bindgen_test]

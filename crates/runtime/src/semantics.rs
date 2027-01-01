@@ -142,6 +142,12 @@ pub enum AccessRole {
     ListBox,
     /// One choice in a [Self::ListBox], with its selected value.
     ListBoxOption(bool),
+    /// A row of tabs.
+    TabList,
+    /// One tab of a [Self::TabList], with its selected value.
+    Tab(bool),
+    /// What a [Self::Tab] shows.
+    TabPanel,
     /// A floating description of a control.
     Tooltip,
     /// A window of its own above the page.
@@ -345,6 +351,9 @@ pub fn declared_access_semantics(
         Some("tooltip") => AccessRole::Tooltip,
         Some("listbox") => AccessRole::ListBox,
         Some("option") => AccessRole::ListBoxOption(is("aria-selected")),
+        Some("tablist") => AccessRole::TabList,
+        Some("tab") => AccessRole::Tab(is("aria-selected")),
+        Some("tabpanel") => AccessRole::TabPanel,
         // Only a Select's: other groups keep the role hosts publish for them.
         Some("group") if attribute("data-slot") == Some("select-group") => AccessRole::Group,
         Some("dialog") => AccessRole::Dialog,
@@ -368,14 +377,57 @@ pub fn declared_access_semantics(
             | AccessRole::MenuItemCheckbox(_)
             | AccessRole::MenuItemRadio(_)
             | AccessRole::ListBoxOption(_)
+            | AccessRole::Tab(_)
     );
     semantics.actions = if item && !semantics.disabled {
         vec![AccessAction::Press]
     } else {
         Vec::new()
     };
-    semantics.focusable &= !semantics.disabled;
+    match role {
+        AccessRole::Tab(_) => {
+            // A disabled tab is still reached by the arrows; one of a disabled
+            // group is not.
+            semantics.focusable =
+                attribute("tabindex").is_some() && !tree.inherits_disabled(node.id);
+            if semantics.name.is_none() {
+                semantics.name = text_within(tree, node);
+            }
+        }
+        AccessRole::TabPanel => {
+            // The shown panel is a stop of the Tab key.
+            semantics.focusable = attribute("tabindex").is_some() && !semantics.disabled;
+            if semantics.name.is_none() {
+                semantics.name = attribute("aria-labelledby").and_then(|id| name_of(tree, id));
+            }
+        }
+        _ => semantics.focusable &= !semantics.disabled,
+    }
     Some(semantics)
+}
+
+/// The text of an element's content, in order.
+fn text_within(tree: &crate::AppTree, node: &Node) -> Option<String> {
+    let mut words = Vec::new();
+    let mut pending: Vec<_> = node.children.iter().rev().copied().collect();
+    while let Some(node) = pending.pop().and_then(|id| tree.get(id)) {
+        if let NodeKind::Text(text) = &node.kind {
+            words.extend(non_empty(&text.content));
+        }
+        pending.extend(node.children.iter().rev().copied());
+    }
+    non_empty(&words.join(" "))
+}
+
+/// The name of the element with this `id`.
+fn name_of(tree: &crate::AppTree, id: &str) -> Option<String> {
+    let found = tree.nodes().find(|node| {
+        tree.presentation::<crate::view_geometry::ElementAttributes>(node.id)
+            .is_some_and(|all| all.0.iter().any(|(key, value)| *key == "id" && value == id))
+    })?;
+    explicit_accessible_name(tree, found.id)
+        .map(str::to_owned)
+        .or_else(|| text_within(tree, found))
 }
 
 /// A declared `aria-level`. There is no level 0: without a positive whole

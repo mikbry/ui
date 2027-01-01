@@ -2,8 +2,9 @@
 //
 //   node verify.mjs [--part <i>/<N>] [<component>...]
 //
-// With --part, every Nth page only: a page is one theme and direction of a
-// component with "verify", or all of another component.
+// With --part, one of N parts of about the same time (`pageParts` in
+// measure.mjs). A page is one theme and direction of a component with "verify",
+// or all of another component.
 //
 // Needs Chrome and a build (../build.sh). Each part's spec says how to find
 // its instances: "every" on the reference pane, "web" in the DOM pane and
@@ -31,7 +32,9 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
-import { boxes, cellValues, drive, easing, expand, fill, layers, lost, matches as present, pages, round } from './measure.mjs';
+import {
+  boxes, cellValues, drive, easing, expand, fill, layers, lost, matches as present, pageName, pageParts, pages, round, verifiedPages,
+} from './measure.mjs';
 
 import { PLACE, contentOf, targets } from './content.mjs';
 import { canvasPage } from './verify-canvas.mjs';
@@ -731,8 +734,10 @@ async function verifyCells(system, spec, data, page) {
         continue;
       }
       // A part with a "when" is only on the specimens that have those values.
+      // Of a pseudo element only the host could be counted, which is there anyway:
+      // its "when" says on which specimens it was measured.
       const here = parts.filter(part => present(part.when, axis));
-      for (const part of parts.filter(part => !here.includes(part))) {
+      for (const part of parts.filter(part => !part.pseudo && !here.includes(part))) {
         const drawn = await evaluate(cdp, `document.querySelectorAll(${JSON.stringify(`${specimen} ${part.selector}`)}).length`);
         if (drawn) differ({ component: data.component, part: part.id, cell: `${at.cell},${Object.values(axis).join(' ')}` }, 'dom', 'elements', 0, drawn);
       }
@@ -913,8 +918,7 @@ async function main(args) {
     if (!(part[0] <= part[1])) throw new Error('--part needs i/N with 1 <= i <= N');
     wantedComponents.splice(0, 2);
   }
-  let page = 0;
-  const mine = () => page++ % part[1] === part[0] - 1;
+  const own = pageParts(verifiedPages(here, wantedComponents), part[1])[part[0] - 1].names;
   const found = new Set(), skipped = new Set();
   // Specimen pages fill the pool first, then the other components' parts, so
   // that the longest work does not start last.
@@ -935,6 +939,7 @@ async function main(args) {
       }
       found.add(component);
       const data = json(join(folder, `${component}.json`));
+      const mine = page => own.has(pageName(name, component, page));
       if (spec.verify?.panel) {
         const list = pages(system, spec).filter(mine);
         const tools = {
@@ -957,7 +962,7 @@ async function main(args) {
         if (list.length) specimens.push(() => verifySpecimens(system, spec, data, list, beneath, sizes));
         // Once, with the first page.
         const { positions } = spec.verify;
-        if (positions && part[0] === 1) {
+        if (positions && mine(pages(system, spec)[0])) {
           for (const [renderer, name] of [['dom', 'DOM'], ['webgpu', 'WebGPU']]) {
             if (!spec.verify.renderers.includes(renderer)) continue;
             if (renderer === 'webgpu' && !positions.painted) {

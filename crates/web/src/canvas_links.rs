@@ -292,6 +292,7 @@ impl CanvasApp {
         let (moved, anchor, canvas) = Self::update(owner, |app| {
             let moved = app.apply_tab_press(target);
             if moved {
+                app.focus_view_member(target);
                 app.rebuild_and_render();
             }
             let control = app

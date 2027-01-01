@@ -128,7 +128,7 @@ function decide(cells, axes, value) {
           // focus, has the value it has with that state off.
           let near = at;
           const id = values => chosen.map(axis => values[axis]).join();
-          for (const state of ['pressed', 'focus', 'hover', 'highlighted']) {
+          for (const state of ['pressed', 'hover', 'focus', 'highlighted']) {
             if (found.has(id(near))) break;
             if (state in near) near = { ...near, [state]: 'false' };
           }
@@ -215,6 +215,8 @@ function cssValue(where, property, value, variables, { radius, radii, followed }
   }
   if (value === 'full') return 'calc(infinity * 1px)';
   if (typeof value !== 'string') fail(where, `the property ${property}`);
+  // Chrome says this for `flex-start`, and others do not read it.
+  if (value === 'flow-start') return 'flex-start';
   return transparent(value) ? 'transparent' : value;
 }
 
@@ -585,6 +587,8 @@ const concepts = {
     },
   },
   OPACITY: { from: ['opacity'], type: 'f32', say: (w, [v]) => number(w, v) },
+  OUTLINE_STYLE: { from: ['outline-style'], type: '&str', skippable: true, say: (w, [v]) => `"${v}"` },
+  OUTLINE_COLOR: { ...color(['outline-color']), skippable: true },
   TRANSLATION: { from: ['translate'], type: 'Translation', say: (w, [v]) => translation(w, v) },
   TRANSITION: {
     from: ['transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay'],
@@ -747,11 +751,11 @@ ${values.map(value => `    ${pascal(value)},\n`).join('')}}
     const used = names(list);
     return used.length === 0 ? '' : `use ${path}::${used.length === 1 ? used[0] : `{${used.join(', ')}}`};\n`;
   };
+  const uses = `${use('crate::element', ['Corners', 'Edges', 'Inheritable', 'Offset', 'Paint', 'PartialEdges', 'Radius', 'ScaledRadius', 'Shadow', 'Surface', 'Translation'])}${use('crate::motion', ['Animation', 'Iterations', 'Keyframe', 'Transition'])}${use('crate::recipe', ['Color', 'Token'])}${use('std::time', ['Duration'])}`;
   return `//! Generated from the measured ${data.component} of ${data.system}; do not edit.
 //! Source: ${source}
 
-${use('crate::element', ['Corners', 'Edges', 'Inheritable', 'Offset', 'Paint', 'PartialEdges', 'Radius', 'ScaledRadius', 'Shadow', 'Surface', 'Translation'])}${use('crate::motion', ['Animation', 'Iterations', 'Keyframe', 'Transition'])}${use('crate::recipe', ['Color', 'Token'])}${use('std::time', ['Duration'])}
-${body}`;
+${uses && `${uses}\n`}${body}`;
 }
 
 function css(data, source, parts) {

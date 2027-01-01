@@ -295,7 +295,9 @@ pub(super) fn offers(app: &WgpuApp, tree: &AppTree, walk: &WalkSnapshot) -> Offe
         let Some(node) = access.node(target) else {
             continue;
         };
-        if node.disabled || node.role == AccessRole::Tooltip || withdrawn(tree, target) {
+        // A disabled tab is still a focus stop.
+        let inert = node.disabled && !matches!(node.role, AccessRole::Tab(_));
+        if inert || node.role == AccessRole::Tooltip || withdrawn(tree, target) {
             continue;
         }
         let (focus, route) = routes(app, tree, walk, &access, &hits, &focus_routes, target, node);

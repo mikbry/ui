@@ -169,6 +169,10 @@ mod viewer_switch_specimens;
 mod viewer_table;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_table_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_tabs;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_tabs_specimens;
 #[cfg(target_arch = "wasm32")]
 mod viewer_text_input;
 // The canvas focus check.
@@ -1494,6 +1498,10 @@ mod web {
                 super::viewer_slider_specimens::mount(false)?;
             } else if id == "slider-placed" {
                 super::viewer_slider_specimens::mount(true)?;
+            } else if id == "tabs-specimens" {
+                super::viewer_tabs_specimens::mount(false)?;
+            } else if id == "tabs-placed" {
+                super::viewer_tabs_specimens::mount(true)?;
             } else if id == "button-specimens" {
                 super::viewer_button_specimens::mount()?;
             } else if id == "badge-specimens" {
@@ -1991,6 +1999,15 @@ mod canvas_demo {
             }
             node.children.iter().map(|&id| text_length(tree, id)).sum()
         }
+        fn text_of(tree: &mikui_runtime::AppTree, id: mikui_runtime::NodeId) -> String {
+            match tree.get(id) {
+                Some(node) => match &node.kind {
+                    NodeKind::Text(text) => text.content.clone(),
+                    _ => node.children.iter().map(|&id| text_of(tree, id)).collect(),
+                },
+                None => String::new(),
+            }
+        }
         CANVAS_HANDLE.with_borrow(|slot| {
             let Some(canvas)=slot.as_ref() else { return "[]".into() };
             let focused = canvas.debug_focused_control_center();
@@ -2101,6 +2118,8 @@ mod canvas_demo {
                         data["focused"]=json!(focused==Some([r.origin.x+r.size.width/2.,r.origin.y+r.size.height/2.]));
                     }
                     if let NodeKind::Button(b)=&node.kind{data["text"]=json!(b.label);}
+                    // A tab and its panel are named by their text, as the DOM names them.
+                    if matches!(kind,"tab"|"tabpanel") && data["label"].is_null() {data["label"]=json!(text_of(tree,node.id));}
                     if matches!(node.kind,NodeKind::View(_)) {
                         data["direction"]=json!(if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"});
                         data["focused"]=json!(focused==Some([r.origin.x+r.size.width/2.,r.origin.y+r.size.height/2.]));
@@ -2355,6 +2374,17 @@ mod canvas_demo {
             slot.as_ref().map_or_else(
                 || "null".into(),
                 |canvas| serde_json::Value::Array(canvas.debug_painted_sliders()).to_string(),
+            )
+        })
+    }
+
+    /// Each Tabs' parts and what is painted around them.
+    #[wasm_bindgen]
+    pub fn debug_painted_tabs() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref().map_or_else(
+                || "null".into(),
+                |canvas| serde_json::Value::Array(canvas.debug_painted_tabs()).to_string(),
             )
         })
     }
@@ -2875,6 +2905,9 @@ mod canvas_demo {
             .register::<super::viewer_button_specimens::Marked>()
             .register::<super::viewer_table_specimens::Rows>()
             .child(root);
+        if selected.as_deref() == Some("tabs-placed") {
+            super::viewer_tabs_specimens::size_boxes(core.tree_mut());
+        }
         if matches!(selected.as_deref(), Some("combobox" | "date-picker")) {
             use super::viewer_browser_widths::{apply, measure};
             apply(core.tree_mut(), measure(&document)?);
@@ -2974,6 +3007,7 @@ mod canvas_demo {
                     | "slider"
                     | "spinner"
                     | "switch"
+                    | "tabs"
                     | "data-table"
                     | "command"
                     | "combobox"
