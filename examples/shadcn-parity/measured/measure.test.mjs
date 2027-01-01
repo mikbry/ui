@@ -8,7 +8,7 @@ import test, { after, suite } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
 import { generate } from './generate.mjs';
-import { STATES, boxes, cellValues, drive, expand, round } from './measure.mjs';
+import { STATES, boxes, cellValues, drive, expand, pageParts, round, verifiedPages } from './measure.mjs';
 import { besideBox, pixelFault } from '../tabs-cells.mjs';
 import { apart, bytes, fadedBorder } from './verify-canvas.mjs';
 
@@ -663,6 +663,20 @@ together('an element the pointer passes through keeps its focus, and an outline 
 
 suite('the measured values', { concurrency: true }, () => {
   for (const [name, run] of cases) test(name, run);
+});
+
+test('the parts of CI compare every page once, and take about the same time', () => {
+  const workflow = readFileSync(join(here, '../../../.github/workflows/ci.yml'), 'utf8');
+  const count = Number(/measured\/verify\.mjs --part \$\{\{ matrix\.part \}\}\/(\d+)/.exec(workflow)[1]);
+  const entries = verifiedPages(here);
+  const parts = pageParts(entries, count);
+  assert.equal(parts.length, count);
+  assert.ok(entries.some(entry => entry.name === 'shadcn-nova/tabs-trigger dark rtl'));
+  assert.deepEqual(parts.flatMap(part => [...part.names]).sort(), entries.map(entry => entry.name).sort());
+
+  const mean = entries.reduce((sum, entry) => sum + entry.seconds, 0) / count;
+  const longest = Math.max(...parts.map(part => part.seconds));
+  assert.ok(longest <= 1.25 * mean, `the longest part has ${longest} s, the mean is ${mean} s`);
 });
 
 test('a faded border is held to what its CSS says where the browser rounds twice', () => {

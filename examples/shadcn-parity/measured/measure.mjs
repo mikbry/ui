@@ -7,10 +7,11 @@
 // change. A cell is stored as its difference from the first cell of the same
 // part and theme: read it with expand().
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { partition } from '../checks.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const root = resolve(here, '..');
@@ -494,6 +495,46 @@ export function pages(system, spec) {
       }))),
     })));
 }
+
+// About how many seconds one page of a component takes `verify.mjs` in CI,
+// estimated from the times of whole jobs; runners differ up to two times. A
+// component that is not named gets `PAGE_DEFAULT`.
+const PAGE_SECONDS = {
+  button: 520, 'button-group': 60, 'button-link': 660, 'button-link-size': 60, 'button-size': 80, 'choice-card': 400,
+  'select-list': 90, 'select-motion': 20, 'select-trigger': 150, skeleton: 60, slider: 120, switch: 300, tabs: 40,
+  'tabs-icon': 30, 'tabs-trigger': 540,
+};
+const PAGE_DEFAULT = 400;
+// The places of a component are compared with its first page.
+const POSITIONS_SECONDS = 60;
+
+// A component without "verify" is one page, which has no theme and direction.
+export const pageName = (system, component, page) =>
+  [`${system}/${component}`, ...(page ? [page.theme, page.dir] : [])].join(' ');
+
+// Every page that `verify.mjs` compares, with its time. Without `wanted`, those
+// of all components.
+export function verifiedPages(folder, wanted = []) {
+  const json = path => JSON.parse(readFileSync(path, 'utf8'));
+  return readdirSync(folder).sort().filter(name => existsSync(join(folder, name, 'system.json'))).flatMap(name => {
+    const system = json(join(folder, name, 'system.json'));
+    return readdirSync(join(folder, name)).sort().filter(file => file.endsWith('.spec.json')).flatMap(file => {
+      const component = file.slice(0, -'.spec.json'.length);
+      const spec = json(join(folder, name, file));
+      if (spec.rendered === false || (wanted.length && !wanted.includes(component))) return [];
+      const seconds = PAGE_SECONDS[component] ?? PAGE_DEFAULT;
+      if (!spec.verify) return [{ name: pageName(name, component), seconds }];
+      return pages(system, spec).map((page, i) => ({
+        name: pageName(name, component, page),
+        seconds: seconds + (i === 0 && spec.verify.positions ? POSITIONS_SECONDS : 0),
+      }));
+    });
+  });
+}
+
+// The pages in `count` parts of about the same time.
+export const pageParts = (entries, count) => partition(entries, count)
+  .map(part => ({ seconds: part.seconds, names: new Set(part.entries.map(entry => entry.name)) }));
 
 // Whether `axis` has every value `when` names.
 export const matches = (when = {}, axis) => Object.entries(when).every(([name, value]) => axis[name] === value);

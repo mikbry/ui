@@ -2,8 +2,9 @@
 //
 //   node verify.mjs [--part <i>/<N>] [<component>...]
 //
-// With --part, every Nth page only: a page is one theme and direction of a
-// component with "verify", or all of another component.
+// With --part, one of N parts of about the same time (`pageParts` in
+// measure.mjs). A page is one theme and direction of a component with "verify",
+// or all of another component.
 //
 // Needs Chrome and a build (../build.sh). Each part's spec says how to find
 // its instances: "every" on the reference pane, "web" in the DOM pane and
@@ -30,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
-import { boxes, cellValues, drive, easing, expand, fill, layers, lost, pages, round } from './measure.mjs';
+import { boxes, cellValues, drive, easing, expand, fill, layers, lost, pageName, pageParts, pages, round, verifiedPages } from './measure.mjs';
 
 import { PLACE, contentOf, targets } from './content.mjs';
 import { canvasPage } from './verify-canvas.mjs';
@@ -900,8 +901,7 @@ async function main(args) {
     if (!(part[0] <= part[1])) throw new Error('--part needs i/N with 1 <= i <= N');
     wantedComponents.splice(0, 2);
   }
-  let page = 0;
-  const mine = () => page++ % part[1] === part[0] - 1;
+  const own = pageParts(verifiedPages(here, wantedComponents), part[1])[part[0] - 1].names;
   const found = new Set(), skipped = new Set();
   // Specimen pages fill the pool first, then the other components' parts, so
   // that the longest work does not start last.
@@ -922,6 +922,7 @@ async function main(args) {
       }
       found.add(component);
       const data = json(join(folder, `${component}.json`));
+      const mine = page => own.has(pageName(name, component, page));
       if (spec.verify?.panel) {
         const list = pages(system, spec).filter(mine);
         const tools = {
@@ -944,7 +945,7 @@ async function main(args) {
         if (list.length) specimens.push(() => verifySpecimens(system, spec, data, list, beneath, sizes));
         // Once, with the first page.
         const { positions } = spec.verify;
-        if (positions && part[0] === 1) {
+        if (positions && mine(pages(system, spec)[0])) {
           for (const [renderer, name] of [['dom', 'DOM'], ['webgpu', 'WebGPU']]) {
             if (!spec.verify.renderers.includes(renderer)) continue;
             specimens.push(async () => {
