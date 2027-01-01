@@ -52,10 +52,14 @@ impl WgpuApp {
     /// divider is down too.
     #[cfg(winit_shell)]
     pub(super) fn note_finger(&mut self, touch: &Touch) {
+        // Only a start puts a finger down: on Windows a pen that hovers moves too.
+        if touch.phase == TouchPhase::Moved {
+            return;
+        }
         let finger = (touch.device_id, touch.id);
         // A contact can start again after a lost end.
         self.fingers_down.retain(|down| *down != finger);
-        if matches!(touch.phase, TouchPhase::Started | TouchPhase::Moved) {
+        if touch.phase == TouchPhase::Started {
             self.fingers_down.push(finger);
         }
     }
