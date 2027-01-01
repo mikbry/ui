@@ -98,7 +98,7 @@ impl CanvasApp {
     }
 
     /// Whether something painted over the areas has the pointer.
-    fn under_popup(&self, point: Point) -> bool {
+    pub(super) fn under_popup(&self, point: Point) -> bool {
         self.confirm_dialog.is_open()
             || !self.overlay.permits_position(point)
             || self.dropdowns.contains(point)

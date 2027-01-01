@@ -231,7 +231,6 @@ impl WgpuApp {
         true
     }
 
-    /// The trigger of the open menu with `entries`.
     /// The trigger of the context menu that is open, which the DOM says is
     /// expanded.
     pub(super) fn open_context_trigger(&self) -> Option<NodeId> {
@@ -241,6 +240,7 @@ impl WgpuApp {
             .then_some(id)
     }
 
+    /// The trigger of the open menu with `entries`.
     pub(super) fn open_rich_trigger(&self) -> Option<NodeId> {
         let id = self.context_popup.as_ref()?.trigger;
         self.rich_menus.is_open_on(id).then_some(id)

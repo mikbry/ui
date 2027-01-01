@@ -1846,15 +1846,6 @@ impl CanvasApp {
         Some((scene, mode))
     }
 
-    /// Writes the CSS `cursor` [`mikui_graphics::PointerState::cursor_icon`]
-    /// resolves for the current hover onto the `<canvas>` element itself
-    /// (#445) — `"text"` over an enabled `TextField`, `"pointer"` over a
-    /// clickable control, `"default"` elsewhere — mirroring the native
-    /// `WgpuApp::update_cursor_icon`'s identical role for
-    /// `winit::window::Window::set_cursor`. The actual write-vs-skip
-    /// decision is [`css_cursor_write`] (a plain function so it's
-    /// testable without a real `<canvas>`); this runs on every
-    /// `rebuild_and_render`, not just on a real pointer move.
     /// The Table rows under the pointer, by the last walk.
     fn rows_hovered(&self) -> Vec<NodeId> {
         let Some(point) = self
@@ -1865,12 +1856,7 @@ impl CanvasApp {
         else {
             return Vec::new();
         };
-        if self.row_areas.is_empty()
-            || self.over_bar()
-            || self.dropdowns.contains(point)
-            || self.confirm_dialog.is_open()
-            || !self.overlay.permits_position(point)
-        {
+        if self.row_areas.is_empty() || self.over_bar() || self.under_popup(point) {
             return Vec::new();
         }
         let mut rows =
@@ -1879,6 +1865,15 @@ impl CanvasApp {
         rows
     }
 
+    /// Writes the CSS `cursor` [`mikui_graphics::PointerState::cursor_icon`]
+    /// resolves for the current hover onto the `<canvas>` element itself
+    /// (#445) — `"text"` over an enabled `TextField`, `"pointer"` over a
+    /// clickable control, `"default"` elsewhere — mirroring the native
+    /// `WgpuApp::update_cursor_icon`'s identical role for
+    /// `winit::window::Window::set_cursor`. The actual write-vs-skip
+    /// decision is [`css_cursor_write`] (a plain function so it's
+    /// testable without a real `<canvas>`); this runs on every
+    /// `rebuild_and_render`, not just on a real pointer move.
     fn update_cursor_icon(&mut self) {
         let cursor = self.pointer.cursor_logical(self.device_pixel_ratio);
         let hit = cursor.and_then(|point| hit_test(&self.hit_tests, point));
@@ -10031,6 +10026,10 @@ mod menu_list_tests;
 #[cfg(test)]
 #[path = "canvas_interaction_tests.rs"]
 mod interaction_tests;
+
+#[cfg(test)]
+#[path = "canvas_table_hover_tests.rs"]
+mod table_hover_tests;
 
 #[cfg(test)]
 mod tests {
