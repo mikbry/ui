@@ -52,11 +52,77 @@ const SHADOW_TAIL = {
     state: ['rest', 'hover', 'pressed'],
   },
   reference: '241 241 241',
+  // What a software browser may show instead: it rounds each layer it blends.
+  software: '242 242 242',
   painted: '243 243 243',
 };
 
 const named = (name, values) => name === SHADOW_TAIL.name && Object.entries(SHADOW_TAIL.when)
   .every(([axis, wanted]) => [wanted].flat().includes(values[axis]));
+
+// The part of a normal distribution below `x` deviations (Abramowitz and Stegun
+// 26.2.17, right to 1e-7).
+const below = x => {
+  if (x < 0) return 1 - below(-x);
+  const t = 1 / (1 + 0.2316419 * x);
+  const sum = [1.330274429, -1.821255978, 1.781477937, -0.356563782, 0.31938153]
+    .reduce((total, factor) => (total + factor) * t, 0);
+  return 1 - sum * Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI);
+};
+
+// What CSS shows at a point outside a box `[x, y, width, height]`: each layer of
+// its `box-shadow` over `under`, the last one first. A blur is a Gaussian of half
+// its radius. The corners are taken as square: the points are far from them.
+export function besideBox([x, y], box, shadow, color, under) {
+  return shadows(shadow).reverse().reduce((shown, layer) => {
+    const deviation = parseFloat(layer.blur) / 2, spread = parseFloat(layer.spread);
+    const covered = (at, start, size) => {
+      const from = at - start + spread, to = at - start - size - spread;
+      return deviation ? below(from / deviation) - below(to / deviation) : Number(from > 0 && to < 0);
+    };
+    const [r, g, b, a] = color(layer.color);
+    const part = covered(x, box[0] + parseFloat(layer.x), box[2]) * covered(y, box[1] + parseFloat(layer.y), box[3]);
+    return over([r, g, b, a * part], shown);
+  }, under);
+}
+
+// What is wrong with a pixel, as what was expected and what was found, or
+// nothing. A software browser and a software adapter both round each layer they
+// blend, so that they can be 2 apart with both beside the true colour. `css` is
+// that colour, as CSS says it, and how far the browser may be from it: ours is
+// then held to it, as closely as to the reference.
+export function pixelFault(reference, found, { tail = false, rounds = false, linear = false, css } = {}) {
+  if (tail) {
+    const allowed = rounds ? [SHADOW_TAIL.reference, SHADOW_TAIL.software] : [SHADOW_TAIL.reference];
+    if (allowed.includes(bytes(reference)) && bytes(found) === SHADOW_TAIL.painted) return undefined;
+    return [`the named ${allowed.join(' or ')} and ${SHADOW_TAIL.painted}`, `${bytes(reference)} and ${bytes(found)}`];
+  }
+  if (apart(reference, found) <= PIXEL) return undefined;
+  if (rounds && linear && steps(reference, found) <= 0.5) return undefined;
+  if (rounds && css && apart(css.color, reference) <= css.off && apart(css.color, found) <= PIXEL) return undefined;
+  return [bytes(reference), bytes(found)];
+}
+
+// The colour that CSS says where a software browser rounds: beside the selected
+// trigger, under its shadows and ring, and on the underline of a faded trigger,
+// which is rounded in its group and again with it.
+function cssAt(name, component, instance, tabs, cells, color, backdrop) {
+  const list = component === 'tabs' ? cells.list.style : cells.list;
+  const around = over(color(list['background-color']), backdrop);
+  if (name === 'the underline' && component === 'tabs-trigger') {
+    const opacity = Number(cells.root.style.opacity), { style } = cells.underline;
+    if (opacity === 1) return undefined;
+    const [r, g, b, a] = color(style['background-color']);
+    return { color: over([...over([r, g, b, a * Number(style.opacity)], around), opacity], around), off: 2 };
+  }
+  if (name !== 'the ring' && name !== 'the list\'s padding') return undefined;
+  const style = component === 'tabs-trigger' ? cells.root.style : cells.trigger;
+  if (Number(style.opacity) !== 1) return undefined;
+  const { box } = tabs.triggers[0];
+  const [x, y] = component === 'tabs' ? tabs.root.box : box;
+  const [dx, dy] = instance.spots[name];
+  return { color: besideBox([x + dx, y + dy], box, style['box-shadow'] ?? 'none', color, around), off: 1 };
+}
 
 const specimenIndex = axis => Object.entries(AXES).reduce(
   (index, [name, values]) => index * values.length + values.indexOf(axis[name]), 0);
@@ -515,15 +581,11 @@ async function readCanvas(url, mode, context, state) {
         const difference = apart(colour, found[name]);
         tally.pixels++;
         tally.largest[name] = Math.max(tally.largest[name] ?? 0, difference);
-        if (named(name, { ...instance.axis, theme: page.theme, state })) {
-          tally.named++;
-          if (bytes(colour) !== SHADOW_TAIL.reference || bytes(found[name]) !== SHADOW_TAIL.painted) {
-            at(Object.keys(spec.parts)[0], `pixel ${name}`, `the named ${SHADOW_TAIL.reference} and ${SHADOW_TAIL.painted}`,
-              `${bytes(colour)} and ${bytes(found[name])}`);
-          }
-        } else if (difference > PIXEL && !(rounds && mode.linear && steps(colour, found[name]) <= 0.5)) {
-          at(Object.keys(spec.parts)[0], `pixel ${name}`, bytes(colour), bytes(found[name]));
-        }
+        const tail = named(name, { ...instance.axis, theme: page.theme, state });
+        if (tail) tally.named++;
+        const css = rounds ? cssAt(name, component, instance, tabs, cells, compare.color, reference.backdrop) : undefined;
+        const fault = pixelFault(colour, found[name], { tail, rounds, linear: mode.linear, css });
+        if (fault) at(Object.keys(spec.parts)[0], `pixel ${name}`, ...fault);
       }
     });
   }, { coldStart: true });
@@ -557,7 +619,9 @@ export function canvasCheck({ origin, system, spec, data, page, report }) {
     const cells = state => {
       if (component === 'tabs') {
         const found = Object.fromEntries(['root', 'list', 'panel'].map(name => [name, own[`tabs/${name}`].get(key(state))]));
-        return Object.values(found).every(Boolean) ? found : undefined;
+        // Its one trigger is the selected one.
+        const trigger = pick(triggers['tabs-trigger/root'], { variant, orientation, selected, disabled, icon });
+        return trigger && Object.values(found).every(Boolean) ? { ...found, trigger: trigger.style } : undefined;
       }
       if (component === 'tabs-icon') {
         const root = own['tabs-icon/root'].get(key(state));
@@ -636,7 +700,7 @@ export function canvasCheck({ origin, system, spec, data, page, report }) {
     }
     if (tally.named) {
       console.log(`${component} ${page.theme} ${page.dir}: ${tally.named} pixels "${SHADOW_TAIL.name}" are ${SHADOW_TAIL.painted} `
-        + `for the reference's ${SHADOW_TAIL.reference}: the painter's shadow ends sooner than CSS's`);
+        + `for the reference's ${SHADOW_TAIL.reference}, or ${SHADOW_TAIL.software} in a software browser: the painter's shadow ends sooner than CSS's`);
     }
     return tally;
   };

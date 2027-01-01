@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
 import { generate } from './generate.mjs';
 import { STATES, boxes, cellValues, drive, expand, round } from './measure.mjs';
+import { besideBox, pixelFault } from '../tabs-cells.mjs';
 import { apart, bytes, fadedBorder } from './verify-canvas.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -675,4 +676,37 @@ test('a faded border is held to what its CSS says where the browser rounds twice
   assert.ok(apart(css, [240 / 255, 124 / 255, 130 / 255]) > 2);
   assert.equal(fadedBorder({ ...style, opacity: '1' }, colors, white), undefined);
   assert.equal(fadedBorder({ ...style, 'border-top-color': 'thin' }, colors, white), undefined);
+});
+
+test('a pixel of the Tabs is held to what its CSS says where a software browser rounds', () => {
+  const grey = level => [level / 255, level / 255, level / 255];
+  const colors = { black: [0, 0, 0, 0.1], ring: [161 / 255, 161 / 255, 161 / 255, 0.5] };
+  const layer = (color, y, blur, spread) => ({ color, x: '0px', y: `${y}px`, blur: `${blur}px`, spread: `${spread}px` });
+  const drop = [layer('black', 1, 3, 0), layer('black', 1, 2, -1)];
+  // The middle of the pixel beside the selected trigger, in a light list.
+  const beside = shadow => besideBox([-1.5, 12.5], [0, 0, 50, 25], shadow, name => colors[name], grey(245));
+  const rest = beside(drop), focus = beside([layer('ring', 0, 0, 3), ...drop]);
+  assert.equal(bytes(rest), '241 241 241');
+  assert.equal(bytes(focus), '201 201 201');
+  assert.equal(bytes(beside([])), '245 245 245');
+
+  // What CI shows: the reference, ours, what CSS says and how far the browser is.
+  for (const [reference, found, color, off] of [[242, 240, rest, 1], [202, 200, focus, 1], [131, 133, grey(132.52), 2]]) {
+    const css = { color, off };
+    assert.equal(pixelFault(grey(reference), grey(found), { rounds: true, css }), undefined);
+    // Not with a graphics card, and not without a colour to hold it to.
+    assert.deepEqual(pixelFault(grey(reference), grey(found), { css }), [bytes(grey(reference)), bytes(grey(found))]);
+    assert.ok(pixelFault(grey(reference), grey(found), { rounds: true }));
+    // One step further from that colour than allowed, ours or the reference's.
+    const away = Math.sign(found - reference), level = Math.round(color[0] * 255);
+    assert.ok(pixelFault(grey(reference), grey(level + 2 * away), { rounds: true, css }));
+    assert.ok(pixelFault(grey(level - (off + 1) * away), grey(found), { rounds: true, css }));
+  }
+
+  const tail = { tail: true, rounds: true };
+  assert.equal(pixelFault(grey(242), grey(243), tail), undefined);
+  assert.equal(pixelFault(grey(241), grey(243), tail), undefined);
+  assert.ok(pixelFault(grey(242), grey(243), { tail: true }));
+  assert.ok(pixelFault(grey(242), grey(242), tail));
+  assert.ok(pixelFault(grey(240), grey(243), tail));
 });

@@ -1,20 +1,34 @@
 #![cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 //! A press on a blank place in the canvas, and a right press on a tab.
+mod canvas_mount;
 
 use mikui_core::components::slider;
 use mikui_core::components::tabs::{self, TabsReading};
 use mikui_core::components::{Button, Mikui, Slider, TabItem, Tabs, Text, TextField};
-use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
 use mikui_runtime::NodeId;
 use mikui_web::canvas::CanvasHandle;
 use mikui_web::document;
 use std::cell::Cell;
 use std::rc::Rc;
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{prelude::wasm_bindgen, JsCast};
 use wasm_bindgen_test::*;
 use web_sys::HtmlCanvasElement;
 
 wasm_bindgen_test_configure!(run_in_browser);
+
+#[wasm_bindgen(inline_js = "export function refuseAdapters(times) {
+    const gpu = navigator.gpu;
+    gpu.requestAdapter = function (...options) {
+        if (times-- > 0) return Promise.resolve(null);
+        delete gpu.requestAdapter;
+        return gpu.requestAdapter(...options);
+    };
+}")]
+extern "C" {
+    /// The browser gives no adapter to the next `times` that ask.
+    #[wasm_bindgen(js_name = refuseAdapters)]
+    fn refuse_adapters(times: u32);
+}
 
 struct Mounted {
     canvas: HtmlCanvasElement,
@@ -49,6 +63,7 @@ async fn mount_page(activate: bool, edge: Option<bool>) -> Mounted {
     let changes = Rc::new(Cell::new(0));
     let count = Rc::clone(&changes);
     let tabs = || {
+        let count = Rc::clone(&count);
         Tabs::new()
             .tab("Alpha", Text::new("first"))
             .tab("Beta", Text::new("second"))
@@ -57,29 +72,21 @@ async fn mount_page(activate: bool, edge: Option<bool>) -> Mounted {
             .on_change(move |_| count.set(count.get() + 1))
     };
     let button = |label| Button::new(label).on_press(|| {});
-    let app = match edge {
-        None => Mikui::new()
-            .child(button("Before"))
-            .child(Slider::new())
-            .child(TextField::new(""))
-            .child(tabs())
-            .child(button("After")),
-        Some(true) => Mikui::new().child(tabs()).child(button("After")),
-        Some(false) => Mikui::new().child(button("Before")).child(tabs()),
+    let build = || {
+        let app = match edge {
+            None => Mikui::new()
+                .child(button("Before"))
+                .child(Slider::new())
+                .child(TextField::new(""))
+                .child(tabs())
+                .child(button("After")),
+            Some(true) => Mikui::new().child(tabs()).child(button("After")),
+            Some(false) => Mikui::new().child(button("Before")).child(tabs()),
+        };
+        let top = app.tree().get(app.tree().root()).unwrap().children.clone();
+        (app, top)
     };
-    let top = app.tree().get(app.tree().root()).unwrap().children.clone();
-    let handle = mikui_web::canvas::mount(
-        canvas.clone(),
-        app,
-        WgpuRendererRegistry::with_defaults(),
-        WgpuTheme::default(),
-        Box::new(mikui_text::BitmapTextSystem::new()),
-        None,
-        None,
-        None,
-    )
-    .await
-    .unwrap();
+    let (handle, top) = canvas_mount::mount(&canvas, build).await;
     Mounted {
         canvas,
         handle,
@@ -300,4 +307,12 @@ async fn tab_leaves_the_canvas_from_a_blank_press_at_its_edge() {
         assert!(!w.tab_key(reverse), "{reverse}");
         assert_eq!(w.focused(), None, "{reverse}");
     }
+}
+
+#[wasm_bindgen_test]
+async fn a_canvas_is_mounted_after_the_browser_gave_no_adapter() {
+    refuse_adapters(2);
+    let w = mount(false).await;
+    w.click(w.center(w.read().triggers[0]));
+    assert_eq!(w.focused(), Some(w.read().triggers[0]));
 }

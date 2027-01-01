@@ -1,9 +1,9 @@
 #![cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 //! Presses and keys on the tabs of `Tabs` in the canvas.
+mod canvas_mount;
 
 use mikui_core::components::tabs::{self, TabsReading};
 use mikui_core::components::{Mikui, TabItem, Tabs, TabsOrientation, Text};
-use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
 use mikui_runtime::NodeId;
 use mikui_web::canvas::CanvasHandle;
 use mikui_web::document;
@@ -25,7 +25,7 @@ impl Drop for Mounted {
     }
 }
 
-async fn mount(view: Tabs) -> Mounted {
+async fn mount(view: impl Fn() -> Tabs) -> Mounted {
     let canvas: HtmlCanvasElement = document()
         .create_element("canvas")
         .unwrap()
@@ -35,20 +35,12 @@ async fn mount(view: Tabs) -> Mounted {
         .style()
         .set_css_text("position:fixed;top:0;left:0;width:600px;height:600px");
     document().body().unwrap().append_child(&canvas).unwrap();
-    let app = Mikui::new().child(view);
-    let tabs = app.tree().get(app.tree().root()).unwrap().children[0];
-    let handle = mikui_web::canvas::mount(
-        canvas.clone(),
-        app,
-        WgpuRendererRegistry::with_defaults(),
-        WgpuTheme::default(),
-        Box::new(mikui_text::BitmapTextSystem::new()),
-        None,
-        None,
-        None,
-    )
-    .await
-    .unwrap();
+    let build = || {
+        let app = Mikui::new().child(view());
+        let tabs = app.tree().get(app.tree().root()).unwrap().children[0];
+        (app, tabs)
+    };
+    let (handle, tabs) = canvas_mount::mount(&canvas, build).await;
     Mounted {
         canvas,
         handle,
@@ -113,7 +105,7 @@ impl Mounted {
 
 #[wasm_bindgen_test]
 async fn a_press_selects_a_tab_and_focuses_it() {
-    let w = mount(three()).await;
+    let w = mount(three).await;
     w.press(2);
     assert_eq!(w.read().selected, Some(2));
     assert_eq!(w.focused(), Some(w.read().triggers[2]));
@@ -121,24 +113,24 @@ async fn a_press_selects_a_tab_and_focuses_it() {
 
 #[wasm_bindgen_test]
 async fn a_disabled_tab_or_group_takes_no_press() {
-    for view in [
-        three().disabled(true),
+    let one: fn() -> Tabs = || {
         Tabs::new()
             .tab("Alpha", Text::new("first"))
-            .item(TabItem::new("Beta").disabled(true)),
-    ] {
+            .item(TabItem::new("Beta").disabled(true))
+    };
+    for view in [|| three().disabled(true), one] {
         let w = mount(view).await;
         w.press(1);
         assert_eq!(w.read().selected, Some(0));
     }
-    let w = mount(three().disabled(true)).await;
+    let w = mount(|| three().disabled(true)).await;
     w.press(1);
     assert_eq!(w.focused(), None);
 }
 
 #[wasm_bindgen_test]
 async fn home_and_end_move_the_focus_and_enter_or_space_selects() {
-    let w = mount(three()).await;
+    let w = mount(three).await;
     let triggers = w.read().triggers;
     w.key("Tab");
     assert_eq!(w.focused(), Some(triggers[0]));
@@ -151,7 +143,7 @@ async fn home_and_end_move_the_focus_and_enter_or_space_selects() {
 
 #[wasm_bindgen_test]
 async fn left_and_right_move_the_focus_in_a_vertical_list_too() {
-    let w = mount(three().orientation(TabsOrientation::Vertical)).await;
+    let w = mount(|| three().orientation(TabsOrientation::Vertical)).await;
     let triggers = w.read().triggers;
     w.key("Tab");
     for (key, at) in [("ArrowRight", 1), ("ArrowLeft", 0)] {

@@ -1,5 +1,6 @@
 #![cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 //! The shown panel of `Tabs` as a stop of the Tab key in the canvas.
+mod canvas_mount;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -8,7 +9,6 @@ use mikui_core::components::tabs::{self, TabsReading};
 use mikui_core::components::{
     alert_dialog, dialog, Button, Dialog, Mikui, Tabs, Text, TextField, View,
 };
-use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_web::canvas::CanvasHandle;
 use mikui_web::document;
@@ -42,7 +42,7 @@ impl Drop for Mounted {
     }
 }
 
-async fn mount(app: Mikui) -> Mounted {
+async fn mount<T>(build: impl Fn() -> (Mikui, T)) -> (Mounted, T) {
     let canvas: HtmlCanvasElement = document()
         .create_element("canvas")
         .unwrap()
@@ -52,19 +52,8 @@ async fn mount(app: Mikui) -> Mounted {
         .style()
         .set_css_text("position:fixed;top:0;left:0;width:600px;height:600px");
     document().body().unwrap().append_child(&canvas).unwrap();
-    let handle = mikui_web::canvas::mount(
-        canvas.clone(),
-        app,
-        WgpuRendererRegistry::with_defaults(),
-        WgpuTheme::default(),
-        Box::new(mikui_text::BitmapTextSystem::new()),
-        None,
-        None,
-        None,
-    )
-    .await
-    .unwrap();
-    Mounted { canvas, handle }
+    let (handle, known) = canvas_mount::mount(&canvas, build).await;
+    (Mounted { canvas, handle }, known)
 }
 
 struct Window {
@@ -79,17 +68,21 @@ struct Window {
 
 async fn window(disabled: bool) -> Window {
     let pressed = Rc::new(Cell::new(0));
-    let mut core = Mikui::new()
-        .child(Button::new("Before").on_press(|| {}))
-        .child(two(&pressed).disabled(disabled))
-        .child(Button::new("After").on_press(|| {}));
-    let tree = core.tree_mut();
-    let top = tree.get(tree.root()).unwrap().children.clone();
-    let panel = tabs::read(tree, top[1]).unwrap().panels[0].unwrap();
-    let content = tree.get(panel).unwrap().children[0];
-    let content = tree.get(content).unwrap().children.clone();
+    let build = || {
+        let mut core = Mikui::new()
+            .child(Button::new("Before").on_press(|| {}))
+            .child(two(&pressed).disabled(disabled))
+            .child(Button::new("After").on_press(|| {}));
+        let tree = core.tree_mut();
+        let top = tree.get(tree.root()).unwrap().children.clone();
+        let panel = tabs::read(tree, top[1]).unwrap().panels[0].unwrap();
+        let content = tree.get(panel).unwrap().children[0];
+        let content = tree.get(content).unwrap().children.clone();
+        (core, (top, content))
+    };
+    let (mounted, (top, content)) = mount(build).await;
     Window {
-        mounted: mount(core).await,
+        mounted,
         before: top[0],
         tabs: top[1],
         after: top[2],
@@ -269,25 +262,28 @@ async fn a_press_on_a_panel_gives_it_no_focus() {
 #[wasm_bindgen_test]
 async fn a_panel_in_a_dialog_is_a_stop() {
     let pressed = Rc::default();
-    let mut core = Mikui::new().child(Dialog::new("Open", "Title").child(two(&pressed)));
-    let tree = core.tree_mut();
-    let mut pending = vec![tree.root()];
-    let mut found = (None, None, None);
-    while let Some(id) = pending.pop() {
-        if let Some(reading) = tabs::read(tree, id) {
-            found.0 = reading.panels[0];
-            found.2 = Some(reading.triggers[0]);
+    let build = || {
+        let mut core = Mikui::new().child(Dialog::new("Open", "Title").child(two(&pressed)));
+        let tree = core.tree_mut();
+        let mut pending = vec![tree.root()];
+        let mut found = (None, None, None);
+        while let Some(id) = pending.pop() {
+            if let Some(reading) = tabs::read(tree, id) {
+                found.0 = reading.panels[0];
+                found.2 = Some(reading.triggers[0]);
+            }
+            if dialog::is_dialog(tree, id) {
+                found.1 = Some(id);
+            }
+            pending.extend(tree.get(id).unwrap().children.iter());
         }
-        if dialog::is_dialog(tree, id) {
-            found.1 = Some(id);
-        }
-        pending.extend(tree.get(id).unwrap().children.iter());
-    }
-    let (Some(panel), Some(trigger), Some(tab)) = found else {
-        panic!("tabs in a dialog");
+        let (Some(panel), Some(trigger), Some(tab)) = found else {
+            panic!("tabs in a dialog");
+        };
+        assert!(alert_dialog::open_alert_dialog(tree, trigger));
+        (core, (panel, tab))
     };
-    assert!(alert_dialog::open_alert_dialog(tree, trigger));
-    let mounted = mount(core).await;
+    let (mounted, (panel, tab)) = mount(build).await;
     let stops: Vec<_> = (0..8).map(|_| mounted.tab(false)).collect();
     let at = stops.iter().position(|&stop| stop == Some(panel));
     assert_eq!(at.map(|at| stops[at - 1]), Some(Some(tab)), "{stops:?}");

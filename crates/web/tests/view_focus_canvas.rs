@@ -1,8 +1,8 @@
 #![cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 //! The focus of a group of views in the canvas.
+mod canvas_mount;
 mod view_focus;
 
-use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
 use mikui_runtime::NodeId;
 use mikui_web::canvas::CanvasHandle;
 use mikui_web::document;
@@ -29,19 +29,7 @@ async fn mount(marked: bool) -> Mounted {
         .style()
         .set_css_text("position:fixed;top:0;left:0;width:400px;height:320px");
     attach(&canvas);
-    let (app, members) = view(marked);
-    let handle = mikui_web::canvas::mount(
-        canvas.clone(),
-        app,
-        WgpuRendererRegistry::with_defaults(),
-        WgpuTheme::default(),
-        Box::new(mikui_text::BitmapTextSystem::new()),
-        None,
-        None,
-        None,
-    )
-    .await
-    .unwrap();
+    let (handle, members) = canvas_mount::mount(&canvas, || view(marked)).await;
     Mounted {
         canvas,
         handle,
