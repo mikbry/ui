@@ -87,6 +87,13 @@ pub const ROOT_LINE_HEIGHT: f32 = 20.0;
 
 pub const ROOT_FONT_WEIGHT: f32 = 500.0;
 
+pub const fn root_outline_width(focus: bool) -> f32 {
+    match focus {
+        false => 3.0,
+        true => 1.0,
+    }
+}
+
 pub const fn root_text_color(selected: bool, hover: bool) -> Paint {
     match (selected, hover) {
         (false, false) => Paint::Themed {
@@ -281,13 +288,6 @@ pub const fn root_outline_style(focus: bool) -> &'static str {
     match focus {
         false => "none",
         true => "solid",
-    }
-}
-
-pub const fn root_outline_width(focus: bool) -> f32 {
-    match focus {
-        false => 3.0,
-        true => 1.0,
     }
 }
 

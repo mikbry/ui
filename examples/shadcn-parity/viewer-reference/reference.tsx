@@ -98,6 +98,7 @@ import { TabsPlaced } from "./tabs-placed"
 import { tabsExamples } from "./tabs-examples"
 import tabsRows from "../viewer-tabs-rows.json"
 import { ButtonSpecimens } from "./button-specimens"
+import { BadgeSpecimens } from "./badge-specimens"
 import switchRows from "../viewer-switch-rows.json"
 import { sliderExamples } from "./slider-examples"
 import sliderRows from "../viewer-slider-rows.json"
@@ -368,6 +369,7 @@ const previews: ReadonlyMap<string, ReactNode> = new Map([
   ["table", <TablePreview />],
   // Measured by ../measured, and listed nowhere.
   ["button-specimens", <ButtonSpecimens />],
+  ["badge-specimens", <BadgeSpecimens />],
   ["switch-specimens", <SwitchSpecimens />],
   ["card-specimens", <CardSpecimens />],
   ["card-placed", <CardPlaced />],

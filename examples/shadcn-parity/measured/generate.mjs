@@ -560,6 +560,8 @@ const concepts = {
   UNDERLINE: { from: ['text-decoration-line'], type: 'bool',
     say: (w, [v]) => word(w, v, { underline: 'true', none: 'false' }) },
   UNDERLINE_OFFSET: size(['text-underline-offset']),
+  OUTLINE_WIDTH: { ...size(['outline-width']), skippable: true },
+  OUTLINE_OFFSET: { ...size(['outline-offset']), skippable: true },
   BACKGROUND_CLIP: { from: ['background-clip'], type: '&str', say: (w, [v]) => `"${v}"` },
   Z_INDEX: { from: ['z-index'], type: 'i32', optional: true, skippable: true,
     say: (w, [v]) => /^-?\d+$/.test(v) ? v : fail(w, `the z-index ${v}`) },
@@ -586,7 +588,6 @@ const concepts = {
   },
   OPACITY: { from: ['opacity'], type: 'f32', say: (w, [v]) => number(w, v) },
   OUTLINE_STYLE: { from: ['outline-style'], type: '&str', skippable: true, say: (w, [v]) => `"${v}"` },
-  OUTLINE_WIDTH: length(['outline-width'], { skippable: true }),
   OUTLINE_COLOR: { ...color(['outline-color']), skippable: true },
   TRANSLATION: { from: ['translate'], type: 'Translation', say: (w, [v]) => translation(w, v) },
   TRANSITION: {

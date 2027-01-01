@@ -1339,6 +1339,16 @@ impl CanvasApp {
                         })
             });
         self.interaction.hovered_node = hovered_node;
+        let cursor = self
+            .pointer
+            .present_cursor(self.device_pixel_ratio)
+            .filter(|&point| !self.over_bar() && !self.dropdowns.contains(point));
+        // A change is drawn by the walk below.
+        self.registry
+            .hover_passive(self.core.tree(), &self.hit_tests, cursor, |id| {
+                self.overlay_node_allowed(id)
+                    && cursor.is_some_and(|point| self.overlay_hit_allowed(id, point))
+            });
         if self
             .dismissed_tooltip
             .is_some_and(|id| hovered_node != Some(id) && self.interaction.focused_node != Some(id))
@@ -8246,6 +8256,27 @@ impl CanvasHandle {
     /// whether it is disabled or has the focus, and every shape painted on or
     /// around it.
     pub fn debug_painted_buttons(&self) -> Vec<serde_json::Value> {
+        self.debug_painted_controls(|kind| match kind {
+            NodeKind::Button(button) => Some(button.disabled),
+            _ => None,
+        })
+    }
+
+    /// Test/debug: each Badge, as [`Self::debug_painted_buttons`] reports a
+    /// Button.
+    #[doc(hidden)]
+    pub fn debug_painted_badges(&self) -> Vec<serde_json::Value> {
+        self.debug_painted_controls(|kind| match kind {
+            NodeKind::Custom { type_name, .. } if type_name == "badge" => Some(false),
+            _ => None,
+        })
+    }
+
+    /// Each node `disabled` answers for, which says whether it is disabled.
+    fn debug_painted_controls(
+        &self,
+        disabled: impl Fn(&NodeKind) -> Option<bool>,
+    ) -> Vec<serde_json::Value> {
         CanvasApp::update(&self.inner, |app| {
             let Some((scene, _)) = app.rebuild_scene() else {
                 return Vec::new();
@@ -8264,9 +8295,7 @@ impl CanvasHandle {
             tree.nodes()
                 .filter_map(|node| {
                     let layout = app.layouts.iter().find(|layout| layout.node == node.id)?;
-                    let NodeKind::Button(button) = &node.kind else {
-                        return None;
-                    };
+                    let disabled = disabled(&node.kind)?;
                     let hits: Vec<_> = app
                         .hit_tests
                         .iter()
@@ -8276,7 +8305,7 @@ impl CanvasHandle {
                     Some(serde_json::json!({
                         "box": json(layout.rect),
                         "hits": hits,
-                        "disabled": button.disabled,
+                        "disabled": disabled,
                         "focused": app.interaction.focused_node == Some(layout.node),
                         "shapes": painted_shapes(&scene.primitives, layout.rect, true),
                     }))

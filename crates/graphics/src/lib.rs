@@ -105,6 +105,7 @@ pub mod high_level;
 // `InputRouter` directly rather than re-deriving its modal-stack/Tab-trap
 // contract from scratch.
 pub mod input_router;
+mod passive_hover;
 #[cfg(native_shell)]
 pub(crate) mod platform;
 pub mod pointer;
@@ -168,6 +169,8 @@ mod fade;
 mod focus_paint_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod frame_probe;
+#[cfg(native_shell)]
+mod host_clipboard;
 #[cfg(native_shell)]
 mod measure;
 #[cfg(all(test, feature = "slug"))]
@@ -342,6 +345,8 @@ pub use default_fonts::{default_fonts, DefaultFontIds, DefaultFonts};
 mod system_fonts;
 #[cfg(not(target_arch = "wasm32"))]
 pub use system_fonts::attach_system_fonts;
+#[cfg(all(test, feature = "slug"))]
+mod badge_paint_tests;
 #[cfg(test)]
 mod button_motion_tests;
 #[cfg(all(test, feature = "slug", not(target_arch = "wasm32")))]
