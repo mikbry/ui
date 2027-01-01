@@ -1,5 +1,5 @@
 //! Generated from the measured table-cell of shadcn-nova; do not edit.
-//! Source: shadcn-nova/table-cell.json, sha256 c24817b3787f46da56e78384ed9c195301cf6a59386e9991c88f1521194efa4d
+//! Source: shadcn-nova/table-cell.json, sha256 d9efd6f608d12ac0e4f7054e51420996ec9d621b48098bd87ba3ac0e5873decc
 
 use crate::element::{Edges, Paint};
 use crate::recipe::{Color, Token};

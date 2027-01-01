@@ -826,6 +826,7 @@ async function verifyPage(system, spec, data, page, skipped) {
     pooled(() => verifyCells(system, spec, data, { ...page, states: [state] }))));
   const visited = new Set(read.flatMap(set => [...set]));
   for (const entry of spec.verify.ours ?? []) {
+    if (['theme', 'dir'].some(axis => (entry.when[axis] ?? page[axis]) !== page[axis])) continue;
     if (![...visited].some(cell => kept(spec, ...cell.split(' ')).includes(entry))) {
       differ({ component: data.component, part: entry.part, cell: `theme=${page.theme},dir=${page.dir}` },
         'data', `cells that keep our ${entry.property}`, 'some', 'none');
@@ -967,6 +968,9 @@ async function main(args) {
               const found = await verifyPositions(system, folder, positions, renderer, pooled);
               found.differences.forEach(line => differences.add(`${component} ${renderer} position ${line}`));
               if (found.compared !== found.cases) differences.add(`${component} ${renderer} positions: compared ${found.compared} of ${found.cases}`);
+              for (const { part, dir, reason } of found.mirrored) {
+                console.log(`${component}: ${part} in ${dir} mirrored on purpose: ${reason}`);
+              }
               console.log(`${component}: compared the places of ${found.compared} of ${found.cases} cases in ${name}`);
             });
           }

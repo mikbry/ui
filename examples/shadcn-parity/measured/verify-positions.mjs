@@ -9,8 +9,22 @@ import { CANVAS_API } from '../canvas-paint.mjs';
 import { evaluate, port, withPage } from '../measure-input-text.mjs';
 import { fill } from './measure.mjs';
 
+// "ours" lists the boxes that ours mirrors on purpose in one direction: they
+// are expected at the mirror, in the first part, of the other direction's.
 // How far a box may be from the measured one, in CSS pixels.
 const NEAR = 0.5;
+
+// Whether `ours` mirrors this box, which is as measured in the other direction.
+function mirrors(entry, name, box, one, other, origin) {
+  if (name.split(' ')[0] !== entry.part || Object.entries(entry.when ?? {}).some(([key, value]) => one[key] !== value)) return false;
+  if (!entry.startOf) return true;
+  // A text that starts its holder, not one that ends it.
+  return [other[entry.startOf]].flat().some(holder => {
+    const x = holder.x - origin.x, y = holder.y - origin.y;
+    return box.x >= x && box.x + box.width <= x + holder.width && box.y >= y && box.y + box.height <= y + holder.height
+      && box.x - x <= x + holder.width - box.x - box.width + NEAR;
+  });
+}
 
 // Runs in the page.
 function read(parts) {
@@ -38,7 +52,8 @@ async function readPainted(api, report, names) {
 
 // Differences as lines, and the number of cases compared. Each browser is
 // opened under the caller's limit.
-export async function verifyPositions(system, folder, { data, parts, painted, exactly = {} }, renderer, pooled) {
+export async function verifyPositions(system, folder, { data, parts, painted, exactly = {}, ours: mirrored = [] }, renderer, pooled) {
+  const used = new Set();
   const pane = renderer === 'dom' ? 'mikui.html' : 'webgpu.html';
   const json = file => JSON.parse(readFileSync(join(folder, file), 'utf8'));
   const { cases } = json(`${data}.json`);
@@ -77,6 +92,15 @@ export async function verifyPositions(system, folder, { data, parts, painted, ex
         const ours = relative(renderer === 'dom' ? await evaluate(cdp, `(${read})(${JSON.stringify(parts)})`)
           : await evaluate(cdp, `(async () => (${readPainted})(${CANVAS_API}, ${JSON.stringify(painted)}, ${JSON.stringify(names)}))()`, { awaitPromise: true }));
         const theirs = relative(one);
+        for (const entry of mirrored.filter(entry => entry.dir === dir)) {
+          const other = cases.find(c => c.dir !== dir && config.query.every(key => c[key] === one[key]));
+          const first = theirs.get(names[0]);
+          for (const [name, box] of relative(other)) {
+            if (!box || !mirrors(entry, name, box, one, other, other[names[0]])) continue;
+            theirs.set(name, { ...box, x: first.width - box.x - box.width });
+            used.add(entry);
+          }
+        }
         const at = [...config.query.filter(key => key in one).map(key => `${key}=${one[key]}`), dir].join(' ');
         compared++;
         // Absent on both sides is no difference; on one side it is.
@@ -90,5 +114,8 @@ export async function verifyPositions(system, folder, { data, parts, painted, ex
       }
     }));
   }));
-  return { differences, compared, cases: cases.length };
+  for (const entry of mirrored.filter(entry => !used.has(entry))) {
+    differences.push(`ours mirrors no box of ${entry.part} in ${entry.dir}`);
+  }
+  return { differences, compared, cases: cases.length, mirrored };
 }

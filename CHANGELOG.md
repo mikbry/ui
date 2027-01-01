@@ -8,7 +8,7 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Breaking changes
-- **The Table is drawn from the reference's measured values, in the browser, on the canvas and in native windows (#1369).** Cells are padded by 8 px, head cells are 40 px high with no padding above and below, head and footer text is medium, there is a line between rows and over the footer and none under the last body row, the footer has a half-muted ground, and a row under the pointer or with an open trigger has a ground that moves in and out. On the canvas and in native windows:
+- **The Table is drawn from the reference's measured values, in the browser, on the canvas and in native windows (#1369).** Cells are padded by 8 px, head cells are 40 px high with no padding above and below, head and footer text is medium, there is a line between rows and over the footer and none under the last body row, the footer has a half-muted ground, and a row under the pointer or with an open trigger has a ground that moves in and out. In the browser, a row moves all its colours as the reference does, not only its ground. On the canvas and in native windows:
   - Columns are as wide as a browser makes them.
   - A line stands on the edge between two rows.
   - A `DataTableView` head with a 32 px control in it is 8 px less high.

@@ -167,6 +167,8 @@ mod viewer_switch;
 mod viewer_switch_specimens;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_table;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_table_specimens;
 #[cfg(target_arch = "wasm32")]
 mod viewer_text_input;
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -1438,6 +1440,11 @@ mod web {
                     .register::<super::viewer_button_specimens::Marked>()
                     .child(super::viewer::scene(&id));
                 mikui_web::Mikui::from_core(core)?
+            } else if id == "table-specimens" {
+                let core = mikui_core::components::Mikui::new()
+                    .register::<super::viewer_table_specimens::Rows>()
+                    .child(super::viewer::scene(&id));
+                mikui_web::Mikui::from_core(core)?
             } else {
                 app.child(super::viewer::scene(&id))
             };
@@ -1476,6 +1483,10 @@ mod web {
                 super::viewer_card_specimens::mount(false)?;
             } else if id == "card-placed" {
                 super::viewer_card_specimens::mount(true)?;
+            } else if id == "table-specimens" {
+                super::viewer_table_specimens::mount(false)?;
+            } else if id == "table-placed" {
+                super::viewer_table_specimens::mount(true)?;
             } else if id == "slider-specimens" {
                 super::viewer_slider_specimens::mount(false)?;
             } else if id == "slider-placed" {
@@ -2818,6 +2829,7 @@ mod canvas_demo {
         };
         let mut core = mikui_core::components::Mikui::new()
             .register::<super::viewer_button_specimens::Marked>()
+            .register::<super::viewer_table_specimens::Rows>()
             .child(root);
         if matches!(selected.as_deref(), Some("combobox" | "date-picker")) {
             use super::viewer_browser_widths::{apply, measure};

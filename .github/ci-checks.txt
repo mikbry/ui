@@ -263,6 +263,7 @@ run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --test scrollbars_canvas
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- switch_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- button_style_tests
+run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- table_caption_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- render::scroll_area::browser_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- long_press::tests
 run shadcn-parity-tools: examples/shadcn-parity/block-reference-hosts.sh

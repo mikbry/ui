@@ -20,3 +20,5 @@
 @source inline("bg-muted/50");
 /* The Table examples' first column. */
 @source inline("w-25");
+/* The Table specimens' widths and lines (`src/viewer_table_specimens.rs`). */
+@source inline("inline whitespace-normal w-15 w-35 w-50");

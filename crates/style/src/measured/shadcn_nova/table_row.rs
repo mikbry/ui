@@ -1,5 +1,5 @@
 //! Generated from the measured table-row of shadcn-nova; do not edit.
-//! Source: shadcn-nova/table-row.json, sha256 7ca227281cd4476c5c882a205f03772e85c6eb4bf3253079280716163dd7349c
+//! Source: shadcn-nova/table-row.json, sha256 bb395d031aaf6e6a3d284a96dcd1df8dc97c1e0323721702006aa8159441692d
 
 use crate::element::{Edges, Paint};
 use crate::motion::Transition;

@@ -1,6 +1,6 @@
 {
   "page": "table-specimens",
-  "rendered": false,
+  "panels": true,
   "specimen": "[data-specimen-section={section}][data-specimen-last={last}][data-specimen-selected={selected}][data-specimen-open={open}]",
   "axes": {
     "section": [
@@ -29,10 +29,15 @@
     "pointer": "{specimen} tr[data-measured]",
     "focus": "{specimen} tr[data-measured]"
   },
+  "verify": {
+    "renderers": ["dom"],
+    "control": "{specimen} tr[data-measured]"
+  },
   "parts": {
     "table-row/row": {
       "selector": "{specimen} tr[data-measured]",
       "web": ".table-row",
+      "dom": "tr[data-measured]",
       "target": {
         "tag": "tr"
       },
@@ -95,6 +100,7 @@
   },
   "unpainted": "a border without a width and an outline without a style draw nothing",
   "excluded": {
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
     "caret-color": "follows the text colour, as currentColor",
     "-webkit-text-fill-color": "follows the text colour, as currentColor",
     "-webkit-text-stroke-color": "follows the text colour, as currentColor",

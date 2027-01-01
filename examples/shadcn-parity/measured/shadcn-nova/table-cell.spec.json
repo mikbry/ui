@@ -1,6 +1,6 @@
 {
   "page": "table-specimens",
-  "rendered": false,
+  "panels": true,
   "specimen": "[data-specimen-cell={section}][data-specimen-checkbox={checkbox}]",
   "axes": {
     "section": [
@@ -15,6 +15,38 @@
   "states": [
     "rest"
   ],
+  "verify": {
+    "renderers": ["dom"],
+    "control": "{specimen} .table",
+    "ours": [
+      {"part": "table-cell/head", "when": {}, "property": "text-align", "value": "start", "reason": "the head's text starts on the reading side; the reference says left, which in right-to-left text is the far side of its column"},
+      {"part": "table-cell/head", "when": {"dir": "rtl", "checkbox": "true"}, "property": "padding-left", "value": "0px", "reason": "ours takes the padding off the reading end beside a checkbox; the reference takes it off the right, which in right-to-left text leaves the checkbox against the edge of its cell"},
+      {"part": "table-cell/head", "when": {"dir": "rtl", "checkbox": "true"}, "property": "padding-right", "value": "8px", "reason": "ours takes the padding off the reading end beside a checkbox; the reference takes it off the right, which in right-to-left text leaves the checkbox against the edge of its cell"},
+      {"part": "table-cell/head", "when": {"dir": "rtl", "checkbox": "true"}, "property": "padding-inline-start", "value": "8px", "reason": "ours takes the padding off the reading end beside a checkbox; the reference takes it off the right, which in right-to-left text leaves the checkbox against the edge of its cell"},
+      {"part": "table-cell/head", "when": {"dir": "rtl", "checkbox": "true"}, "property": "padding-inline-end", "value": "0px", "reason": "ours takes the padding off the reading end beside a checkbox; the reference takes it off the right, which in right-to-left text leaves the checkbox against the edge of its cell"},
+      {"part": "table-cell/cell", "when": {"dir": "rtl", "checkbox": "true"}, "property": "padding-left", "value": "0px", "reason": "ours takes the padding off the reading end beside a checkbox; the reference takes it off the right, which in right-to-left text leaves the checkbox against the edge of its cell"},
+      {"part": "table-cell/cell", "when": {"dir": "rtl", "checkbox": "true"}, "property": "padding-right", "value": "8px", "reason": "ours takes the padding off the reading end beside a checkbox; the reference takes it off the right, which in right-to-left text leaves the checkbox against the edge of its cell"},
+      {"part": "table-cell/cell", "when": {"dir": "rtl", "checkbox": "true"}, "property": "padding-inline-start", "value": "8px", "reason": "ours takes the padding off the reading end beside a checkbox; the reference takes it off the right, which in right-to-left text leaves the checkbox against the edge of its cell"},
+      {"part": "table-cell/cell", "when": {"dir": "rtl", "checkbox": "true"}, "property": "padding-inline-end", "value": "0px", "reason": "ours takes the padding off the reading end beside a checkbox; the reference takes it off the right, which in right-to-left text leaves the checkbox against the edge of its cell"}
+    ],
+    "positions": {
+      "data": "table-positions",
+      "ours": [
+        {"dir": "rtl", "part": "texts", "startOf": "heads", "reason": "the head's text starts on the reading side; the reference says left, which in right-to-left text is the far side of its column"},
+        {"dir": "rtl", "part": "controls", "when": {"kind": "check"}, "reason": "ours takes the padding off the reading end beside a checkbox; the reference takes it off the right, which in right-to-left text leaves the checkbox against the edge of its cell"}
+      ],
+      "parts": {
+        "table": "[data-placed] table",
+        "sections": ["[data-placed] :is(thead, tbody, tfoot)"],
+        "rows": ["[data-placed] tr"],
+        "heads": ["[data-placed] th"],
+        "cells": ["[data-placed] td"],
+        "texts": ["[data-placed] :is(th, td) > p"],
+        "controls": ["[data-placed] :is([role=checkbox], input[type=checkbox], button)"],
+        "caption": ["[data-placed] caption"]
+      }
+    }
+  },
   "parts": {
     "table-cell/table": {
       "selector": "{specimen} [data-slot=table]",
@@ -29,6 +61,7 @@
     "table-cell/head": {
       "selector": "{specimen} th[data-measured]",
       "web": ".table-head",
+      "dom": "th[data-measured]",
       "target": {
         "tag": "th"
       },
@@ -40,6 +73,7 @@
     "table-cell/cell": {
       "selector": "{specimen} td[data-measured]",
       "web": ".table-cell",
+      "dom": "td[data-measured]",
       "target": {
         "tag": "td"
       }
@@ -72,6 +106,7 @@
     "caption-side": "where the caption goes is layout, which each renderer builds itself"
   },
   "excluded": {
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
     "caret-color": "follows the text colour, as currentColor",
     "-webkit-text-fill-color": "follows the text colour, as currentColor",
     "-webkit-text-stroke-color": "follows the text colour, as currentColor",

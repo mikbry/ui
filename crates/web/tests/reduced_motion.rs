@@ -41,6 +41,10 @@ fn transition_count(element: &Element) -> u32 {
     js_sys::Array::from(&get_animations.call0(element).unwrap()).length()
 }
 
+/// The colours a Table row transitions, as the measured reference does.
+const ROW_COLORS: &str = "color, background-color, border-color, outline-color, \
+    text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to";
+
 #[wasm_bindgen_test]
 fn shared_preference_cancels_running_transitions_on_a_mounted_control() {
     assert_shared_preference_controls_transitions(&document());
@@ -257,7 +261,7 @@ async fn table_renders_with_controls_and_cancels_row_transitions_in_a_same_origi
     row_style.set_property("background-color", "black").unwrap();
     assert_eq!(computed(&row, "background-color"), "rgb(0, 0, 0)");
     set_reduced_motion(false);
-    assert_eq!(computed(&row, "transition-property"), "background-color");
+    assert_eq!(computed(&row, "transition-property"), ROW_COLORS);
     assert_eq!(computed(&row, "transition-duration"), "0.15s");
     row_style.set_property("background-color", "white").unwrap();
     assert_eq!(transition_count(&row), 1);
@@ -279,7 +283,7 @@ async fn table_renders_with_controls_and_cancels_row_transitions_in_a_same_origi
     assert_eq!(transition_count(&row), 0);
 
     set_reduced_motion(false);
-    assert_eq!(computed(&row, "transition-property"), "background-color");
+    assert_eq!(computed(&row, "transition-property"), ROW_COLORS);
     row_style.set_property("background-color", "white").unwrap();
     assert_eq!(transition_count(&row), 1);
 

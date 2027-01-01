@@ -4,6 +4,7 @@
   "excluded": {
     "-webkit-text-fill-color": "follows the text colour, as currentColor",
     "-webkit-text-stroke-color": "follows the text colour, as currentColor",
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
     "caret-color": "follows the text colour, as currentColor",
     "column-rule-color": "follows the text colour, as currentColor",
     "row-rule-color": "follows the text colour, as currentColor",
@@ -100,7 +101,6 @@
             "animation-timeline": "auto",
             "animation-timing-function": "ease",
             "animation-trigger": "none",
-            "app-region": "none",
             "appearance": "none",
             "aspect-ratio": "auto",
             "backdrop-filter": "none",
@@ -573,7 +573,6 @@
             "zoom": "1"
           },
           "target": [
-            "app-region",
             "box-sizing"
           ]
         },
@@ -658,7 +657,6 @@
             "animation-timeline": "auto",
             "animation-timing-function": "ease",
             "animation-trigger": "none",
-            "app-region": "none",
             "appearance": "none",
             "aspect-ratio": "auto",
             "backdrop-filter": "none",
@@ -1131,7 +1129,6 @@
             "zoom": "1"
           },
           "target": [
-            "app-region",
             "box-sizing"
           ]
         },
@@ -1226,7 +1223,6 @@
             "animation-timeline": "auto",
             "animation-timing-function": "ease",
             "animation-trigger": "none",
-            "app-region": "none",
             "appearance": "none",
             "aspect-ratio": "auto",
             "backdrop-filter": "none",
@@ -1699,7 +1695,6 @@
             "zoom": "1"
           },
           "target": [
-            "app-region",
             "block-size",
             "box-sizing",
             "height",
@@ -1790,7 +1785,6 @@
             "animation-timeline": "auto",
             "animation-timing-function": "ease",
             "animation-trigger": "none",
-            "app-region": "none",
             "appearance": "none",
             "aspect-ratio": "auto",
             "backdrop-filter": "none",
@@ -2263,7 +2257,6 @@
             "zoom": "1"
           },
           "target": [
-            "app-region",
             "block-size",
             "box-sizing",
             "height",
@@ -2364,7 +2357,6 @@
             "animation-timeline": "auto",
             "animation-timing-function": "ease",
             "animation-trigger": "none",
-            "app-region": "none",
             "appearance": "none",
             "aspect-ratio": "auto",
             "backdrop-filter": "none",
@@ -2833,7 +2825,6 @@
             "zoom": "1"
           },
           "target": [
-            "app-region",
             "block-size",
             "box-sizing",
             "inline-size",
@@ -2927,7 +2918,6 @@
             "animation-timeline": "auto",
             "animation-timing-function": "ease",
             "animation-trigger": "none",
-            "app-region": "none",
             "appearance": "none",
             "aspect-ratio": "auto",
             "backdrop-filter": "none",
@@ -3396,7 +3386,6 @@
             "zoom": "1"
           },
           "target": [
-            "app-region",
             "block-size",
             "box-sizing",
             "inline-size",
@@ -3500,7 +3489,6 @@
             "animation-timeline": "auto",
             "animation-timing-function": "ease",
             "animation-trigger": "none",
-            "app-region": "none",
             "appearance": "none",
             "aspect-ratio": "auto",
             "backdrop-filter": "none",
@@ -3973,7 +3961,6 @@
             "zoom": "1"
           },
           "target": [
-            "app-region",
             "border-collapse"
           ]
         },
@@ -4058,7 +4045,6 @@
             "animation-timeline": "auto",
             "animation-timing-function": "ease",
             "animation-trigger": "none",
-            "app-region": "none",
             "appearance": "none",
             "aspect-ratio": "auto",
             "backdrop-filter": "none",
@@ -4531,7 +4517,6 @@
             "zoom": "1"
           },
           "target": [
-            "app-region",
             "border-collapse"
           ]
         },
@@ -4552,7 +4537,7 @@
     "viewer-reference/index.html": "7268eedead869a260dd24b7422367fd4f050fc5b10fddb02af97d75b81346101",
     "viewer-reference/package-lock.json": "e529a2b35a945be24619b2f9428d8159a3c7f2b4824e277d9dc289e57688275c"
   },
-  "served": "2bca0e371cf08fe9a00eb904c19c028d73ec201e64176dd5359c9f2a08a1243b",
+  "served": "853da57dd8fa9bdc5a0fb3d658a00df13f1fc809a51cfd000834ad924f917eae",
   "system": "shadcn-nova",
   "variables": {
     "dark": {

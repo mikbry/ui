@@ -98,6 +98,8 @@ pub(super) fn content(id: &str) -> View {
         "slider-placed" => return super::viewer_slider_specimens::placed_example(),
         "switch" => return super::viewer_switch::examples(),
         "table" => return super::viewer_table::examples(),
+        "table-specimens" => return super::viewer_table_specimens::examples(),
+        "table-placed" => return super::viewer_table_specimens::placed_example(),
         #[cfg(target_arch = "wasm32")]
         "text-input" => return super::viewer_text_input::examples(),
         "switch-specimens" => return super::viewer_switch_specimens::examples(),
