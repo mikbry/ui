@@ -7152,6 +7152,50 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_table_in_a_wide_terminal_keeps_its_columns_at_their_content() {
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let row = |cells: [&str; 3]| {
+            cells.iter().fold(CoreTableRow::new(), |row, text| {
+                row.cell(TableCell::new().child(Text::new(*text)))
+            })
+        };
+        let app = Mikui::new().child(
+            Table::new()
+                .header(row(["Name", "Role", "Id"]))
+                .row(row(["Ada Lovelace", "Owner", "1"]))
+                .row(row(["Grace", "Member", "200"])),
+        );
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            120,
+        );
+        let lines: Vec<&str> = layout
+            .iter()
+            .filter_map(|line| match line {
+                Line::TableHeaderRow(s) | Line::TableRow(s) | Line::TableRule(s) => {
+                    Some(s.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "Name         │ Role   │ Id ",
+                "───────────────────────────",
+                "Ada Lovelace │ Owner  │ 1  ",
+                "Grace        │ Member │ 200",
+            ]
+        );
+    }
+
+    #[test]
     fn console_table_column_widths_agree_with_compute_layouts_own_cell_widths() {
         // #274 review round 8: the acceptance criterion's own wording —
         // "so Web, Console and WGPU agree" — checked end to end through

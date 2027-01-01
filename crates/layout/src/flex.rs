@@ -1677,53 +1677,7 @@ fn natural_width(
                     None => w,
                 };
             }
-            // #513 review round 11: a `ScrollArea`'s own border inset must
-            // widen its auto-width basis the same way `layout_container`
-            // already widens its final box — otherwise an auto-width
-            // ScrollArea's intrinsic contribution to a Row parent stays at
-            // its children's un-inset width, and the border clips into
-            // content final layout correctly left room for.
-            let geometry = view_geometry::for_node(tree, id);
-            let padding = intrinsic_horizontal_padding_px(
-                tree,
-                node,
-                style,
-                measure,
-                custom_insets,
-                viewport_width,
-            );
-            let kids = visible_children(tree, measure, viewport_width, node);
-            // #473: direction is the one field here that can carry an
-            // `sm:`/`md:` override (`sm:flex-row` etc.) — resolve it
-            // against `viewport_width` rather than `style` directly.
-            let dir = direction(
-                &node.kind,
-                node.resolved.at_viewport(viewport_width).as_ref(),
-            );
-            let inner = match dir {
-                Direction::Row => {
-                    let gap = geometry
-                        .gap
-                        .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
-                    let sum: f32 = kids
-                        .iter()
-                        .map(|id| natural_width(tree, measure, viewport_width, *id))
-                        .sum();
-                    sum + gap * kids.len().saturating_sub(1) as f32
-                }
-                Direction::Column => kids
-                    .iter()
-                    .map(|id| natural_width(tree, measure, viewport_width, *id))
-                    .fold(0.0_f32, f32::max),
-            };
-            let mut width = inner + padding;
-            if matches!(node.class.conversation(), Some(Slot::Attachment(..))) {
-                width = width.max(160.0);
-            }
-            if let Some(max) = container_cap(tree, id, style) {
-                width = width.min(max);
-            }
-            width
+            box_natural_width(tree, measure, viewport_width, node)
         }
         // #432: a `Text` leaf's own `px-*`/`p-*` padding (see `leaf_padding_px`)
         // widens its box the same way a container's does — this is a basis
@@ -1752,6 +1706,60 @@ fn natural_width(
         NodeKind::Image(img) => image_width(measure, img, &node.resolved, None),
         NodeKind::Icon(icon) => measure.measure_icon(icon.size, icon.fallback).width,
     }
+}
+
+/// [`natural_width`] of a box from its content alone, its own `w-*` aside.
+fn box_natural_width(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    node: &Node,
+) -> f32 {
+    let id = node.id;
+    let custom_insets = custom_container_insets(node, measure);
+    let resolved = node.resolved.at_viewport(viewport_width);
+    let style = resolved.as_ref();
+    // #513 review round 11: a `ScrollArea`'s own border inset must
+    // widen its auto-width basis the same way `layout_container`
+    // already widens its final box — otherwise an auto-width
+    // ScrollArea's intrinsic contribution to a Row parent stays at
+    // its children's un-inset width, and the border clips into
+    // content final layout correctly left room for.
+    let geometry = view_geometry::for_node(tree, id);
+    let padding =
+        intrinsic_horizontal_padding_px(tree, node, style, measure, custom_insets, viewport_width);
+    let kids = visible_children(tree, measure, viewport_width, node);
+    // #473: direction is the one field here that can carry an
+    // `sm:`/`md:` override (`sm:flex-row` etc.) — resolve it
+    // against `viewport_width` rather than `style` directly.
+    let dir = direction(
+        &node.kind,
+        node.resolved.at_viewport(viewport_width).as_ref(),
+    );
+    let inner = match dir {
+        Direction::Row => {
+            let gap = geometry
+                .gap
+                .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
+            let sum: f32 = kids
+                .iter()
+                .map(|id| natural_width(tree, measure, viewport_width, *id))
+                .sum();
+            sum + gap * kids.len().saturating_sub(1) as f32
+        }
+        Direction::Column => kids
+            .iter()
+            .map(|id| natural_width(tree, measure, viewport_width, *id))
+            .fold(0.0_f32, f32::max),
+    };
+    let mut width = inner + padding;
+    if matches!(node.class.conversation(), Some(Slot::Attachment(..))) {
+        width = width.max(160.0);
+    }
+    if let Some(max) = container_cap(tree, id, style) {
+        width = width.min(max);
+    }
+    width
 }
 
 /// A Column-direction child's contribution to its *parent's* min-content
@@ -1814,6 +1822,80 @@ fn row_child_min_width_contribution(
     } else {
         min_content_width(tree, measure, viewport_width, id)
     }
+}
+
+/// [`min_content_width`] of a box from its content alone, its own `w-*` and
+/// `max-w-*` aside.
+fn box_min_content_width(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    node: &Node,
+) -> f32 {
+    let id = node.id;
+    let custom_insets = custom_container_insets(node, measure);
+    let resolved = node.resolved.at_viewport(viewport_width);
+    let style = resolved.as_ref();
+    // #513 review round 11: same ScrollArea border-inset widening
+    // as `natural_width`'s matching arm — a ScrollArea's shrink
+    // floor must leave room for its own border too.
+    let padding =
+        intrinsic_horizontal_padding_px(tree, node, style, measure, custom_insets, viewport_width);
+    let kids = visible_children(tree, measure, viewport_width, node);
+    // #473: resolve direction against `viewport_width` — see
+    // `natural_width`'s matching comment.
+    let dir = direction(
+        &node.kind,
+        node.resolved.at_viewport(viewport_width).as_ref(),
+    );
+    let inner = match dir {
+        // `flex-wrap` changes a Row's own min-content contribution:
+        // with it, a line break can always fall between any two
+        // children, so the narrowest this box can get is bounded
+        // only by its single widest child (every other child drops
+        // onto its own line) — same as the Column case below, not
+        // a sum. Without it, nothing may drop to a new line, so
+        // every child's own floor adds up, same as `natural_width`.
+        // Either way each child's contribution goes through
+        // `row_child_min_width_contribution` rather than plain
+        // `min_content_width`, so a `shrink-0` grandchild's
+        // never-shrinks floor and a `ScrollArea`'s zero floor stay
+        // consistent with `layout_row_children`'s own `line_min`
+        // computation at every nesting depth, not just the top one.
+        Direction::Row if style.flex_wrap => kids
+            .iter()
+            .map(|id| row_child_min_width_contribution(tree, measure, viewport_width, *id))
+            .fold(0.0_f32, f32::max),
+        Direction::Row => {
+            let gap = view_geometry::for_node(tree, id)
+                .gap
+                .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
+            let sum: f32 = kids
+                .iter()
+                .map(|id| row_child_min_width_contribution(tree, measure, viewport_width, *id))
+                .sum();
+            sum + gap * kids.len().saturating_sub(1) as f32
+        }
+        // A Column's cross axis never shrinks a child below its own
+        // explicit `w-*` (`layout_container`'s stretch-override
+        // precedence: the non-forced path always lets an explicit
+        // width win over whatever the column offers) — so each
+        // child's *contribution* to the wrapper's own min-content
+        // floor is its real rendered width, not the automatic-
+        // minimum-size formula below (that formula only applies to
+        // a node's own main-axis shrink, which a Column's cross
+        // axis never performs on its children). Using the shrink
+        // floor here instead let a `w-80` grandchild's contribution
+        // collapse to its empty content floor (0) while it still
+        // rendered at 320px, letting the column's own wrapper agree
+        // to shrink narrower than content it couldn't actually
+        // compress — the #380 review's sibling-overlap regression.
+        Direction::Column => kids
+            .iter()
+            .map(|id| column_child_min_width_contribution(tree, measure, viewport_width, *id))
+            .fold(0.0_f32, f32::max),
+    };
+    inner + padding
 }
 
 /// Min-content width of `id`'s subtree: the width at which the widest
@@ -1891,76 +1973,7 @@ fn min_content_width(
         | NodeKind::Custom { .. } => {
             let resolved = node.resolved.at_viewport(viewport_width);
             let style = resolved.as_ref();
-            // #513 review round 11: same ScrollArea border-inset widening
-            // as `natural_width`'s matching arm — a ScrollArea's shrink
-            // floor must leave room for its own border too.
-            let padding = intrinsic_horizontal_padding_px(
-                tree,
-                node,
-                style,
-                measure,
-                custom_insets,
-                viewport_width,
-            );
-            let kids = visible_children(tree, measure, viewport_width, node);
-            // #473: resolve direction against `viewport_width` — see
-            // `natural_width`'s matching comment.
-            let dir = direction(
-                &node.kind,
-                node.resolved.at_viewport(viewport_width).as_ref(),
-            );
-            let inner = match dir {
-                // `flex-wrap` changes a Row's own min-content contribution:
-                // with it, a line break can always fall between any two
-                // children, so the narrowest this box can get is bounded
-                // only by its single widest child (every other child drops
-                // onto its own line) — same as the Column case below, not
-                // a sum. Without it, nothing may drop to a new line, so
-                // every child's own floor adds up, same as `natural_width`.
-                // Either way each child's contribution goes through
-                // `row_child_min_width_contribution` rather than plain
-                // `min_content_width`, so a `shrink-0` grandchild's
-                // never-shrinks floor and a `ScrollArea`'s zero floor stay
-                // consistent with `layout_row_children`'s own `line_min`
-                // computation at every nesting depth, not just the top one.
-                Direction::Row if style.flex_wrap => kids
-                    .iter()
-                    .map(|id| row_child_min_width_contribution(tree, measure, viewport_width, *id))
-                    .fold(0.0_f32, f32::max),
-                Direction::Row => {
-                    let gap = view_geometry::for_node(tree, id)
-                        .gap
-                        .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
-                    let sum: f32 = kids
-                        .iter()
-                        .map(|id| {
-                            row_child_min_width_contribution(tree, measure, viewport_width, *id)
-                        })
-                        .sum();
-                    sum + gap * kids.len().saturating_sub(1) as f32
-                }
-                // A Column's cross axis never shrinks a child below its own
-                // explicit `w-*` (`layout_container`'s stretch-override
-                // precedence: the non-forced path always lets an explicit
-                // width win over whatever the column offers) — so each
-                // child's *contribution* to the wrapper's own min-content
-                // floor is its real rendered width, not the automatic-
-                // minimum-size formula below (that formula only applies to
-                // a node's own main-axis shrink, which a Column's cross
-                // axis never performs on its children). Using the shrink
-                // floor here instead let a `w-80` grandchild's contribution
-                // collapse to its empty content floor (0) while it still
-                // rendered at 320px, letting the column's own wrapper agree
-                // to shrink narrower than content it couldn't actually
-                // compress — the #380 review's sibling-overlap regression.
-                Direction::Column => kids
-                    .iter()
-                    .map(|id| {
-                        column_child_min_width_contribution(tree, measure, viewport_width, *id)
-                    })
-                    .fold(0.0_f32, f32::max),
-            };
-            let mut width = inner + padding;
+            let mut width = box_min_content_width(tree, measure, viewport_width, node);
             // #380: CSS's automatic-minimum-size rule for a flex item with a
             // definite main size — the floor is the *smaller* of its own
             // specified size and its content-based minimum, not the
@@ -3220,6 +3233,21 @@ struct TableColumnPlan {
     basis: Vec<f32>,
     grow: Vec<bool>,
     ceiling: Vec<f32>,
+    /// `Some` when the columns follow a browser's automatic table layout:
+    /// no cell is `flex-1` or `max-w-*`. `basis` is then each column's
+    /// written width, or its content on one line.
+    automatic: Option<Vec<AutomaticColumn>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct AutomaticColumn {
+    /// The widest `w-*` among the column's cells.
+    written: Option<f32>,
+    /// The widest of its `shrink-0` cells, which neither wrap nor give up a
+    /// written width.
+    unshrunk: f32,
+    /// Its narrowest, where the plan already had to find it.
+    narrowest: Option<f32>,
 }
 
 fn table_column_plan(
@@ -3273,6 +3301,27 @@ fn table_column_plan(
         .iter()
         .map(|r| padding_x_px(&tree.get(r.id).expect("row must exist").resolved))
         .fold(0.0_f32, f32::max);
+
+    let follows_browser = !measure.is_character_grid()
+        && all_rows.iter().flat_map(|r| &r.cells).all(|&cell_id| {
+            let style = &tree.get(cell_id).expect("cell must exist").resolved;
+            !style.flex_grow && max_width_px(style).is_none()
+        });
+    if follows_browser {
+        let (basis, columns) =
+            automatic_columns(tree, measure, viewport_width, &section_rows, max_cols);
+        return TableColumnPlan {
+            section_rows,
+            max_cols,
+            col_gap,
+            sec_pad_x,
+            row_pad_x,
+            basis,
+            grow: vec![false; max_cols],
+            ceiling: vec![f32::INFINITY; max_cols],
+            automatic: Some(columns),
+        };
+    }
 
     let mut basis = vec![0.0_f32; max_cols];
     let mut grow = vec![false; max_cols];
@@ -3338,7 +3387,132 @@ fn table_column_plan(
         basis,
         grow,
         ceiling,
+        automatic: None,
     }
+}
+
+/// Every column's preferred width, and what [`automatic_widths`] needs.
+fn automatic_columns(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    section_rows: &[(NodeId, Vec<TableRowInfo>)],
+    max_cols: usize,
+) -> (Vec<f32>, Vec<AutomaticColumn>) {
+    let mut content = vec![0.0_f32; max_cols];
+    let mut columns = vec![AutomaticColumn::default(); max_cols];
+    for row in section_rows.iter().flat_map(|(_, rows)| rows) {
+        for (j, &cell_id) in row.cells.iter().enumerate() {
+            let node = tree.get(cell_id).expect("cell must exist");
+            let style = node.resolved.at_viewport(viewport_width);
+            let width = box_natural_width(tree, measure, viewport_width, node);
+            content[j] = content[j].max(width);
+            let written = explicit_width_px(&style);
+            if style.shrink_0 {
+                columns[j].unshrunk = columns[j].unshrunk.max(width).max(written.unwrap_or(0.0));
+            }
+            if let Some(w) = written {
+                columns[j].written = Some(columns[j].written.map_or(w, |old| old.max(w)));
+            }
+        }
+    }
+    let basis = (0..max_cols)
+        .map(|j| match columns[j].written {
+            None => content[j],
+            Some(w) if w >= content[j] => w,
+            // A written width is never below the column's narrowest.
+            Some(w) => {
+                let narrowest =
+                    automatic_narrowest(tree, measure, viewport_width, section_rows, j, columns[j]);
+                columns[j].narrowest = Some(narrowest);
+                w.max(narrowest)
+            }
+        })
+        .collect();
+    (basis, columns)
+}
+
+/// The narrowest a column gets: its longest unbreakable content and padding,
+/// whatever width its cells write, and no less than its `shrink-0` cells.
+fn automatic_narrowest(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    section_rows: &[(NodeId, Vec<TableRowInfo>)],
+    j: usize,
+    column: AutomaticColumn,
+) -> f32 {
+    column.narrowest.unwrap_or_else(|| {
+        section_rows
+            .iter()
+            .flat_map(|(_, rows)| rows)
+            .filter_map(|row| row.cells.get(j))
+            .map(|&cell_id| tree.get(cell_id).expect("cell must exist"))
+            .filter(|node| !node.resolved.at_viewport(viewport_width).shrink_0)
+            .map(|node| box_min_content_width(tree, measure, viewport_width, node))
+            .fold(column.unshrunk, f32::max)
+    })
+}
+
+/// A browser's column widths for `available` pixels of cells.
+fn automatic_widths(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    plan: &TableColumnPlan,
+    columns: &[AutomaticColumn],
+    available: f32,
+) -> Vec<f32> {
+    let preferred = &plan.basis;
+    let total: f32 = preferred.iter().sum();
+    if available >= total {
+        // Written columns keep their width and the others share the rest,
+        // unless every column is written.
+        let all_written = columns.iter().all(|c| c.written.is_some());
+        let shares = |c: &AutomaticColumn| all_written || c.written.is_none();
+        let sharing: Vec<usize> = (0..columns.len())
+            .filter(|&j| shares(&columns[j]))
+            .collect();
+        let weight: f32 = sharing.iter().map(|&j| preferred[j]).sum();
+        let rest = available - (total - weight);
+        let mut widths = preferred.clone();
+        for &j in &sharing {
+            widths[j] = if weight > 0.0 {
+                rest * preferred[j] / weight
+            } else {
+                rest / sharing.len() as f32
+            };
+        }
+        return widths;
+    }
+
+    let narrowest = table_column_floor(tree, measure, viewport_width, plan);
+    let least: f32 = narrowest.iter().sum();
+    if available <= least {
+        return narrowest;
+    }
+    // The written columns reach their width first, then the others grow.
+    let first: Vec<f32> = (0..columns.len())
+        .map(|j| {
+            if columns[j].written.is_some() {
+                preferred[j]
+            } else {
+                narrowest[j]
+            }
+        })
+        .collect();
+    let middle: f32 = first.iter().sum();
+    let (from, to, from_total, to_total) = if available >= middle {
+        (&first, preferred, middle, total)
+    } else {
+        (&narrowest, &first, least, middle)
+    };
+    // `from_total <= available < to_total`, so the divisor is positive.
+    let share = (available - from_total) / (to_total - from_total);
+    from.iter()
+        .zip(to)
+        .map(|(&from, &to)| from + (to - from) * share)
+        .collect()
 }
 
 /// One column's shrink floor (#274 review round 4's P2): a cell's own
@@ -3386,8 +3560,14 @@ fn table_column_floor(
     viewport_width: f32,
     plan: &TableColumnPlan,
 ) -> Vec<f32> {
+    let rows = &plan.section_rows;
     (0..plan.max_cols)
-        .map(|j| column_content_floor(tree, measure, viewport_width, &plan.section_rows, j))
+        .map(|j| match &plan.automatic {
+            Some(columns) => {
+                automatic_narrowest(tree, measure, viewport_width, rows, j, columns[j])
+            }
+            None => column_content_floor(tree, measure, viewport_width, rows, j),
+        })
         .collect()
 }
 
@@ -3589,6 +3769,10 @@ fn resolve_table_column_widths(
     }
 
     let gaps_total = plan.col_gap * plan.max_cols.saturating_sub(1) as f32;
+    if let Some(columns) = &plan.automatic {
+        let available = (budget - gaps_total).max(0.0);
+        return automatic_widths(tree, measure, viewport_width, plan, columns, available);
+    }
     let free = budget - plan.basis.iter().sum::<f32>() - gaps_total;
 
     let floor = if free < 0.0 {
@@ -3708,8 +3892,6 @@ fn layout_table(
         avail_width,
         force_width,
     );
-    let inner_width = (box_width - pad_x * 2.0).max(0.0);
-
     let explicit = explicit_height_px(style);
     let definite_target = if force_height {
         avail_height
@@ -3723,6 +3905,19 @@ fn layout_table(
 
     let col_widths = resolve_table_column_widths(tree, measure, viewport_width, &plan, budget);
     let col_gap = plan.col_gap;
+
+    // A browser's table is wider than its box rather than narrower than its
+    // columns.
+    let mut box_width = box_width;
+    if plan.automatic.is_some() {
+        let needed = col_widths.iter().sum::<f32>()
+            + col_gap * col_widths.len().saturating_sub(1) as f32
+            + (pad_x + plan.sec_pad_x + plan.row_pad_x) * 2.0;
+        if needed > box_width + WIDTH_RECOVERY_EPSILON_PX {
+            box_width = needed;
+        }
+    }
+    let inner_width = (box_width - pad_x * 2.0).max(0.0);
 
     let mut children: Vec<(NodeId, Point, ComputedNode)> =
         Vec::with_capacity(plan.section_rows.len());

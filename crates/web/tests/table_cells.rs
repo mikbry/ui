@@ -358,7 +358,17 @@ fn table_column_pixel_widths_matches_the_rendered_colgroup() {
             .style()
             .get_property_value("width")
             .expect("get_property_value");
-        let expected_text = format!("{expected_width}px");
+        // As the browser stores it: it shortens a long fraction.
+        let stored = document().create_element("col").expect("create_element");
+        let stored = stored.dyn_into::<web_sys::HtmlElement>().expect("col");
+        stored
+            .style()
+            .set_property("width", &format!("{expected_width}px"))
+            .expect("set width");
+        let expected_text = stored
+            .style()
+            .get_property_value("width")
+            .expect("get_property_value");
         assert_eq!(
             rendered, expected_text,
             "<col> #{i}'s width must match table_column_pixel_widths's output exactly"
@@ -382,10 +392,19 @@ fn table_column_pixel_widths_matches_the_rendered_colgroup() {
 #[wasm_bindgen_test]
 fn rendered_cell_widths_match_f1_not_the_browsers_fixed_layout_redistribution() {
     let core = CoreMikui::new().child(
+        // `max-w-*` keeps these columns narrower than their container.
         Table::new().row(
             TableRow::new()
-                .cell(TableCell::new().class("w-10").child(Text::new("A")))
-                .cell(TableCell::new().class("w-20").child(Text::new("B"))),
+                .cell(
+                    TableCell::new()
+                        .class("w-10 max-w-10")
+                        .child(Text::new("A")),
+                )
+                .cell(
+                    TableCell::new()
+                        .class("w-20 max-w-20")
+                        .child(Text::new("B")),
+                ),
         ),
     );
     let (tree, _unused_registry) = core.into_parts();
@@ -457,6 +476,70 @@ fn rendered_cell_widths_match_f1_not_the_browsers_fixed_layout_redistribution() 
     }
 }
 
+/// Without `flex-1` or `max-w-*` the written columns share the width of the
+/// table, which fills its container.
+#[wasm_bindgen_test]
+async fn a_plain_table_fills_its_container_with_its_columns_in_proportion() {
+    let core = CoreMikui::new().child(
+        Table::new().row(
+            TableRow::new()
+                .cell(TableCell::new().class("w-10").child(Text::new("A")))
+                .cell(TableCell::new().class("w-20").child(Text::new("B"))),
+        ),
+    );
+    let (tree, _unused_registry) = core.into_parts();
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    inject_default_css(&doc);
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    // A 400px container, wider than the 120px the two columns write: they
+    // share it in proportion, once the resize pass has seen the container.
+    let container = doc.create_element("div").expect("create_element");
+    container
+        .dyn_ref::<web_sys::HtmlElement>()
+        .expect("div is an HtmlElement")
+        .style()
+        .set_property("width", "400px")
+        .expect("set width");
+    container.append_child(&wrapper).expect("append wrapper");
+    doc.body()
+        .expect("document body")
+        .append_child(&container)
+        .expect("append container");
+
+    let table_el = container
+        .query_selector("table")
+        .expect("query_selector")
+        .expect("Table must render a <table>")
+        .dyn_into::<web_sys::HtmlElement>()
+        .expect("table is an HtmlElement");
+    wait_until(
+        || (table_el.get_bounding_client_rect().width() - 400.0).abs() < 2.0,
+        "the <table> must fill its 400px container",
+    )
+    .await;
+
+    let cells = ["td:nth-of-type(1)", "td:nth-of-type(2)"];
+    for (selector, expected_width) in cells.iter().zip([400.0_f64 / 3.0, 800.0 / 3.0]) {
+        let cell = table_el
+            .query_selector(selector)
+            .expect("query_selector")
+            .unwrap_or_else(|| panic!("missing {selector}"))
+            .dyn_into::<web_sys::HtmlElement>()
+            .expect("cell is an HtmlElement");
+        let rendered = cell.get_bounding_client_rect().width();
+        assert!(
+            (rendered - expected_width).abs() < 2.0,
+            "{selector}'s rendered width must match F1's {expected_width}px \
+             (±2px for border-collapse rounding), got {rendered}px"
+        );
+    }
+}
+
 /// #274 review round 9: a `hidden` `TableCell` (no responsive breakpoint)
 /// used to still be emitted as an ordinary `<td>`, one column short of
 /// `table_column_pixel_widths`'s own F1-filtered plan — shifting every
@@ -472,7 +555,7 @@ fn rendered_cell_widths_match_f1_not_the_browsers_fixed_layout_redistribution() 
 fn a_hidden_cell_is_excluded_from_both_f1s_plan_and_the_rendered_column_count() {
     inject_default_css(&document());
     let core = CoreMikui::new().child(
-        Table::new().row(
+        Table::new().class("w-20").row(
             TableRow::new()
                 .cell(TableCell::new().class("hidden").child(Text::new("hidden")))
                 .cell(TableCell::new().class("w-20").child(Text::new("visible"))),
@@ -495,7 +578,7 @@ fn a_hidden_cell_is_excluded_from_both_f1s_plan_and_the_rendered_column_count() 
 
     let wrapper = render(
         CoreMikui::new().child(
-            Table::new().row(
+            Table::new().class("w-20").row(
                 TableRow::new()
                     .cell(TableCell::new().class("hidden").child(Text::new("hidden")))
                     .cell(TableCell::new().class("w-20").child(Text::new("visible"))),

@@ -47,6 +47,10 @@ pub(crate) const COLUMN_PX: f32 = 8.0;
 pub(crate) struct ConsoleMeasure;
 
 impl LeafMeasure for ConsoleMeasure {
+    fn is_character_grid(&self) -> bool {
+        true
+    }
+
     // `max_width_px` is always `None` on every call path `mikui-layout`
     // uses for column-width negotiation (`natural_width`/`min_content_
     // width`'s `Text` arms never ask this measurer to *wrap* — the

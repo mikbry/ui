@@ -73,6 +73,8 @@ mod image_width_tests;
 mod row_items_start_tests;
 #[cfg(test)]
 mod separator_tests;
+#[cfg(test)]
+mod table_columns_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1455,8 +1457,8 @@ mod tests {
         let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
         let table_rect = result.get(table).unwrap();
         assert!(
-            (table_rect.size.width - 100.0).abs() < 0.01,
-            "w-25 must still render the table itself at 100px, got {}",
+            (table_rect.size.width - 192.0).abs() < 0.01,
+            "a w-25 table whose columns cannot shrink is as wide as them, got {}",
             table_rect.size.width
         );
         for (name, id) in [("first", c0), ("second", c1)] {

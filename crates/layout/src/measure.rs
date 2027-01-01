@@ -344,4 +344,10 @@ pub trait LeafMeasure {
     fn table_cell_padding(&self) -> f32 {
         0.0
     }
+
+    /// Whether widths are whole characters. A `Table` then keeps each column
+    /// at its content instead of sharing its width out as a browser does.
+    fn is_character_grid(&self) -> bool {
+        false
+    }
 }
