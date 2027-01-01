@@ -52,6 +52,7 @@
 pub mod flex;
 pub mod geometry;
 pub mod measure;
+mod table_box;
 
 pub use flex::{
     compute_layout, compute_layout_with_viewport, compute_windowed_layout, end_padding_px,
@@ -1311,8 +1312,8 @@ mod tests {
         // 160px, not past it into the sibling's own box.
         let col1_x = result.get(r0c1_text).unwrap().origin.x;
         assert!(
-            (col1_x - 80.0).abs() < 0.01,
-            "column 1 must start at x=80 (column 0's own 80px width), got {col1_x}"
+            (col1_x - 88.0).abs() < 0.01,
+            "column 1's text must be at x=88 (column 0's 80px and 8px padding), got {col1_x}"
         );
         for id in [r0c0_text, r0c1_text, r1c0_text, r1c1_text] {
             let rect = result.get(id).unwrap();
@@ -1692,7 +1693,7 @@ mod tests {
         let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
         let b0_width = result.get(b0).unwrap().size.width;
         assert!(
-            (b0_width - 80.0).abs() < 0.01,
+            (b0_width - 96.0).abs() < 0.01,
             "the plain cell's unbreakable 80px word must not be forced \
              narrower just because another row's max-w-10 cell shares \
              its column, got {b0_width}"
@@ -1700,9 +1701,9 @@ mod tests {
         let a1_x = result.get(a1).unwrap().origin.x;
         let b1_x = result.get(b1).unwrap().origin.x;
         assert!(
-            (a1_x - 80.0).abs() < 0.01 && (b1_x - 80.0).abs() < 0.01,
-            "the second column must start at x=80 in both rows (the \
-             unbreakable word's own required width), not x=40, got \
+            (a1_x - 96.0).abs() < 0.01 && (b1_x - 96.0).abs() < 0.01,
+            "the second column must start at x=96 in both rows (the \
+             unbreakable word's width and padding), not x=40, got \
              a1_x={a1_x} b1_x={b1_x}"
         );
         let a0_width = result.get(a0).unwrap().size.width;

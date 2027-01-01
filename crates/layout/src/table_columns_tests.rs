@@ -1,13 +1,12 @@
-//! Our columns against the ones a browser's automatic table layout gave, read
-//! from `table-positions.json`.
+//! Our columns and rows against the ones a browser gave, read from
+//! `table-positions.json`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use mikui_runtime::view_geometry::InlinePadding;
 use mikui_runtime::{
-    AppTree, ButtonVariant, NodeId, ResolvedStyle, StyleClass, TableCellKind, TableSectionKind,
-    TextVariant,
+    AppTree, ButtonVariant, Direction, NodeId, ResolvedStyle, StyleClass, TableCellKind,
+    TableSectionKind, TextVariant,
 };
 use serde_json::Value;
 
@@ -16,10 +15,17 @@ use super::*;
 /// The data is rounded to 0.01 px, its widths and its results alike.
 const TOLERANCE: f32 = 0.05;
 
+/// The height of a line. The reference's 17 px glyph box starts 1 px below the
+/// top of it.
+const LINE: f32 = 20.0;
+const GLYPH_TOP: f32 = 1.0;
+
 /// Answers a text with the width given for it.
 #[derive(Default)]
 struct Exact {
     widths: HashMap<String, f32>,
+    /// The height of a text that wraps, once it is narrower than its line.
+    wrapped: HashMap<String, f32>,
     measured: RefCell<usize>,
 }
 
@@ -29,10 +35,14 @@ impl LeafMeasure for Exact {
         content: &str,
         _variant: TextVariant,
         _style: &ResolvedStyle,
-        _max_width_px: Option<f32>,
+        max_width_px: Option<f32>,
     ) -> Measured {
         *self.measured.borrow_mut() += 1;
-        Measured::new(self.widths[content], 17.0)
+        let width = self.widths[content];
+        match (max_width_px, self.wrapped.get(content)) {
+            (Some(max), Some(&height)) if max < width => Measured::new(max, height),
+            _ => Measured::new(width, LINE),
+        }
     }
 
     fn measure_button(
@@ -42,7 +52,18 @@ impl LeafMeasure for Exact {
         _style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
-        Measured::default()
+        Measured::new(32.0, 32.0)
+    }
+
+    fn measure_custom(
+        &self,
+        type_name: &str,
+        _props: &serde_json::Value,
+        _style: &ResolvedStyle,
+        _max_width_px: Option<f32>,
+    ) -> Measured {
+        assert_eq!(type_name, "checkbox");
+        Measured::new(16.0, 16.0)
     }
 
     fn measure_text_field(
@@ -118,6 +139,10 @@ struct Built {
     sections: Vec<NodeId>,
     /// Every row's cells, the head's first.
     rows: Vec<Vec<NodeId>>,
+    row_ids: Vec<NodeId>,
+    /// Each text and control with the area it was measured at.
+    texts: Vec<(NodeId, Area)>,
+    controls: Vec<(NodeId, Area)>,
 }
 
 fn build(case: &Value) -> Built {
@@ -139,6 +164,9 @@ fn build(case: &Value) -> Built {
     let table = tree.push_table_unchecked(tree.root(), class(""));
     let mut sections = Vec::new();
     let mut rows = Vec::new();
+    let mut row_ids = Vec::new();
+    let mut placed_texts = Vec::new();
+    let mut placed_controls = Vec::new();
     for (index, band) in bands.iter().enumerate() {
         // The foot is the last row of the one kind here that has it.
         let section = match index {
@@ -151,6 +179,7 @@ fn build(case: &Value) -> Built {
             sections.push(tree.push_table_section_unchecked(table, section, class("")));
         }
         let row = tree.push_table_row_unchecked(*sections.last().unwrap(), class(""));
+        row_ids.push(row);
         let mut row_cells = Vec::new();
         for (column, head) in heads.iter().enumerate() {
             let place = Area {
@@ -159,36 +188,37 @@ fn build(case: &Value) -> Built {
                 ..*band
             };
             let control = controls.iter().find(|c| place.holds(**c));
-            let mut names = String::from(if control.is_some() { "px-0" } else { "px-2" });
-            // `shrink-0` would hold a written width; a written head cell gets
-            // one unbreakable word instead.
             let written = if index == 0 {
                 width_class(kind, column)
             } else {
                 ""
             };
-            if !written.is_empty() {
-                names = format!("{names} {written}");
-            } else if kind != "wrap" {
-                names.push_str(" shrink-0");
-            }
+            let names = if kind == "wrap" && index > 0 {
+                "whitespace-normal"
+            } else {
+                written
+            };
             let cell_kind = if index == 0 {
                 TableCellKind::ColumnHeader
             } else {
                 TableCellKind::Data
             };
-            let cell = tree.push_table_cell_unchecked(row, cell_kind, class(&names));
-            if let Some(control) = control {
-                tree.set_presentation(cell, InlinePadding { start: 8, end: 0 });
-                assert_eq!(control.width, 16.0);
-                tree.push_view(cell, "w-4 h-4").unwrap();
+            let cell = tree.push_table_cell_unchecked(row, cell_kind, class(names));
+            if let Some(&control) = control {
+                let id = if control.width == 16.0 {
+                    tree.push_custom(cell, "checkbox", Value::Null, "").unwrap()
+                } else {
+                    tree.push_button(cell, "...", ButtonVariant::Ghost, "", None)
+                        .unwrap()
+                };
+                placed_controls.push((id, control));
             } else if let Some(i) = texts.iter().position(|t| place.holds(*t)) {
                 let widest = number(&case["widest"][i], "width");
                 let narrowest = number(&case["narrowest"][i], "width");
-                // Two words where `shrink-0` must keep them on one line, and in
-                // `wrap` where the data shows the cell breaks between them.
+                // Two words, which must stay on one line, and in `wrap` only
+                // where the data shows the cell breaks between them.
                 let (first, second) = (format!("a{i}"), format!("b{i}"));
-                let one_word = !written.is_empty() || (kind == "wrap" && narrowest == widest);
+                let one_word = kind == "wrap" && narrowest == widest;
                 let whole = if one_word {
                     first
                 } else {
@@ -203,7 +233,11 @@ fn build(case: &Value) -> Built {
                     whole
                 };
                 measure.widths.insert(whole.clone(), widest);
-                tree.push_text(cell, whole, TextVariant::Body, "").unwrap();
+                // The glyph boxes of wrapped lines are 3 px short of them.
+                let height = texts[i].height + LINE - 17.0;
+                measure.wrapped.insert(whole.clone(), height);
+                let id = tree.push_text(cell, whole, TextVariant::Body, "").unwrap();
+                placed_texts.push((id, texts[i]));
             }
             row_cells.push(cell);
         }
@@ -215,6 +249,9 @@ fn build(case: &Value) -> Built {
         table,
         sections,
         rows,
+        row_ids,
+        texts: placed_texts,
+        controls: placed_controls,
     }
 }
 
@@ -255,8 +292,73 @@ fn compare(case: &Value) -> (Vec<String>, f32) {
         }
     }
 
+    // Heights and positions down the page, from the table's top. The caption
+    // and a cell over several columns are not built here.
+    let rect = |id: NodeId| layout.get(id).expect("a rect");
+    let top = rect(built.table).origin.y;
+    let sections = areas(&case["sections"]);
+    let rows = areas(&case["rows"]);
+    let mut downward: Vec<(String, f32, f32)> = vec![(
+        "table height".into(),
+        rect(built.table).size.height,
+        sections.iter().map(|s| s.height).sum(),
+    )];
+    for (i, &section) in built.sections.iter().enumerate() {
+        downward.push((
+            format!("section {i} height"),
+            rect(section).size.height,
+            sections[i].height,
+        ));
+    }
+    assert_eq!(built.row_ids.len(), rows.len());
+    for (r, &row) in built.row_ids.iter().enumerate() {
+        downward.push((
+            format!("row {r} height"),
+            rect(row).size.height,
+            rows[r].height,
+        ));
+        for (c, &cell) in built.rows[r].iter().enumerate() {
+            downward.push((
+                format!("row {r} cell {c} height"),
+                rect(cell).size.height,
+                rows[r].height,
+            ));
+        }
+    }
+    assert_eq!(built.texts.len(), areas(&case["texts"]).len(), "every text");
+    assert_eq!(built.controls.len(), areas(&case["controls"]).len());
+    for (i, &(id, measured)) in built.texts.iter().enumerate() {
+        downward.push((
+            format!("text {i} y"),
+            rect(id).origin.y - top + GLYPH_TOP,
+            measured.y - table.y,
+        ));
+    }
+    for (i, &(id, measured)) in built.controls.iter().enumerate() {
+        downward.push((
+            format!("control {i} y"),
+            rect(id).origin.y - top,
+            measured.y - table.y,
+        ));
+    }
+
     let mut wrong = Vec::new();
     let mut largest = 0.0_f32;
+    let mut worst: HashMap<&str, f32> = HashMap::new();
+    for (name, ours, theirs) in &downward {
+        let off = (ours - theirs).abs();
+        let measure = if name.ends_with(" y") {
+            name.split(' ').next().unwrap_or_default()
+        } else {
+            "height"
+        };
+        let entry = worst.entry(measure).or_default();
+        *entry = entry.max(off);
+        if off > TOLERANCE {
+            wrong.push(format!("{name}: {ours}, measured {theirs}"));
+        }
+    }
+    println!("down the page: {worst:?}");
     for (name, ours, theirs) in got {
         let off = (ours - theirs).abs();
         largest = largest.max(off);
@@ -321,6 +423,11 @@ fn the_columns_of_wrap_are_the_measured_ones() {
     columns_of("wrap");
 }
 
+#[test]
+fn the_columns_of_actions_are_the_measured_ones() {
+    columns_of("actions");
+}
+
 /// How often one pass over the columns measures a text: every cell holds one
 /// text of two words, 40 px wide, each word 15 px.
 fn measured(head_class: &str, cell_class: &str, offered: f32) -> usize {
@@ -347,15 +454,209 @@ fn measured(head_class: &str, cell_class: &str, offered: f32) -> usize {
 
 #[test]
 fn the_columns_measure_each_text_once_where_they_fit() {
-    // Nine cells: once each, and their two words once more where they do not
-    // fit. A cell that does not wrap is not measured for its words at all.
-    // Columns at their content gave, for these six: 9, 27, 9, 18, 6 and 24.
+    // Nine cells: once each, and once more for the narrowest where they do not
+    // fit: the whole line, or the two words of a text that wraps.
     assert_eq!(measured("", "", 600.0), 9);
-    assert_eq!(measured("", "", 100.0), 27);
+    assert_eq!(measured("", "", 100.0), 18);
+    let wraps = "whitespace-normal";
+    assert_eq!(measured(wraps, wraps, 600.0), 9);
+    assert_eq!(measured(wraps, wraps, 100.0), 27);
     assert_eq!(measured("shrink-0", "shrink-0", 600.0), 9);
     assert_eq!(measured("shrink-0", "shrink-0", 100.0), 9);
     // A cell with a written width is measured once too, where it was not
     // before: its column is never narrower than its text.
     assert_eq!(measured("w-25", "", 600.0), 9);
-    assert_eq!(measured("w-25", "", 100.0), 27);
+    assert_eq!(measured("w-25", "", 100.0), 18);
+}
+
+fn class(names: &str) -> StyleClass {
+    StyleClass::from_str(names.to_string())
+}
+
+/// A body-only table of one row, and its cells, each holding a text of one
+/// word 30 px wide.
+fn one_row(cells: &[&str]) -> (AppTree, Exact, Vec<NodeId>, Vec<NodeId>) {
+    let mut tree = AppTree::new();
+    let mut measure = Exact::default();
+    measure.widths.insert("word".into(), 30.0);
+    let table = tree.push_table_unchecked(tree.root(), class(""));
+    let body = tree.push_table_section_unchecked(table, TableSectionKind::Body, class(""));
+    let row = tree.push_table_row_unchecked(body, class(""));
+    let mut ids = Vec::new();
+    let mut texts = Vec::new();
+    for names in cells {
+        let cell = tree.push_table_cell_unchecked(row, TableCellKind::Data, class(names));
+        texts.push(tree.push_text(cell, "word", TextVariant::Body, "").unwrap());
+        ids.push(cell);
+    }
+    (tree, measure, ids, texts)
+}
+
+/// Where each text starts inside its cell, and the cell's size.
+fn placed(cells: &[&str]) -> Vec<(f32, f32, f32, f32)> {
+    let (tree, measure, ids, texts) = one_row(cells);
+    let layout = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+    ids.into_iter()
+        .zip(texts)
+        .map(|(cell, text)| {
+            let cell = layout.get(cell).expect("a cell");
+            let text = layout.get(text).expect("a text");
+            (
+                text.origin.x - cell.origin.x,
+                text.origin.y - cell.origin.y,
+                cell.size.width,
+                cell.size.height,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_first_body_row_with_no_header_has_no_line_above_it() {
+    let (_, y, _, height) = placed(&[""])[0];
+    assert_eq!((y, height), (8.0, 36.0));
+}
+
+#[test]
+fn a_class_wins_over_the_default_padding_for_the_sides_it_names() {
+    let found = placed(&[
+        "p-0 w-20",
+        "pt-4 w-20",
+        "px-4 w-20",
+        "py-0 w-20",
+        "p-2 w-20",
+    ]);
+    let starts: Vec<(f32, f32)> = found.iter().map(|&(x, y, ..)| (x, y)).collect();
+    // The row is as high as the `pt-4` cell, 16 + 20 + 8, and the others are
+    // in its middle.
+    assert_eq!(
+        starts,
+        [
+            (0.0, 12.0),
+            (8.0, 16.0),
+            (16.0, 12.0),
+            (8.0, 12.0),
+            (8.0, 12.0)
+        ]
+    );
+    assert!(found.iter().all(|&(.., height)| height == 44.0));
+}
+
+#[test]
+fn a_cell_with_the_padding_of_padded_is_not_padded_twice() {
+    assert_eq!(placed(&["p-2"]), placed(&[""]));
+}
+
+#[test]
+fn a_checkbox_cell_has_no_padding_at_its_inline_end() {
+    for direction in [Direction::Ltr, Direction::Rtl] {
+        let mut tree = AppTree::new();
+        let scope = tree.push_view(tree.root(), "").unwrap();
+        assert!(tree.set_direction(scope, Some(direction)) || direction == Direction::Ltr);
+        let table = tree.push_table_unchecked(scope, class(""));
+        let body = tree.push_table_section_unchecked(table, TableSectionKind::Body, class(""));
+        let row = tree.push_table_row_unchecked(body, class(""));
+        let cell = tree.push_table_cell_unchecked(row, TableCellKind::Data, class("w-6"));
+        let inside = tree.push_view(cell, "flex").unwrap();
+        let checkbox = tree
+            .push_custom(inside, "checkbox", Value::Null, "")
+            .unwrap();
+        tree.push_table_cell_unchecked(row, TableCellKind::Data, class(""));
+
+        let layout = compute_layout(&tree, Size::new(600.0, 600.0), &Exact::default());
+        let cell = layout.get(cell).expect("a cell");
+        let checkbox = layout.get(checkbox).expect("a checkbox");
+        // 8 px at the start and none at the end, around 16 px.
+        let left = if direction == Direction::Rtl {
+            0.0
+        } else {
+            8.0
+        };
+        assert_eq!(cell.size.width, 24.0);
+        assert_eq!(checkbox.origin.x - cell.origin.x, left, "{direction:?}");
+    }
+}
+
+/// The height of a text in a cell of a table, inside a `w-10` View, whose line
+/// is 80 px and whose two words wrap to two lines.
+fn narrow_text_height(table_class: &str, cell_class: &str, view_class: &str) -> f32 {
+    let mut tree = AppTree::new();
+    let mut measure = Exact::default();
+    measure.widths.insert("one two".into(), 80.0);
+    measure.widths.insert("one".into(), 30.0);
+    measure.widths.insert("two".into(), 30.0);
+    measure.wrapped.insert("one two".into(), 2.0 * LINE);
+    let table = tree.push_table_unchecked(tree.root(), class(table_class));
+    let body = tree.push_table_section_unchecked(table, TableSectionKind::Body, class(""));
+    let row = tree.push_table_row_unchecked(body, class(""));
+    let cell = tree.push_table_cell_unchecked(row, TableCellKind::Data, class(cell_class));
+    let view = tree.push_view(cell, view_class).unwrap();
+    let text = tree
+        .push_text(view, "one two", TextVariant::Body, "")
+        .unwrap();
+    let layout = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+    let height = layout.get(text).expect("a text").size.height;
+    if height == LINE {
+        let offered = layout.text_content_width_px(text).expect("a width");
+        assert!(offered >= 80.0, "the painter would wrap at {offered}");
+    }
+    height
+}
+
+#[test]
+fn the_nearest_whitespace_class_decides_whether_a_text_wraps() {
+    let narrow = "w-10";
+    assert_eq!(narrow_text_height("", "", narrow), LINE);
+    assert_eq!(narrow_text_height("whitespace-normal", "", narrow), LINE);
+    assert_eq!(
+        narrow_text_height("", "whitespace-normal", narrow),
+        2.0 * LINE
+    );
+    let inside = "w-10 whitespace-nowrap";
+    assert_eq!(narrow_text_height("", "whitespace-normal", inside), LINE);
+    let inside = "w-10 whitespace-normal";
+    assert_eq!(narrow_text_height("", "", inside), 2.0 * LINE);
+    // A `flex-1` or `max-w-*` cell leaves its table wrapping.
+    for cell in ["flex-1", "max-w-40"] {
+        assert_eq!(narrow_text_height("", cell, narrow), 2.0 * LINE);
+        let nowrap = format!("{cell} whitespace-nowrap");
+        assert_eq!(narrow_text_height("", &nowrap, narrow), LINE);
+        assert_eq!(narrow_text_height("whitespace-nowrap", cell, narrow), LINE);
+    }
+}
+
+#[test]
+fn a_cell_that_arranges_itself_is_not_centred() {
+    let mut tree = AppTree::new();
+    let table = tree.push_table_unchecked(tree.root(), class(""));
+    let body = tree.push_table_section_unchecked(table, TableSectionKind::Body, class(""));
+    let row = tree.push_table_row_unchecked(body, class(""));
+    let tall = tree.push_table_cell_unchecked(row, TableCellKind::Data, class(""));
+    tree.push_view(tall, "h-20").unwrap();
+    // The top of each cell's 16 px child, inside a row of 8 + 80 + 8.
+    let cases = [
+        ("", "h-4", 40.0),
+        ("flex flex-col", "h-4", 8.0),
+        ("justify-center", "h-4", 40.0),
+        ("justify-between", "h-4", 8.0),
+        ("", "h-4 mt-auto", 72.0),
+    ];
+    let children: Vec<(NodeId, NodeId)> = cases
+        .iter()
+        .map(|&(cell_class, child_class, _)| {
+            let cell = tree.push_table_cell_unchecked(row, TableCellKind::Data, class(cell_class));
+            (cell, tree.push_view(cell, child_class).unwrap())
+        })
+        .collect();
+    let layout = compute_layout(&tree, Size::new(600.0, 600.0), &Exact::default());
+    for ((cell, child), (cell_class, child_class, top)) in children.into_iter().zip(cases) {
+        let cell = layout.get(cell).expect("a cell");
+        let child = layout.get(child).expect("a child");
+        assert_eq!(cell.size.height, 96.0);
+        assert_eq!(
+            child.origin.y - cell.origin.y,
+            top,
+            "{cell_class:?} {child_class:?}"
+        );
+    }
 }

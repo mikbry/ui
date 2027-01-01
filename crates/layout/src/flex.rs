@@ -125,6 +125,7 @@ use mikui_runtime::{AppTree, ImageProps, Node, NodeId, NodeKind, ResolvedStyle};
 
 use crate::geometry::{Insets, Point, Rect, Size};
 use crate::measure::LeafMeasure;
+use crate::table_box::{self, CellPadding, PassGuard};
 
 /// Tailwind's spacing scale: 1 unit = 0.25rem = 4px at the standard 16px
 /// root font size. Every numeric `ResolvedStyle` field (padding, margin,
@@ -780,6 +781,7 @@ pub fn measure_fixed_width(
     viewport_width: f32,
     root: NodeId,
 ) -> f32 {
+    let _pass = PassGuard::new();
     natural_width(tree, measure, viewport_width, root)
 }
 
@@ -792,6 +794,7 @@ pub fn measure_fixed_height(
     root: NodeId,
     width: f32,
 ) -> f32 {
+    let _pass = PassGuard::new();
     layout_subtree_inner(
         tree,
         measure,
@@ -885,6 +888,7 @@ fn layout_tree(
     measure: &dyn LeafMeasure,
     overlay: Option<(NodeId, Rect)>,
 ) -> Result<LayoutResult, mikui_runtime::ClassParseError> {
+    let _pass = PassGuard::new();
     let root_id = source.tree().root();
     let viewport_width = viewport_width.max(0.0);
     let mut computed = layout_subtree(
@@ -1210,23 +1214,7 @@ fn intrinsic_horizontal_padding_px(
     custom_insets: Option<Insets>,
     viewport_width: f32,
 ) -> f32 {
-    let (start, end) = if let Some(edges) =
-        tree.presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id)
-    {
-        (edges.start as f32, edges.end as f32)
-    } else {
-        let geometry = view_geometry::for_node(tree, node.id);
-        let padding = match geometry.padding_inline.or(geometry.padding) {
-            Some(px) => px as f32,
-            None if matches!(node.kind, NodeKind::TableCell(_))
-                && style.padding_x.or(style.padding).is_none() =>
-            {
-                measure.table_cell_padding()
-            }
-            None => padding_x_px(style),
-        };
-        (padding, padding)
-    };
+    let (start, end) = inline_padding(tree, node, style);
     let border = scroll_area_inset_px(tree, node, measure);
     let insets = custom_insets.unwrap_or_default();
     let extra = tree
@@ -2000,6 +1988,12 @@ fn min_content_width(
         // padding on top, same as a container's min-content floor does.
         NodeKind::Text(t) => {
             let pad_x = padding_x_px(&node.resolved);
+            if table_box::unwrapped(tree, id) {
+                return measure_node_text(tree, id, measure, t, &node.resolved, None)
+                    .size
+                    .width
+                    + pad_x * 2.0;
+            }
             if let Some(text) = tree.rich_text(id) {
                 return measure.min_content_rich_text_width(text, t.variant, &node.resolved)
                     + pad_x * 2.0;
@@ -2310,7 +2304,23 @@ fn layout_subtree_inner(
                 (square_side(tree, node, viewport_width).unwrap_or(avail_width) - pad_x * 2.0
                     + WIDTH_RECOVERY_EPSILON_PX)
                     .max(0.0);
-            let m = measure_node_text(tree, id, measure, t, style, Some(inner_avail_width));
+            let one_line = table_box::unwrapped(tree, id);
+            let wrap_at = (!one_line).then_some(inner_avail_width);
+            let mut m = measure_node_text(tree, id, measure, t, style, wrap_at);
+            // Never narrower than the line, so that the painter does not wrap it.
+            let inner_avail_width = if one_line {
+                let line = m.size.width + WIDTH_RECOVERY_EPSILON_PX;
+                let width = if inner_avail_width.is_finite() {
+                    inner_avail_width.max(line)
+                } else {
+                    line
+                };
+                // A box spans what it is offered, as a wrapped one does.
+                m.size.width = m.size.width.max(width - WIDTH_RECOVERY_EPSILON_PX);
+                width
+            } else {
+                inner_avail_width
+            };
             let height = if matches!(
                 node.class.conversation(),
                 Some(Slot::AttachmentTitle | Slot::AttachmentDescription)
@@ -2334,8 +2344,10 @@ fn layout_subtree_inner(
                 }
             }
             let mut computed = ComputedNode::text_leaf(size, inner_avail_width);
-            computed.text_wrap_width =
-                measure.balanced_wrap_width(tree, id, t, style, inner_avail_width);
+            if !one_line {
+                computed.text_wrap_width =
+                    measure.balanced_wrap_width(tree, id, t, style, inner_avail_width);
+            }
             computed
         }
         NodeKind::Button(b) => {
@@ -2602,33 +2614,63 @@ fn own_padding(
     limit: f32,
 ) -> OwnPadding {
     let geometry = view_geometry::for_node(tree, node.id);
-    let inline = (geometry
-        .padding_inline
-        .or(geometry.padding)
-        .map_or_else(|| padding_x_px(style), |px| px as f32)
-        + border)
-        .min(limit);
-    let block = |explicit: Option<u32>| {
+    let cell = cell_default(tree, node);
+    let (start, end) = inline_padding(tree, node, style);
+    let (start, end) = if tree
+        .presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id)
+        .is_some()
+    {
+        (start + border, end + border)
+    } else {
+        ((start + border).min(limit), (end + border).min(limit))
+    };
+    let block = |explicit: Option<u32>, default: f32| {
         explicit.map_or_else(
             || {
-                geometry
-                    .padding
-                    .map_or_else(|| padding_y_px(style), |px| px as f32)
+                geometry.padding.map_or_else(
+                    || {
+                        style
+                            .padding_y
+                            .or(style.padding)
+                            .map_or(default, |value| value as f32 * TAILWIND_UNIT_PX)
+                    },
+                    |px| px as f32,
+                )
             },
             |value| value as f32 * TAILWIND_UNIT_PX,
         ) + border
     };
-    let (start, end) = tree
-        .presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id)
-        .map_or((inline, inline), |edges| {
-            (edges.start as f32 + border, edges.end as f32 + border)
-        });
     OwnPadding {
         start,
         end,
-        top: block(style.padding_top),
-        bottom: block(style.padding_bottom),
+        top: block(style.padding_top, cell.top),
+        bottom: block(style.padding_bottom, cell.bottom),
     }
+}
+
+/// A Table cell's default padding; nothing for any other node.
+fn cell_default(tree: &AppTree, node: &Node) -> CellPadding {
+    if !matches!(node.kind, NodeKind::TableCell(_)) {
+        return CellPadding::default();
+    }
+    table_box::default_padding(tree, node.id).unwrap_or_default()
+}
+
+/// A node's own inline-start and inline-end padding.
+fn inline_padding(tree: &AppTree, node: &Node, style: &ResolvedStyle) -> (f32, f32) {
+    if let Some(edges) = tree.presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id) {
+        return (edges.start as f32, edges.end as f32);
+    }
+    let geometry = view_geometry::for_node(tree, node.id);
+    if let Some(px) = geometry.padding_inline.or(geometry.padding) {
+        return (px as f32, px as f32);
+    }
+    if let Some(value) = style.padding_x.or(style.padding) {
+        let px = value as f32 * TAILWIND_UNIT_PX;
+        return (px, px);
+    }
+    let cell = cell_default(tree, node);
+    (cell.start, cell.end)
 }
 
 /// The inline-end and bottom padding of a node, without its border. A scroll
@@ -3303,10 +3345,20 @@ fn table_column_plan(
         .fold(0.0_f32, f32::max);
 
     let follows_browser = !measure.is_character_grid()
-        && all_rows.iter().flat_map(|r| &r.cells).all(|&cell_id| {
-            let style = &tree.get(cell_id).expect("cell must exist").resolved;
-            !style.flex_grow && max_width_px(style).is_none()
-        });
+        && all_rows
+            .iter()
+            .flat_map(|r| &r.cells)
+            .all(|&cell| leaves_width_to_the_table(tree, cell));
+    for &(section, ref rows) in &section_rows {
+        for row in rows {
+            // A cell's own default beats a `whitespace-normal` above it.
+            let nowrap = follows_browser
+                || inherited_nowrap(tree, viewport_width, [row.id, section, node.id]) == Some(true);
+            for &cell in &row.cells {
+                table_box::note_cell(tree, measure, viewport_width, cell, nowrap);
+            }
+        }
+    }
     if follows_browser {
         let (basis, columns) =
             automatic_columns(tree, measure, viewport_width, &section_rows, max_cols);
@@ -3389,6 +3441,21 @@ fn table_column_plan(
         ceiling,
         automatic: None,
     }
+}
+
+fn leaves_width_to_the_table(tree: &AppTree, cell: NodeId) -> bool {
+    let style = &tree.get(cell).expect("cell must exist").resolved;
+    !style.flex_grow && max_width_px(style).is_none()
+}
+
+/// The nearest `whitespace-*` among `above`, from the row up.
+fn inherited_nowrap(tree: &AppTree, viewport_width: f32, above: [NodeId; 3]) -> Option<bool> {
+    above.into_iter().find_map(|id| {
+        tree.get(id)?
+            .resolved
+            .at_viewport(viewport_width)
+            .whitespace_nowrap
+    })
 }
 
 /// Every column's preferred width, and what [`automatic_widths`] needs.
@@ -3659,6 +3726,7 @@ pub fn table_column_widths(
     table_id: NodeId,
     available_width: f32,
 ) -> Vec<f32> {
+    let _pass = PassGuard::new();
     let Some(node) = tree.get(table_id) else {
         return Vec::new();
     };
@@ -3680,11 +3748,13 @@ pub fn table_cell_layout(
     cell_id: NodeId,
     column_width: f32,
 ) -> LayoutResult {
+    let _pass = PassGuard::new();
     let mut result = LayoutResult::default();
     if matches!(
         tree.get(cell_id).map(|n| &n.kind),
         Some(NodeKind::TableCell(_))
     ) {
+        note_lone_cell(tree, measure, viewport_width, cell_id);
         let cell =
             layout_subtree_forced_width(tree, measure, viewport_width, cell_id, column_width, None);
         flatten(
@@ -3697,6 +3767,29 @@ pub fn table_cell_layout(
         );
     }
     result
+}
+
+/// [`table_box::note_cell`] for a cell laid out without its table's plan.
+fn note_lone_cell(tree: &AppTree, measure: &dyn LeafMeasure, viewport_width: f32, cell: NodeId) {
+    if measure.is_character_grid() {
+        return;
+    }
+    let parent = |id: NodeId| tree.get(id).and_then(|node| node.parent);
+    let above = parent(cell).and_then(|row| {
+        let section = parent(row)?;
+        Some([row, section, parent(section)?])
+    });
+    let follows_browser = above.is_none_or(|[_, _, table]| {
+        let children = |id: NodeId| tree.get(id).map_or(&[][..], |node| &node.children[..]);
+        children(table)
+            .iter()
+            .flat_map(|&section| children(section))
+            .flat_map(|&row| children(row))
+            .all(|&cell| leaves_width_to_the_table(tree, cell))
+    });
+    let nowrap = follows_browser
+        || above.and_then(|above| inherited_nowrap(tree, viewport_width, above)) == Some(true);
+    table_box::note_cell(tree, measure, viewport_width, cell, nowrap);
 }
 
 /// Resolves the `Table` at `table_id`'s own outer box width — the step
@@ -3729,6 +3822,7 @@ pub fn table_outer_width(
     table_id: NodeId,
     offered: Option<f32>,
 ) -> f32 {
+    let _pass = PassGuard::new();
     let Some(node) = tree.get(table_id) else {
         return 0.0;
     };
@@ -3923,6 +4017,19 @@ fn layout_table(
         Vec::with_capacity(plan.section_rows.len());
     let mut cursor_y = pad_y;
     let section_gap = gap_px(style, Direction::Column);
+    // A character grid has no lines, no least height and no middle.
+    let grid = measure.is_character_grid();
+    let row_counts: Vec<(NodeId, usize)> = plan
+        .section_rows
+        .iter()
+        .map(|(id, rows)| (*id, rows.len()))
+        .collect();
+    let mut lines = if grid {
+        Vec::new()
+    } else {
+        table_box::line_shares(tree, &row_counts)
+    }
+    .into_iter();
     for (idx, (sec_id, rows)) in plan.section_rows.into_iter().enumerate() {
         if idx > 0 && section_gap > 0.0 {
             cursor_y += section_gap;
@@ -3947,6 +4054,7 @@ fn layout_table(
             // see the `budget` comment above for why the two must agree.
             let mut cursor_x = plan.row_pad_x;
             let mut row_content_height = 0.0_f32;
+            let (line_above, line_below) = lines.next().unwrap_or_default();
             for (j, &cell_id) in row.cells.iter().enumerate() {
                 // #274 review round 4's P2: the gap used *here* must be
                 // the same shared `col_gap` the budget above negotiated
@@ -3960,7 +4068,11 @@ fn layout_table(
                 let w = col_widths.get(j).copied().unwrap_or(0.0);
                 let computed =
                     layout_subtree_forced_width(tree, measure, viewport_width, cell_id, w, None);
-                row_content_height = row_content_height.max(computed.size.height);
+                let mut height = computed.size.height + line_above + line_below;
+                if !grid {
+                    height = height.max(table_box::least_height(tree, cell_id));
+                }
+                row_content_height = row_content_height.max(height);
                 cell_children.push((cell_id, Point::new(cursor_x, row_pad_y), computed));
                 cursor_x += w;
             }
@@ -3977,6 +4089,20 @@ fn layout_table(
             // height instead of the full 64px the class asked for.
             let row_height =
                 explicit_height_px(row_style).unwrap_or(row_content_height + row_pad_y * 2.0);
+            if !grid {
+                let height = (row_height - row_pad_y * 2.0).max(0.0);
+                for (cell_id, _, computed) in &mut cell_children {
+                    stretch_cell(
+                        tree,
+                        measure,
+                        viewport_width,
+                        *cell_id,
+                        computed,
+                        height,
+                        (line_above, line_below),
+                    );
+                }
+            }
             row_children.push((
                 row.id,
                 Point::new(0.0, row_cursor_y),
@@ -4029,6 +4155,65 @@ fn layout_table(
         text_wrap_width: None,
         custom_content_offset: None,
     }
+}
+
+/// Make a cell as high as its row and stand its content in the middle, inside
+/// its padding and its share of the lines.
+fn stretch_cell(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    id: NodeId,
+    cell: &mut ComputedNode,
+    height: f32,
+    (line_above, line_below): (f32, f32),
+) {
+    let Some(node) = tree.get(id) else {
+        return;
+    };
+    let style = node.resolved.at_viewport(viewport_width);
+    let inner = (height - line_above - line_below).max(0.0);
+    let taller = inner > cell.size.height;
+    let fills = table_box::fills_own_height(&style)
+        || node.children.iter().any(|&child| {
+            is_full_height(tree, viewport_width, child)
+                || view_geometry::for_node(tree, child).fill
+                || tree.get(child).is_some_and(|child| {
+                    child.resolved.flex_grow
+                        || child.resolved.mt_auto
+                        || class_has_token(child, "h-full")
+                })
+        });
+    if fills && taller {
+        *cell = layout_subtree_inner(
+            tree,
+            measure,
+            viewport_width,
+            id,
+            cell.size.width,
+            Some(inner),
+            true,
+            true,
+        );
+    }
+    // A `flex-col` cell is a flex box, whose content starts at its top.
+    let centred = !fills && !style.flex_column;
+    let mut shift = line_above;
+    if centred {
+        let bottom = cell
+            .children
+            .iter()
+            .map(|(_, at, child)| at.y + child.size.height)
+            .reduce(f32::max);
+        if let Some(bottom) = bottom {
+            let padding = own_padding(tree, node, &style, 0.0, f32::INFINITY);
+            shift += ((inner - padding.bottom - bottom) / 2.0).max(0.0);
+        }
+    }
+    for (_, at, _) in &mut cell.children {
+        at.y += shift;
+    }
+    cell.size.height = height;
 }
 
 /// One visible child's precomputed box-model inputs, shared by the row and

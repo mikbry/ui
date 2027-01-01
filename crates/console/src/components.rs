@@ -7196,6 +7196,55 @@ mod tests {
     }
 
     #[test]
+    fn a_table_with_a_header_a_footer_and_a_long_text_prints_the_same_lines() {
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let row = |cells: [&str; 2]| {
+            cells.iter().fold(CoreTableRow::new(), |row, text| {
+                row.cell(TableCell::new().child(Text::new(*text)))
+            })
+        };
+        let app = Mikui::new().child(
+            Table::new()
+                .header(row(["Name", "Note"]))
+                .row(row([
+                    "Ada",
+                    "wrote the first program for an engine that was never built",
+                ]))
+                .footer_row(row(["Total", "1"])),
+        );
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            40,
+        );
+        let lines: Vec<String> = layout
+            .iter()
+            .map(|line| match line {
+                Line::TableHeaderRow(s) => format!("header {s}"),
+                Line::TableRow(s) => format!("row    {s}"),
+                Line::TableRule(s) => format!("rule   {s}"),
+                Line::TableFooterRow(s) => format!("footer {s}"),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "header Name  │ Note                            ",
+                "rule   ────────────────────────────────────────",
+                "row    Ada   │ wrote the first program for an …",
+                "footer Total │ 1                               ",
+                "Spacer",
+            ]
+        );
+    }
+
+    #[test]
     fn console_table_column_widths_agree_with_compute_layouts_own_cell_widths() {
         // #274 review round 8: the acceptance criterion's own wording —
         // "so Web, Console and WGPU agree" — checked end to end through

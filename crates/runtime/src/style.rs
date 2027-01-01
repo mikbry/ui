@@ -442,6 +442,9 @@ pub struct ResolvedStyle {
     pub font_semibold: bool,
     pub font_bold: bool,
     pub text_center: bool,
+    /// `whitespace-nowrap` (`true`) or `whitespace-normal`; unset inherits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whitespace_nowrap: Option<bool>,
     pub tracking_tight: bool,
     /// `text-[0.8rem]`: 12.8 px text. It has no line height of its own, so
     /// it keeps the ratio around it: `text_size` and `leading` still inherit.
@@ -771,6 +774,8 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "font-semibold" => out.font_semibold = true,
         "font-bold" => out.font_bold = true,
         "text-center" => out.text_center = true,
+        "whitespace-nowrap" => out.whitespace_nowrap = Some(true),
+        "whitespace-normal" => out.whitespace_nowrap = Some(false),
         "tracking-tight" => out.tracking_tight = true,
         "leading-none" => set_leading(out, Leading::None),
         "leading-tight" => set_leading(out, Leading::Tight),

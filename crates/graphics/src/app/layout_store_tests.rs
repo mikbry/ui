@@ -128,8 +128,8 @@ fn ten_cells_of_new_values_lay_out_ten_texts() {
     });
     println!("10 changed cells: {layouts} layouts of {texts} texts");
     assert_eq!(texts, 10);
-    // Unbounded and at the column's width to measure, and once to draw.
-    assert_eq!(layouts, 30);
+    // Unbounded to measure, as a cell's text does not wrap, and once to draw.
+    assert_eq!(layouts, 20);
 }
 
 #[test]
