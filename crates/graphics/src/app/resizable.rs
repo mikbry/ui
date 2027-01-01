@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use crate::platform::{
     DeviceId, ElementState, Key, ModifiersState, MouseButton, NamedKey, PhysicalKey,
-    PhysicalPosition, TouchPhase,
+    PhysicalPosition, Touch, TouchPhase,
 };
 use mikui_core::headless::Resizable;
 use mikui_runtime::NodeId;
@@ -221,6 +221,21 @@ impl WgpuApp {
         self.request_redraw();
     }
 
+    #[cfg(native_shell)]
+    pub(super) fn route_resizable_touch(&mut self, touch: &Touch) -> bool {
+        let pointer = ResizePointer::Touch(touch.device_id, touch.id);
+        let cursor = self.resizable_point(touch.location);
+        match touch.phase {
+            TouchPhase::Started => self.begin_resizable_drag(pointer, cursor),
+            TouchPhase::Moved => self.move_resizable_drag(pointer, cursor),
+            TouchPhase::Ended => {
+                self.move_resizable_drag(pointer, cursor);
+                self.end_resizable_drag(pointer, false)
+            }
+            TouchPhase::Cancelled => self.end_resizable_drag(pointer, true),
+        }
+    }
+
     #[cfg(winit_shell)]
     pub(super) fn route_resizable(&mut self, event: &WindowEvent) -> bool {
         match event {
@@ -258,19 +273,7 @@ impl WgpuApp {
                             .is_some_and(|cursor| self.begin_resizable_drag(pointer, cursor)))
             }
             WindowEvent::MouseInput { .. } if self.resizable_input.press.is_some() => true,
-            WindowEvent::Touch(touch) => {
-                let pointer = ResizePointer::Touch(touch.device_id, touch.id);
-                let cursor = self.resizable_point(touch.location);
-                match touch.phase {
-                    TouchPhase::Started => self.begin_resizable_drag(pointer, cursor),
-                    TouchPhase::Moved => self.move_resizable_drag(pointer, cursor),
-                    TouchPhase::Ended => {
-                        self.move_resizable_drag(pointer, cursor);
-                        self.end_resizable_drag(pointer, false)
-                    }
-                    TouchPhase::Cancelled => self.end_resizable_drag(pointer, true),
-                }
-            }
+            WindowEvent::Touch(touch) => self.route_resizable_touch(touch),
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,

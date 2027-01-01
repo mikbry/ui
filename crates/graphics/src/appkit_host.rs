@@ -428,16 +428,7 @@ impl<'a> AppKitHost<'a> {
         }
         let mut outcome = Ok(RenderOutcome::Skipped);
         let (frame, changed) = build(self, hooks, &mut |app| {
-            #[cfg(feature = "slug")]
-            {
-                renderer.set_slug_font(app.slug_font_id());
-                renderer.set_slug_font_bold(app.slug_font_id_bold());
-                renderer.set_slug_font_medium(app.slug_font_id_medium());
-            }
-            let _text = app.text_draw_scope();
-            renderer.set_clear_color(app.clear_color_for_theme(renderer.is_transparent()));
-            outcome = renderer.render(app.scene(), app.text_system().as_ref());
-            app.note_renderer(&renderer, true);
+            outcome = app.render_with(&mut renderer);
             matches!(outcome, Ok(RenderOutcome::Drawn))
         });
         let renderer = self.renderer.insert(renderer);
