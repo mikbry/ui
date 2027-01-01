@@ -82,6 +82,7 @@ pub mod measured {
         pub mod select_trigger;
         pub mod skeleton;
         pub mod slider;
+        pub mod spinner;
         pub mod switch;
         pub mod tabs;
         pub mod tabs_icon;

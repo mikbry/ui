@@ -137,3 +137,66 @@ fn arc(scene: &mut Scene, center: Point, unit: f32, color: Color) {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::Primitive;
+
+    /// Where the drawn arc starts and ends from its center, y down, and its
+    /// stroke width, at one pixel for each unit of the glyph.
+    fn drawn() -> ([f32; 2], [f32; 2], f32) {
+        let mut scene = Scene {
+            viewport: Size::new(24.0, 24.0),
+            primitives: Vec::new(),
+        };
+        let ink = Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        };
+        arc(&mut scene, Point::new(0.0, 0.0), 1.0, ink);
+        #[cfg(feature = "slug")]
+        {
+            use mikui_vector2d_wgpu::PathCommand;
+            let [Primitive::VectorPath(placed)] = &scene.primitives[..] else {
+                panic!("one path");
+            };
+            let commands = &placed.path.commands;
+            let (Some(PathCommand::MoveTo(start)), Some(PathCommand::QuadTo { to, .. })) =
+                (commands.first(), commands.last())
+            else {
+                panic!("an open arc");
+            };
+            // The path's y points up.
+            let width = placed.stroke.as_ref().expect("a stroke").width_px;
+            ([start.x, -start.y], [to.x, -to.y], width)
+        }
+        #[cfg(not(feature = "slug"))]
+        {
+            let (Some(Primitive::Quad(start)), Some(Primitive::Quad(end))) =
+                (scene.primitives.first(), scene.primitives.last())
+            else {
+                panic!("round samples");
+            };
+            let [start_at, end_at] = [start, end].map(|q| [q.rect.center().x, q.rect.center().y]);
+            (start_at, end_at, start.rect.size.width)
+        }
+    }
+
+    /// The glyph's path is `M21 12a9 9 0 1 1-6.219-8.56` around (12, 12).
+    #[test]
+    fn the_arc_is_the_path_of_the_glyph() {
+        let (start, end, width) = drawn();
+        for (ours, glyph) in [
+            (start, [21.0 - 12.0, 0.0]),
+            (end, [21.0 - 6.219 - 12.0, 12.0 - 8.56 - 12.0]),
+        ] {
+            for (a, b) in ours.into_iter().zip(glyph) {
+                assert!((a - b).abs() < 0.001, "{ours:?} is not {glyph:?}");
+            }
+        }
+        assert_eq!(width, 2.0);
+    }
+}

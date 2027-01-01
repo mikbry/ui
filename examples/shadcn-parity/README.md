@@ -754,7 +754,7 @@ Checkbox and Slider are measured. Button is measured, and only the DOM is drawn
 from its generated rules. [Badge](#badge) is measured too, and both the DOM and
 the canvas are drawn from its values. A viewer example that uses one needs no stand-in entry, and
 `src/viewer_stand_ins.rs` reports an example that mounts fewer switches than its
-reference does, or a native Select where its reference has a Select with a list. `Toggle` without `pressed` is the same control as `Switch`.
+reference does, or a native Select where its reference has a Select with a list. `Toggle` without `pressed` is the same control as `Switch`. Spinner is measured too, and nothing is drawn from it yet.
 [`measured/`](measured) holds one folder per design system:
 `system.json` (reference page, themes, directions, colour and radius variables,
 pinned files), and for each component a hand-written `<component>.spec.json` and
@@ -770,6 +770,7 @@ To add a component, after `./build.sh`:
    selector of each axis value; `excluded` lists properties left out, each with
    its reason. A `page` other than the component's own examples shows every
    combination (`viewer-reference/switch-specimens.tsx`).
+   `animates` puts the part's animation on what is inside it, such as `> *`.
 2. `node measured/measure.mjs <system> <component>` writes the data.
    `node measured/generate.mjs` writes the DOM rules and the Rust values.
 3. Use the generated values in both renderers. Structure and behaviour are

@@ -1,0 +1,1 @@
+{"axes": {}, "states": ["rest"], "parts": {"wheel/root": {"selector": ".wheel", "web": ".wheel", "animates": "> *"}}, "overrides": {}, "excluded": {"transform-origin": "the middle of the box", "perspective-origin": "the middle of the box"}}

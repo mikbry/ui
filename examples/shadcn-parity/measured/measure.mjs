@@ -839,7 +839,10 @@ async function measurePage(tools, page, system, spec, address, targets, instance
           if (round(again) === round(plain[i][property])) mixes[i][property] = found;
         }
       }
+      // The box of a part that turns is not its own: nothing moves while it is read.
+      await evaluate(cdp, inPage(() => { window.moving = finish(); }));
       const rects = await boxes(cdp, list);
+      await evaluate(cdp, inPage(() => { for (const animation of window.moving) animation.play(); }));
       const declared = await read(list, {}, false, holds, true);
       return list.map((target, i) => ({
         target, plain: plain[i], declared: declared[i], recolored: recolored[i], resized: resized.map(r => r[i]),

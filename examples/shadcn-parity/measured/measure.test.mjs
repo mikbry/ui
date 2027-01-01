@@ -134,6 +134,31 @@ together('a keyframe the reference does not set is stored as the own value', asy
   assert.doesNotMatch(css, /100% \{/);
 });
 
+together('a turn is one number, its angle, and puts what is inside in motion', async () => {
+  const { specs, tool } = invented();
+  const measured = await tool('wheel');
+  assert.equal(measured.status, 0, measured.stderr);
+  const part = read(join(specs, 'acme/wheel.json')).parts['wheel/root'];
+  const { animations, box } = part.cells[part.base.light];
+  assert.deepEqual(animations[0].keyframes.map(frame => frame.properties.transform), [{ own: 'none' }, 'rotate(180deg)']);
+  // Read with nothing moving: a turned box is larger one way and smaller the other.
+  assert.deepEqual([box.width, box.height], [40, 20]);
+
+  const files = generate(specs, stylesheetFor('wheel'));
+  assert.match(files.get('crates/style/src/measured/acme/wheel.rs'),
+    /pub const ROOT_ANGLE: Animation[^]*value: None[^]*value: Some\(180\.0\)/);
+  const css = files.get('crates/web/styles.css');
+  assert.match(css, /100% \{ transform: rotate\(180deg\);/);
+  assert.match(css, /\[data-mikui-root\] \.wheel > \*\) \{\n +transform-origin: center;\n +animation: mikui-wheel 200ms/);
+});
+
+together('a transform other than a turn is not one number', async () => {
+  const { specs, tool } = invented();
+  const measured = await tool('slide');
+  assert.equal(measured.status, 0, measured.stderr);
+  assert.throws(() => generate(specs, stylesheetFor('slide')), /slide\/root: an animation that is not of one number/);
+});
+
 together('what is inherited, mixed or unequal by side is said so, and held back until it is rendered', async () => {
   const { specs, data, tool, editSpec } = await open('tile');
   const root = data.parts['tile/root'];
