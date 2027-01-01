@@ -50,10 +50,7 @@ impl WgpuApp {
 
     /// A press that nothing takes. See [`crate::tab_place`].
     pub(super) fn press_blank(&mut self, cursor: Point) -> bool {
-        if crate::pointer::hit_entry(&self.hit_tests, cursor).is_some()
-            || self.has_open_alert_dialog()
-            || self.popovers.top().is_some()
-        {
+        if self.has_open_alert_dialog() || self.popovers.top().is_some() {
             return false;
         }
         let Some(core) = self.core.as_ref() else {
@@ -61,6 +58,9 @@ impl WgpuApp {
         };
         let drops = {
             let core = core.borrow();
+            if !crate::tab_place::blank(core.tree(), &self.hit_tests, cursor) {
+                return false;
+            }
             self.tab_place = crate::tab_place::under(core.tree(), &self.layouts, cursor);
             let focused = self.interaction.focused_node;
             focused.is_some_and(|id| crate::tab_place::drops(core.tree(), id))

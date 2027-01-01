@@ -1,7 +1,8 @@
 //! A press on a blank place of a focus group or a tab panel: whose focus it
 //! drops, and where the Tab key goes on from, as in a browser.
 
-use crate::{rect_contains, types::Point, NodeLayout};
+use crate::{pointer::hit_entry, rect_contains, types::Point, HitTestEntry, NodeLayout};
+use mikui_core::components::tabs::{element, TabsPart};
 use mikui_core::components::view_input::{TabStopOnly, TabindexFocus, ViewInput};
 use mikui_runtime::{AppTree, NodeId};
 use std::iter::successors;
@@ -19,6 +20,17 @@ pub fn group(tree: &AppTree, id: NodeId) -> Option<NodeId> {
                 .binding::<ViewInput>(root)
                 .is_some_and(|input| input.interactive.contains(&id))
     })
+}
+
+/// Whether `id` is the list of a disabled `Tabs`: it has no tab to press, and
+/// what it lies over must not get the press either.
+pub fn stops_press(tree: &AppTree, id: NodeId) -> bool {
+    element(tree, id).is_some_and(|it| it.part == TabsPart::List && it.disabled)
+}
+
+/// Whether nothing at `at` takes a press.
+pub fn blank(tree: &AppTree, hits: &[HitTestEntry], at: Point) -> bool {
+    hit_entry(hits, at).is_none_or(|hit| stops_press(tree, hit.node))
 }
 
 /// The innermost node at `at`, if it is in a group or a panel.

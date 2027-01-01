@@ -4035,13 +4035,9 @@ impl CanvasApp {
                 }
             }
         }
-        if !event.alt_key()
-            && !event.ctrl_key()
-            && !event.meta_key()
-            && !event.is_composing()
-            && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
-        {
-            if let Some(node) = self.interaction.focused_node {
+        if !event.alt_key() && !event.ctrl_key() && !event.meta_key() && !event.is_composing() {
+            let focused = self.interaction.focused_node;
+            if let Some(node) = focused.filter(|&id| open_dialog_allows(self.core.tree(), id)) {
                 let held_activation = event.repeat()
                     && button_activation_key(event).is_some()
                     && view_input::may_hold_focus(self.core.tree(), node);
@@ -6301,6 +6297,14 @@ fn mouse_input_allowed_given_open_alert_dialog(
     open_ids.iter().any(|&trigger_id| {
         mikui_core::components::alert_dialog::trigger_for(tree, hit.node) == Some(trigger_id)
     })
+}
+
+/// Whether keys may reach `id`: with a dialog open, only what is inside it.
+fn open_dialog_allows(tree: &AppTree, id: NodeId) -> bool {
+    use mikui_core::components::alert_dialog;
+    let open = alert_dialog::open_trigger_ids(tree);
+    open.is_empty()
+        || alert_dialog::trigger_for(tree, id).is_some_and(|trigger| open.contains(&trigger))
 }
 
 /// Review (request-changes): cancels a stale armed press on a release
@@ -14447,6 +14451,45 @@ mod tests {
             "opening must move keyboard focus to Cancel, same Radix convention \
              the native WgpuApp's own open_alert_dialog_if_trigger follows"
         );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn an_open_dialog_keeps_keys_from_the_tabs_behind_it() {
+        use mikui_core::components::{tabs, Dialog, Mikui as CoreMikui, Tabs, Text};
+
+        let tabs_of = || {
+            Tabs::new()
+                .tab("A", Text::new("a"))
+                .tab("B", Text::new("b"))
+        };
+        let mut core = CoreMikui::new()
+            .child(tabs_of())
+            .child(Dialog::new("Edit", "Title").child(tabs_of()));
+        let trigger = alert_dialog_trigger_node(&core);
+        let stops: Vec<_> = core
+            .tree()
+            .nodes()
+            .filter(|node| tabs::part(core.tree(), node.id) == Some(tabs::TabsPart::Trigger))
+            .map(|node| node.id)
+            .collect();
+        let inside = |tree: &AppTree, id| {
+            mikui_core::components::alert_dialog::trigger_for(tree, id) == Some(trigger)
+        };
+        assert_eq!(stops.len(), 4);
+        for &id in &stops {
+            assert!(open_dialog_allows(core.tree(), id), "nothing is open");
+        }
+        assert!(open_alert_dialog_trigger(
+            core.tree_mut(),
+            &mut None,
+            trigger
+        ));
+        let allowed: Vec<_> = stops
+            .iter()
+            .filter(|&&id| open_dialog_allows(core.tree(), id))
+            .collect();
+        assert_eq!(allowed.len(), 2);
+        assert!(allowed.iter().all(|&&id| inside(core.tree(), id)));
     }
 
     #[wasm_bindgen_test::wasm_bindgen_test]

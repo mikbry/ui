@@ -6350,13 +6350,14 @@ fn project_view_input_hit(
         return;
     }
     let disabled = view_disabled(tree, node);
-    let blocker = disabled && tree.presentation::<PreservePointerFocus>(node).is_some();
+    let blocker = disabled && tree.presentation::<PreservePointerFocus>(node).is_some()
+        || crate::tab_place::stops_press(tree, node);
     if (blocker || view_input_owner(tree, node).is_some()) && editor_target(tree, node).is_none() {
         hits.push(HitTestEntry {
             node,
             rect,
             action: None,
-            disabled,
+            disabled: disabled || blocker,
             corner_radii,
             clip_rect: None,
             rounded_clip: None,

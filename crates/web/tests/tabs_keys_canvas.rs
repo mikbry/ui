@@ -3,8 +3,8 @@
 mod canvas_mount;
 
 use mikui_core::components::tabs::{self, TabsReading};
-use mikui_core::components::{Mikui, TabItem, Tabs, TabsOrientation, Text};
-use mikui_runtime::NodeId;
+use mikui_core::components::{Component, Dialog, Mikui, TabItem, Tabs, TabsOrientation, Text};
+use mikui_runtime::{NodeId, NodeKind};
 use mikui_web::canvas::CanvasHandle;
 use mikui_web::document;
 use wasm_bindgen::JsCast;
@@ -25,7 +25,8 @@ impl Drop for Mounted {
     }
 }
 
-async fn mount(view: impl Fn() -> Tabs) -> Mounted {
+/// `view` holds one `Tabs`, or is one.
+async fn mount<C: Component + 'static>(view: impl Fn() -> C) -> Mounted {
     let canvas: HtmlCanvasElement = document()
         .create_element("canvas")
         .unwrap()
@@ -37,7 +38,12 @@ async fn mount(view: impl Fn() -> Tabs) -> Mounted {
     document().body().unwrap().append_child(&canvas).unwrap();
     let build = || {
         let app = Mikui::new().child(view());
-        let tabs = app.tree().get(app.tree().root()).unwrap().children[0];
+        let tree = app.tree();
+        let tabs = tree
+            .nodes()
+            .find(|node| tabs::part(tree, node.id) == Some(tabs::TabsPart::Root))
+            .expect("a Tabs")
+            .id;
         (app, tabs)
     };
     let (handle, tabs) = canvas_mount::mount(&canvas, build).await;
@@ -151,4 +157,57 @@ async fn left_and_right_move_the_focus_in_a_vertical_list_too() {
         assert_eq!(w.focused(), Some(triggers[at]), "{key}");
         assert_eq!(w.read().selected, Some(0), "{key}");
     }
+}
+
+#[wasm_bindgen_test]
+async fn keys_reach_the_tabs_of_an_open_dialog() {
+    let w = mount(|| Dialog::new("Edit", "Title").child(three())).await;
+    let triggers = w.read().triggers;
+    w.key("Tab");
+    w.key("Enter");
+    let open = || {
+        w.handle.inspect(|tree, _| {
+            tree.nodes().any(|node| {
+                matches!(&node.kind, NodeKind::Custom { type_name, props }
+                    if type_name == "alert_dialog_trigger" && props["open"] == true)
+            })
+        })
+    };
+    assert!(open());
+    for _ in 0..4 {
+        if w.focused() == Some(triggers[0]) {
+            break;
+        }
+        w.key("Tab");
+    }
+    assert_eq!(w.focused(), Some(triggers[0]));
+    for (key, at, selected) in [
+        ("ArrowRight", 1, 0),
+        ("Enter", 1, 1),
+        ("End", 2, 1),
+        (" ", 2, 2),
+        ("ArrowLeft", 1, 2),
+        ("Home", 0, 2),
+    ] {
+        w.key(key);
+        assert_eq!(w.focused(), Some(triggers[at]), "{key:?}");
+        assert_eq!(w.read().selected, Some(selected), "{key:?}");
+    }
+    assert!(open(), "the keys leave the dialog open");
+    let inside: Vec<_> = (0..6)
+        .map(|_| {
+            w.key("Tab");
+            w.focused()
+        })
+        .collect();
+    assert!(inside.contains(&Some(triggers[0])), "{inside:?}");
+    for _ in 0..6 {
+        if w.focused() == Some(triggers[0]) {
+            break;
+        }
+        w.key("Tab");
+    }
+    assert_eq!(w.focused(), Some(triggers[0]));
+    w.key("Escape");
+    assert!(!open(), "Escape closes it from a tab");
 }

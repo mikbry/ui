@@ -7,7 +7,7 @@ use mikui_core::components::{
 };
 use mikui_graphics::{
     components::ScrollAreaViewport,
-    rect_contains, slider_input,
+    rect_contains, slider_input, tab_place,
     types::{Affine2, CornerRadii},
     view_rounded_clip, HitTestEntry, NodeLayout, Point, Rect, WgpuTheme,
 };
@@ -132,6 +132,7 @@ pub(super) fn project_hits(
         .filter(|(_, layout)| {
             (may_hold_focus(tree, layout.node)
                 || preserves_focus(tree, layout.node)
+                || tab_place::stops_press(tree, layout.node)
                 || slider_input::is_thumb(tree, layout.node))
                 && !mikui_core::components::overlay::routed(tree, layout.node)
         })
@@ -284,6 +285,7 @@ impl HitGeometry<'_> {
             action: mikui_core::headless::button::PressAction::enabled(tree, layout.node),
             // A disabled member only blocks.
             disabled: preserves_focus(tree, layout.node)
+                || tab_place::stops_press(tree, layout.node)
                 || thumb.is_some_and(|t| t.disabled)
                 || group_of(tree, layout.node).is_some() && !is_interactive(tree, layout.node),
             corner_radii: CornerRadii::all(radius),
@@ -552,7 +554,7 @@ impl CanvasApp {
 
     /// A press that nothing takes. See [`mikui_graphics::tab_place`].
     pub(super) fn press_blank(&mut self, cursor: Point, touch: bool) {
-        if mikui_graphics::pointer::hit_entry(&self.hit_tests, cursor).is_some()
+        if !tab_place::blank(self.core.tree(), &self.hit_tests, cursor)
             || self.overlay_modal_open()
             || self.inside_focused_anchor(cursor)
             || self.popovers.top().is_some()
@@ -560,10 +562,10 @@ impl CanvasApp {
             return;
         }
         let tree = self.core.tree();
-        self.tab_place = mikui_graphics::tab_place::under(tree, &self.layouts, cursor);
+        self.tab_place = tab_place::under(tree, &self.layouts, cursor);
         // A finger that goes down may only be scrolling.
         let focused = self.interaction.focused_node.filter(|_| !touch);
-        if focused.is_some_and(|id| mikui_graphics::tab_place::drops(tree, id)) {
+        if focused.is_some_and(|id| tab_place::drops(tree, id)) {
             self.set_focused_node(None);
         }
     }
@@ -578,7 +580,7 @@ impl CanvasApp {
             self.inputs.focus_canvas = true;
             self.focus_view_member(target);
         } else {
-            self.tab_place = mikui_graphics::tab_place::group(self.core.tree(), member);
+            self.tab_place = tab_place::group(self.core.tree(), member);
         }
     }
 
@@ -760,6 +762,50 @@ mod tests {
         assert!(!is_tab_stop(tree, id));
         assert!(press.release(tree, id, Some(id), 160., " ").is_none());
         assert_eq!(PressAction::enabled(tree, id), None);
+    }
+
+    #[wasm_bindgen_test]
+    fn the_list_of_a_disabled_tabs_keeps_a_press_from_what_it_lies_over() {
+        use mikui_core::components::{tabs, Tabs};
+        for disabled in [true, false] {
+            let app = Mikui::new()
+                .child(View::new())
+                .child(Tabs::new().tab("A", View::new()).disabled(disabled));
+            let tree = app.tree();
+            let top = &tree.get(tree.root()).unwrap().children;
+            let read = tabs::read(tree, top[1]).unwrap();
+            let area = rect(0., 0., 160., 32.);
+            let layouts = [
+                (top[0], area),
+                (read.triggers[0], rect(3., 3., 60., 26.)),
+                (read.list, area),
+            ]
+            .map(|(node, rect)| NodeLayout { node, rect });
+            let below = HitTestEntry {
+                node: top[0],
+                rect: area,
+                action: None,
+                disabled: false,
+                corner_radii: CornerRadii::all(0.),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+                transform: None,
+            };
+            let mut hits = vec![below];
+            project_hits(
+                tree,
+                &layouts,
+                &mut hits,
+                &HashMap::new(),
+                area,
+                &WgpuTheme::default(),
+            );
+            let at = Point::new(20., 16.);
+            let hit = hit_test(&hits, at).map(|hit| hit.node);
+            assert_eq!(hit, (!disabled).then_some(read.triggers[0]));
+            assert_eq!(tab_place::blank(tree, &hits, at), disabled);
+        }
     }
 
     #[wasm_bindgen_test]
