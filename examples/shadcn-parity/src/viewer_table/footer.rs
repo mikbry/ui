@@ -10,7 +10,7 @@ pub fn footer() -> Table {
         .cell(TableCell::header_text("Invoice").class("w-25"))
         .cell(TableCell::header_text("Status"))
         .cell(TableCell::header_text("Method"))
-        .cell(TableCell::header_text("Amount"));
+        .cell(TableCell::header_text("Amount").class("text-right"));
     invoices
         .into_iter()
         .fold(
@@ -21,15 +21,14 @@ pub fn footer() -> Table {
                         .cell(TableCell::text(invoice).class("font-medium"))
                         .cell(TableCell::text(status))
                         .cell(TableCell::text(method))
-                        .cell(TableCell::text(amount)),
+                        .cell(TableCell::text(amount).class("text-right")),
                 )
             },
         )
         .footer_row(
             TableRow::new()
-                .cell(TableCell::text("Total"))
-                .cell(TableCell::new())
-                .cell(TableCell::new())
-                .cell(TableCell::text("$2,500.00")),
+                .cell(TableCell::text("Total").col_span(3))
+                .cell(TableCell::text("$2,500.00").class("text-right")),
         )
+        .caption("A list of your recent invoices.")
 }

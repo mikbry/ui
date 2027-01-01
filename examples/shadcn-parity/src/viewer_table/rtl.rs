@@ -1,9 +1,10 @@
 use mikui::{Table, TableCell, TableRow};
 
 pub fn rtl(language: &str) -> Table {
-    let [invoice, status, method, amount, paid, pending, unpaid, credit_card, paypal, bank_transfer, total] =
+    let [caption, invoice, status, method, amount, paid, pending, unpaid, credit_card, paypal, bank_transfer, total] =
         match language {
             "en" => [
+                "A list of your recent invoices.",
                 "Invoice",
                 "Status",
                 "Method",
@@ -17,6 +18,7 @@ pub fn rtl(language: &str) -> Table {
                 "Total",
             ],
             "he" => [
+                "רשימת החשבוניות האחרונות שלך.",
                 "חשבונית",
                 "סטטוס",
                 "שיטה",
@@ -30,6 +32,7 @@ pub fn rtl(language: &str) -> Table {
                 r#"סה"כ"#,
             ],
             _ => [
+                "قائمة بفواتيرك الأخيرة.",
                 "الفاتورة",
                 "الحالة",
                 "الطريقة",
@@ -56,7 +59,7 @@ pub fn rtl(language: &str) -> Table {
         .cell(TableCell::header_text(invoice).class("w-25"))
         .cell(TableCell::header_text(status))
         .cell(TableCell::header_text(method))
-        .cell(TableCell::header_text(amount));
+        .cell(TableCell::header_text(amount).class("text-right"));
     invoices
         .into_iter()
         .fold(
@@ -67,15 +70,14 @@ pub fn rtl(language: &str) -> Table {
                         .cell(TableCell::text(number).class("font-medium"))
                         .cell(TableCell::text(state))
                         .cell(TableCell::text(paid_by))
-                        .cell(TableCell::text(sum)),
+                        .cell(TableCell::text(sum).class("text-right")),
                 )
             },
         )
         .footer_row(
             TableRow::new()
-                .cell(TableCell::text(total))
-                .cell(TableCell::new())
-                .cell(TableCell::new())
-                .cell(TableCell::text("$2,500.00")),
+                .cell(TableCell::text(total).col_span(3))
+                .cell(TableCell::text("$2,500.00").class("text-right")),
         )
+        .caption(caption)
 }

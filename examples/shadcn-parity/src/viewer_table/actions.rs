@@ -7,7 +7,7 @@ pub fn actions() -> Table {
     let header = TableRow::new()
         .cell(TableCell::header_text("Product"))
         .cell(TableCell::header_text("Price"))
-        .cell(TableCell::header_text("Actions"));
+        .cell(TableCell::header_text("Actions").class("text-right"));
     Table::new()
         .header(header)
         .row(product("Wireless Mouse", "$29.99"))
@@ -19,7 +19,7 @@ fn product(name: &str, price: &str) -> TableRow {
     TableRow::new()
         .cell(TableCell::text(name).class("font-medium"))
         .cell(TableCell::text(price))
-        .cell(TableCell::new().child(menu()))
+        .cell(TableCell::new().class("text-right").child(menu()))
 }
 
 fn menu() -> DropdownMenu {
