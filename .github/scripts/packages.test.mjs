@@ -171,6 +171,13 @@ test('nothing from the folders of tests, examples, tools and documents', () => {
   for (const folder of ['tests', 'examples', 'tools', 'docs']) one(packed([`${folder}/a.rs`]), new RegExp(`from ${folder}/`));
 });
 
+test('the listed examples do not count as from `examples/`, and every other file there does', () => {
+  const listed = ['examples/examples.toml', 'examples/a.rs'];
+  assert.deepEqual(checkContents('one', [...BASE, ...listed], 100, EXTRA, listed), []);
+  one(checkContents('one', [...BASE, ...listed, 'examples/b.rs'], 100, EXTRA, listed), /packs examples\/b\.rs, from examples\//);
+  one(checkContents('one', [...BASE, 'examples/a.png'], 100, EXTRA, ['examples/a.png']), /packs the picture/);
+});
+
 test('the README and both licences are in the package', () => {
   for (const file of ['README.md', 'LICENSE-MIT', 'LICENSE-APACHE']) {
     one(checkContents('one', BASE.filter(path => path !== file), 100, EXTRA), new RegExp(`has no ${file}`));
