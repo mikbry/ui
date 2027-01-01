@@ -95,13 +95,6 @@ impl Chain {
     }
 }
 
-/// What a cell's kind and section give where no class says otherwise.
-#[derive(Clone, Copy, Default)]
-struct Defaults {
-    weight: Option<Weight>,
-    colour: Option<ColorRole>,
-}
-
 /// What a Table adds to one text's own style.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TextFill {
@@ -230,26 +223,30 @@ pub(crate) fn note_cell(
             Some(NodeKind::TableSection(props)) if props.kind == TableSectionKind::Footer
         )
     });
-    // A row header in the body is weighted like a plain cell.
-    let column_head = kind == TableCellKind::ColumnHeader;
-    let defaults = Defaults {
-        weight: if column_head {
-            Some(Weight::from_value(HEAD_FONT_WEIGHT))
-        } else {
-            footer.then(|| Weight::from_value(FOOTER_FONT_WEIGHT))
-        },
-        colour: column_head.then(|| role(HEAD_TEXT_COLOR)).flatten(),
-    };
-    let chain = above.map_or_else(Chain::default, |[row, section, table]| {
-        [table, section, row]
-            .into_iter()
-            .filter_map(|id| tree.get(id))
-            .fold(Chain::default(), |chain, node| {
-                chain.under(&node.resolved.at_viewport(viewport_width))
-            })
-    });
-    let found = walk(tree, viewport_width, cell, nowrap, chain, defaults);
+    // Both kinds of head are a `th`.
     let head = kind != TableCellKind::Data;
+    let under = |chain: Chain, id: NodeId| match tree.get(id) {
+        Some(node) => chain.under(&node.resolved.at_viewport(viewport_width)),
+        None => chain,
+    };
+    // A browser sets a head's type on the cell itself, and the footer's weight
+    // on the footer, so a class further out changes neither.
+    let chain = if head {
+        Chain {
+            weight: Some(Weight::from_value(HEAD_FONT_WEIGHT)),
+            ..Chain::default()
+        }
+    } else {
+        above.map_or_else(Chain::default, |[row, section, table]| {
+            let mut chain = under(Chain::default(), table);
+            if footer {
+                chain.weight = Some(Weight::from_value(FOOTER_FONT_WEIGHT));
+            }
+            under(under(chain, section), row)
+        })
+    };
+    let colour = head.then(|| role(HEAD_TEXT_COLOR)).flatten();
+    let found = walk(tree, viewport_width, cell, nowrap, chain, colour);
     let edges = if head {
         head_padding(found.checkbox)
     } else {
@@ -291,12 +288,9 @@ pub(crate) fn note_caption(
         align: Some(Align::Center),
         coloured: false,
     };
-    let defaults = Defaults {
-        weight: None,
-        colour: role(CAPTION_TEXT_COLOR),
-    };
+    let colour = role(CAPTION_TEXT_COLOR);
     let nowrap = table.whitespace_nowrap == Some(true);
-    let found = walk(tree, viewport_width, caption, nowrap, chain, defaults);
+    let found = walk(tree, viewport_width, caption, nowrap, chain, colour);
     PASS.with(|pass| pass.borrow_mut().keep(tree, caption, found));
 }
 
@@ -308,14 +302,15 @@ struct Found {
     align: Option<Align>,
 }
 
-/// Go through the cell or caption `root`. `chain` is what is above it.
+/// Go through the cell or caption `root`. `chain` is what is above it, and
+/// `colour` its texts' where no class names one.
 fn walk(
     tree: &AppTree,
     viewport_width: f32,
     root: NodeId,
     nowrap: bool,
     chain: Chain,
-    defaults: Defaults,
+    colour: Option<ColorRole>,
 ) -> Found {
     let mut checkbox = false;
     let mut unwrapped = Vec::new();
@@ -354,9 +349,21 @@ fn walk(
                     let weighted = text.variant.heading_level().is_none()
                         && text.variant != TextVariant::Label;
                     let fill = TextFill {
-                        weight: chain.weight.or(defaults.weight).filter(|_| weighted),
+                        weight: chain.weight.filter(|_| weighted),
                         align: chain.align,
-                        colour: defaults.colour.filter(|_| !chain.coloured),
+                        colour: colour.filter(|_| !chain.coloured),
+                    };
+                    if fill != TextFill::default() {
+                        texts.push((key(tree, id), fill));
+                    }
+                }
+            }
+            // An icon has the colour of the text beside it.
+            NodeKind::Icon(_) => {
+                if let Some(chain) = chain {
+                    let fill = TextFill {
+                        colour: colour.filter(|_| !chain.coloured),
+                        ..TextFill::default()
                     };
                     if fill != TextFill::default() {
                         texts.push((key(tree, id), fill));

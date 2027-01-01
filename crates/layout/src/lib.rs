@@ -1278,7 +1278,9 @@ mod tests {
         let outer_row = tree.push_view(root, "flex").unwrap();
         let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
         let w = |units: u32| mikui_runtime::StyleClass::from_str(format!("w-{units}"));
-        let table = tree.push_table_unchecked(outer_row, empty_class());
+        // A bare table fills a row; `w-max` keeps it as wide as its content.
+        let content = mikui_runtime::StyleClass::from_str("w-max".to_string());
+        let table = tree.push_table_unchecked(outer_row, content);
         let body = tree.push_table_section_unchecked(
             table,
             mikui_runtime::TableSectionKind::Body,

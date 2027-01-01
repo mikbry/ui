@@ -469,7 +469,7 @@ pub(super) fn check_mark(
         Point::new(x, rect.origin.y + (rect.size.height - height) / 2.),
         Size::new(width, height),
     );
-    super::icon::render_icon(glyph, icon, ctx, at, layouts);
+    super::icon::render_icon(glyph, &glyph.resolved, icon, ctx, at, layouts);
     layouts.push(NodeLayout {
         node: mark.id,
         rect: at,

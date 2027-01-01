@@ -5868,7 +5868,9 @@ fn walk_node_dispatch(
             render_image(node, img, ctx, rect.unwrap_or_else(fallback_rect), layouts)
         }
         NodeKind::Icon(icon) => {
-            icon::render_icon(node, icon, ctx, rect.unwrap_or_else(fallback_rect), layouts)
+            let style = layout.geometry.text_style(node.id, &node.resolved);
+            let rect = rect.unwrap_or_else(fallback_rect);
+            icon::render_icon(node, &style, icon, ctx, rect, layouts)
         }
         // A host-owned Toast viewport paints with the current controller
         // after the normal walk, so it contributes no in-flow primitives or hits.

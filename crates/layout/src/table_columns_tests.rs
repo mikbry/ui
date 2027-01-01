@@ -1013,3 +1013,114 @@ fn a_class_on_a_caption_wins() {
     let own = &tree.get(caption).unwrap().resolved;
     assert_eq!(own.foreground, Some(ColorRole::Destructive));
 }
+
+/// A one-cell table, 46 px wide by its content, in a view of `parent`, with
+/// `brother` a text of 30 px before it. The table and its cell are returned.
+fn in_parent(
+    parent: &str,
+    table_class: &str,
+    brother: bool,
+    dir: Direction,
+    viewport: f32,
+) -> (LayoutResult, [NodeId; 2]) {
+    let mut tree = AppTree::new();
+    let mut measure = Exact::default();
+    measure.widths.insert("word".into(), 30.0);
+    let view = tree.push_view(tree.root(), parent).unwrap();
+    tree.set_direction(view, Some(dir));
+    if brother {
+        tree.push_text(view, "word", TextVariant::Body, "").unwrap();
+    }
+    let table = tree.push_table_unchecked(view, class(table_class));
+    let body = tree.push_table_section_unchecked(table, TableSectionKind::Body, class(""));
+    let row = tree.push_table_row_unchecked(body, class(""));
+    let cell = tree.push_table_cell_unchecked(row, TableCellKind::Data, class(""));
+    tree.push_text(cell, "word", TextVariant::Body, "").unwrap();
+    let layout = compute_layout(&tree, Size::new(viewport, 600.0), &measure);
+    (layout, [table, cell])
+}
+
+/// The table's x and width, and its first cell's.
+fn across(parent: &str, table_class: &str, brother: bool, dir: Direction) -> [(f32, f32); 2] {
+    let (layout, ids) = in_parent(parent, table_class, brother, dir, 600.0);
+    ids.map(|id| {
+        let rect = layout.get(id).expect("laid out");
+        (rect.origin.x, rect.size.width)
+    })
+}
+
+#[test]
+fn a_table_with_no_width_fills_a_column_however_it_aligns() {
+    for align in ["items-center", "items-start", "items-end", ""] {
+        let parent = format!("flex flex-col {align}");
+        let [table, cell] = across(&parent, "", false, Direction::Ltr);
+        assert_eq!(table, (0.0, 600.0), "{align}");
+        assert_eq!(cell, (0.0, 600.0), "{align}");
+    }
+}
+
+#[test]
+fn a_table_of_flex_1_cells_fills_a_centred_column() {
+    let (mut tree, measure, cells, _) = one_row(&["flex-1"]);
+    let table = cells
+        .first()
+        .and_then(|&cell| tree.get(cell)?.parent)
+        .and_then(|row| tree.get(row)?.parent)
+        .and_then(|body| tree.get(body)?.parent)
+        .expect("a table");
+    let root = tree.root();
+    assert!(tree.set_class(root, "flex flex-col items-center").unwrap());
+    let layout = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+    assert_eq!(layout.get(table).expect("a table").size.width, 600.0);
+}
+
+#[test]
+fn a_table_with_no_width_gives_way_to_its_brother_as_w_full_does() {
+    for parent in ["flex", "flex items-center justify-center"] {
+        let bare = across(parent, "", true, Direction::Ltr);
+        assert_eq!(bare, across(parent, "w-full", true, Direction::Ltr));
+        assert_eq!(bare[0], (30.0, 570.0), "{parent}");
+    }
+}
+
+#[test]
+fn a_table_in_a_parent_as_wide_as_its_content_is_as_wide_as_its_content() {
+    let parent = "flex flex-col items-center w-max";
+    let [table, _] = across(parent, "", false, Direction::Ltr);
+    assert_eq!(table.1, 46.0);
+    let column = "flex flex-col w-max";
+    assert_eq!(across(column, "", false, Direction::Ltr)[0].1, 46.0);
+    let [table, _] = across("flex w-max", "", true, Direction::Ltr);
+    assert_eq!(table, (30.0, 46.0));
+}
+
+#[test]
+fn a_width_class_on_a_table_wins() {
+    let column = "flex flex-col items-center";
+    for (names, want) in [
+        ("w-25", (250.0, 100.0)),
+        ("max-w-25", (250.0, 100.0)),
+        ("w-1/2", (150.0, 300.0)),
+        ("w-max", (277.0, 46.0)),
+        ("shrink-0", (0.0, 600.0)),
+    ] {
+        let [table, _] = across(column, names, false, Direction::Ltr);
+        assert_eq!(table, want, "{names}");
+    }
+    // It keeps its content's width rather than push its brother out.
+    let [table, _] = across("flex", "shrink-0", true, Direction::Ltr);
+    assert_eq!(table, (30.0, 46.0));
+    let [table, _] = across("flex", "w-25", true, Direction::Ltr);
+    assert_eq!(table, (30.0, 100.0));
+    let [table, _] = across("flex", "max-w-25", true, Direction::Ltr);
+    assert_eq!(table, (30.0, 100.0));
+}
+
+#[test]
+fn a_table_with_no_width_fills_its_parent_right_to_left() {
+    let column = "flex flex-col items-center";
+    let [table, cell] = across(column, "", false, Direction::Rtl);
+    assert_eq!((table, cell), ((0.0, 600.0), (0.0, 600.0)));
+    let [table, cell] = across("flex", "", true, Direction::Rtl);
+    assert_eq!((table, cell), ((0.0, 570.0), (0.0, 570.0)));
+}

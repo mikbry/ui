@@ -1,8 +1,8 @@
 //! What a Table's cells give to the texts and controls in them.
 
 use mikui_core::components::{
-    Badge, Button, Card, DirectionProvider, DropdownMenu, MenuEntry, Mikui, Table, TableCell,
-    TableRow, Text, View,
+    Badge, Button, Card, DirectionProvider, DropdownMenu, Icon, IconLabel, MenuEntry, Mikui, Table,
+    TableCell, TableRow, Text, View,
 };
 use mikui_runtime::reconcile::reconcile_node;
 use mikui_runtime::rich_text::RichText;
@@ -145,8 +145,8 @@ fn texts_have_the_measured_size_and_the_nearest_class_decides_the_rest() {
         );
     let app = shown(&fonts, table);
     for (content, weight) in [
-        // A class on the table is nearer than the Table's default.
-        ("head", FontWeight::Bold),
+        // A head's own weight is nearer than a class on the table.
+        ("head", FontWeight::Medium),
         ("plain head", FontWeight::Regular),
         ("from the row", FontWeight::Medium),
         ("own", FontWeight::Bold),
@@ -177,7 +177,7 @@ fn defaults_and_components_that_keep_their_own_type() {
     let app = shown(&fonts, table);
     for (content, weight) in [
         ("head", FontWeight::Medium),
-        ("row header", FontWeight::Regular),
+        ("row header", FontWeight::Medium),
         ("foot", FontWeight::Medium),
         ("title", FontWeight::Regular),
     ] {
@@ -186,8 +186,107 @@ fn defaults_and_components_that_keep_their_own_type() {
     assert_eq!(painted(&app, "title").style.align, TextAlign::End);
 }
 
+/// The table, section, row and cell above the text `content`.
+fn levels(app: &WgpuApp, content: &str) -> [NodeId; 4] {
+    let text = text_id(app, content);
+    let cell = above(app, text, |kind| matches!(kind, NodeKind::TableCell(_)));
+    let row = above(app, text, |kind| matches!(kind, NodeKind::TableRow(_)));
+    let section = above(app, text, |kind| matches!(kind, NodeKind::TableSection(_)));
+    let table = above(app, text, |kind| matches!(kind, NodeKind::Table(_)));
+    [table, section, row, cell]
+}
+
+fn typed(app: &WgpuApp, content: &str) -> (FontWeight, TextAlign, Color) {
+    let style = painted(app, content).style;
+    (style.weight, style.align, style.color)
+}
+
+/// A column head, a row header beside a plain cell, and a footer.
+fn three_sections() -> Table {
+    Table::new()
+        .header(
+            TableRow::new().cell(TableCell::header().child(View::new().child(Text::new("head")))),
+        )
+        .row(
+            TableRow::new()
+                .cell(TableCell::row_header().child(View::new().child(Text::new("row header"))))
+                .cell(TableCell::new().child(View::new().child(Text::new("body")))),
+        )
+        .footer_row(
+            TableRow::new().cell(TableCell::new().child(View::new().child(Text::new("foot")))),
+        )
+}
+
+const CLASSES: &str = "font-bold text-right text-destructive";
+
 #[test]
-fn a_class_colours_a_head_as_it_does_a_body_cell() {
+fn a_head_keeps_its_type_under_a_class_above_its_cell() {
+    let fonts = Fonts::new();
+    let mut app = shown(&fonts, three_sections());
+    let foreground = color_role_foreground(ColorRole::Foreground, app.theme());
+    let own = (FontWeight::Medium, TextAlign::Start, foreground);
+    let changed = (
+        FontWeight::Bold,
+        TextAlign::End,
+        app.theme().tokens.destructive,
+    );
+    for content in ["head", "row header"] {
+        assert_eq!(typed(&app, content), own, "{content}");
+        let [table, section, row, cell] = levels(&app, content);
+        for node in [table, section, row] {
+            restyle(&mut app, node, CLASSES);
+            assert_eq!(typed(&app, content), own, "{content}");
+            restyle(&mut app, node, "");
+        }
+        let text = text_id(&app, content);
+        let inner = edit(&app, |tree| tree.get(text).unwrap().parent.unwrap());
+        for node in [cell, inner] {
+            restyle(&mut app, node, CLASSES);
+            assert_eq!(typed(&app, content), changed, "{content}");
+            restyle(&mut app, node, "");
+        }
+    }
+}
+
+#[test]
+fn a_plain_cell_inherits_from_every_level() {
+    let fonts = Fonts::new();
+    let mut app = shown(&fonts, three_sections());
+    let changed = (
+        FontWeight::Bold,
+        TextAlign::End,
+        app.theme().tokens.destructive,
+    );
+    for node in levels(&app, "body") {
+        restyle(&mut app, node, CLASSES);
+        assert_eq!(typed(&app, "body"), changed);
+        restyle(&mut app, node, "");
+    }
+}
+
+#[test]
+fn the_footers_weight_stands_on_the_footer_itself() {
+    let fonts = Fonts::new();
+    let mut app = shown(&fonts, three_sections());
+    let weight = |app: &WgpuApp| painted(app, "foot").style.weight;
+    assert_eq!(weight(&app), FontWeight::Medium);
+    let [table, section, row, cell] = levels(&app, "foot");
+    restyle(&mut app, table, "font-bold text-right");
+    assert_eq!(weight(&app), FontWeight::Medium);
+    // Its side is still the table's.
+    assert_eq!(painted(&app, "foot").style.align, TextAlign::End);
+    restyle(&mut app, table, "");
+    let text = text_id(&app, "foot");
+    let inner = edit(&app, |tree| tree.get(text).unwrap().parent.unwrap());
+    for node in [section, row, cell, inner] {
+        restyle(&mut app, node, "font-bold");
+        assert_eq!(weight(&app), FontWeight::Bold);
+        restyle(&mut app, node, "");
+    }
+}
+
+#[test]
+fn a_class_around_a_table_colours_its_body_and_not_its_head() {
     let fonts = Fonts::new();
     let table = Table::new()
         .header(TableRow::new().cell(TableCell::header_text("head")))
@@ -201,14 +300,6 @@ fn a_class_colours_a_head_as_it_does_a_body_cell() {
     // A head has the foreground whatever is around the Table.
     assert_eq!(colour_of(&app, "head"), foreground);
     assert_eq!(colour_of(&app, "body"), muted);
-    for content in ["head", "body"] {
-        let text = text_id(&app, content);
-        let row = above(&app, text, |kind| matches!(kind, NodeKind::TableRow(_)));
-        restyle(&mut app, row, "text-destructive");
-        assert_eq!(colour_of(&app, content), app.theme().tokens.destructive);
-        restyle(&mut app, row, "");
-    }
-    assert_eq!(colour_of(&app, "head"), foreground);
 }
 
 #[test]
@@ -435,4 +526,31 @@ fn two_controls_in_one_cell_move_and_stay_apart() {
             || two.origin.y + two.size.height <= one.origin.y;
         assert!(apart, "{class:?}: {one:?} and {two:?} overlap");
     }
+}
+
+#[test]
+fn an_icon_in_a_head_has_the_colour_of_its_text() {
+    let fonts = Fonts::new();
+    let icon = || {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor"/></svg>"#;
+        let document = mikui_svg::parse_svg(svg).expect("setup: an icon");
+        Icon::from_document(document, IconLabel::Decorative)
+    };
+    let table = Table::new().header(
+        TableRow::new()
+            .class("text-destructive")
+            .cell(TableCell::header().child(icon())),
+    );
+    let app = shown(&fonts, table);
+    let fills: Vec<_> = app
+        .scene
+        .primitives
+        .iter()
+        .filter_map(|p| match p {
+            Primitive::VectorPath(path) => path.fill_color,
+            _ => None,
+        })
+        .collect();
+    let want = color_role_foreground(ColorRole::Foreground, app.theme());
+    assert_eq!(fills, [want]);
 }

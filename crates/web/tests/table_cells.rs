@@ -1470,3 +1470,40 @@ fn a_caption_is_under_the_rows_as_wide_as_the_table_and_names_it() {
     assert!(!table.has_attribute("aria-label") && !table.has_attribute("aria-labelledby"));
     wrapper.remove();
 }
+
+/// As on the canvas: a class above a head's cell leaves its type alone, and one
+/// on the table leaves the footer's weight.
+#[wasm_bindgen_test]
+fn a_head_and_the_footer_keep_their_type_under_classes_further_out() {
+    let doc = document();
+    inject_default_css(&doc);
+    let utilities = doc.create_element("style").unwrap();
+    utilities.set_text_content(Some(UTILITIES));
+    doc.head().unwrap().append_child(&utilities).unwrap();
+    let classes = "font-bold text-right text-primary";
+    let wrapper = render(
+        CoreMikui::new().child(
+            Table::new()
+                .class("font-bold")
+                .header(
+                    TableRow::new()
+                        .class(classes)
+                        .cell(TableCell::header_text("head"))
+                        .cell(TableCell::header_text("own").class(classes)),
+                )
+                .footer_row(TableRow::new().cell(TableCell::text("foot"))),
+        ),
+    );
+    let find = |selector: &str| wrapper.query_selector(selector).unwrap().expect(selector);
+    let head = find("thead th:first-child");
+    let own = find("thead th:last-child");
+    assert_eq!(computed(&head, "font-weight"), "500");
+    assert_eq!(computed(&head, "text-align"), "left");
+    assert_ne!(computed(&head, "color"), "rgb(7, 8, 9)");
+    assert_eq!(computed(&own, "font-weight"), "700");
+    assert_eq!(computed(&own, "text-align"), "right");
+    assert_eq!(computed(&own, "color"), "rgb(7, 8, 9)");
+    assert_eq!(computed(&find("tfoot td"), "font-weight"), "500");
+    wrapper.remove();
+    utilities.remove();
+}

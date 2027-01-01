@@ -1316,6 +1316,17 @@ fn separator_cap(node: &Node, viewport_width: f32, measure: &dyn LeafMeasure) ->
         .map_or(f32::INFINITY, |limit| limit as f32 * TAILWIND_UNIT_PX)
 }
 
+/// A Table with no width of its own is `w-full`, as the reference's is. On a
+/// character grid it is as wide as its content.
+fn fills_as_table(node: &Node, viewport_width: f32, measure: &dyn LeafMeasure) -> bool {
+    let style = node.resolved.at_viewport(viewport_width);
+    matches!(node.kind, NodeKind::Table(_))
+        && !measure.is_character_grid()
+        && style.width.is_none()
+        && style.width_fraction.is_none()
+        && !class_has_token(node, "w-max")
+}
+
 /// The share of `inner` a child asks for. A horizontal separator without a
 /// width of any kind is `w-full`.
 fn asked_width(
@@ -4742,7 +4753,8 @@ fn layout_column_children(
             let child = tree.get(p.id).expect("visible child");
             let stretch = matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some())
                 || view_geometry::for_node(tree, p.id).full_width
-                || class_has_token(child, "w-full");
+                || class_has_token(child, "w-full")
+                || fills_as_table(child, viewport_width, measure);
             let resolved = child.resolved.at_viewport(viewport_width);
             // As wide as its content, also past the column's width.
             if class_has_token(child, "w-max") {
@@ -5102,10 +5114,15 @@ fn layout_row_children(
             let resolved = child.resolved.at_viewport(viewport_width);
             // Only a container or a leaf that takes its slot starts from a
             // share of the row; `w-full` on any other leaf keeps its content.
-            let shared =
-                p.grow == 0 && (p.allotted || (p.is_view && resolved.width_fraction.is_some()));
+            // A `shrink-0` table keeps its content rather than push the others out.
+            let table = !p.shrink_0 && fills_as_table(child, viewport_width, measure);
+            let shared = p.grow == 0
+                && (p.allotted || table || (p.is_view && resolved.width_fraction.is_some()));
             if let Some(share) = shared
-                .then(|| asked_width(child, &resolved, inner_width, measure))
+                .then(|| {
+                    asked_width(child, &resolved, inner_width, measure)
+                        .or(table.then_some(inner_width))
+                })
                 .flatten()
             {
                 let cap = container_cap(tree, p.id, &resolved);

@@ -16,7 +16,7 @@
 //! token. A paint that is `currentColor` in the document takes that colour; a
 //! literal colour keeps its colour.
 
-use mikui_runtime::{IconColor, IconProps, Node};
+use mikui_runtime::{IconColor, IconProps, Node, ResolvedStyle};
 
 use super::{color_role_foreground, resolve_text_color, NodeLayout};
 use crate::bridge::WgpuRenderCtx;
@@ -191,6 +191,7 @@ fn layers_of(image: &IconImage, mirrored: bool) -> Arc<IconLayers> {
 /// as a `text-*` class with that role resolves for text.
 pub(super) fn render_icon(
     node: &Node,
+    style: &ResolvedStyle,
     icon: &IconProps,
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
@@ -202,7 +203,7 @@ pub(super) fn render_icon(
             // foreground, so a class on the icon itself still wins.
             let inherited =
                 super::conversation::media_ink(ctx, node).unwrap_or(ctx.current_foreground);
-            resolve_text_color(&node.resolved, ctx.theme, inherited)
+            resolve_text_color(style, ctx.theme, inherited)
         }
         IconColor::Role(role) => color_role_foreground(role, ctx.theme),
     };
