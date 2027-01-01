@@ -456,7 +456,7 @@ mod tests {
     #[test]
     fn painter_falloff_centres_a_gaussian_slope_ramp_on_the_css_edge() {
         let (blur, spread) = painter_falloff(3.0, 0.0);
-        let width = blur * crate::render::shadow::BLUR_EXTENT_PER_RADIUS;
+        let width = blur * crate::scene_rules::BLUR_EXTENT_PER_RADIUS;
         assert!((width - 1.5 * (2.0 * std::f32::consts::PI).sqrt()).abs() < 1e-5);
         assert!((spread + width / 2.0).abs() < 1e-5);
         assert_eq!(painter_falloff(0.0, -1.0), (0.0, -1.0));

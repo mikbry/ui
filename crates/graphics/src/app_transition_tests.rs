@@ -353,7 +353,7 @@ fn a_moving_list_is_one_layer_also_with_a_disabled_item() {
         }
         assert_eq!((layers, depth), (1, 0), "{action}");
         assert!(
-            crate::render::validate_layer_primitives(&primitives).is_ok(),
+            crate::scene_rules::validate_layer_primitives(&primitives).is_ok(),
             "{action}"
         );
     }

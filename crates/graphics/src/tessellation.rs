@@ -365,7 +365,7 @@ pub(crate) fn tessellate_primitives_with_scale(
             primitive,
             Primitive::PushTransform(_) | Primitive::PopTransform
         ) {
-            crate::render::apply_transform_primitive(primitive, &mut transform_stack);
+            crate::scene_rules::apply_transform_primitive(primitive, &mut transform_stack);
             continue;
         }
         let active_transform = transform_stack.last().copied();
@@ -2218,7 +2218,7 @@ mod tests {
     /// *independently* of `render::snap_highlight`'s GPU-path pixel-center
     /// snapping, free to silently disagree with it at a fractional device
     /// pixel ratio. Fixed by calling the exact same
-    /// [`crate::render::snap_to_pixel_center`] and dividing back to
+    /// [`crate::scene_rules::snap_to_pixel_center`] and dividing back to
     /// logical units; this test drives a real `text_field_editable` at
     /// 1.25x and asserts every triangle belonging to the `Selected` pass
     /// (the highlight fill and the selected-color glyphs) falls inside
@@ -2228,7 +2228,7 @@ mod tests {
     #[test]
     fn selected_pass_clips_within_one_physical_pixel_of_the_gpu_snapped_boundary() {
         use crate::components::text_field_editable;
-        use crate::render::snap_to_pixel_center;
+        use crate::scene_rules::snap_to_pixel_center;
         use crate::text_edit::TextEditState;
 
         let theme = WgpuTheme::default();

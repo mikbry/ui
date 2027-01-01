@@ -483,7 +483,7 @@ fn place_picture(
 /// matching every pre-#261-follow-up hinted key's own implicit assumption.
 ///
 /// `primitives` is the *same* flat, ordered stream
-/// `crate::render::apply_transform_primitive` walks at render time —
+/// `crate::scene_rules::apply_transform_primitive` walks at render time —
 /// [`Primitive::PushTransform`]/[`Primitive::PopTransform`] markers included
 /// — so this rewrite tracks its own
 /// [`ActiveTransform`](crate::types::ActiveTransform) stack over that same
@@ -564,7 +564,7 @@ pub(crate) fn expand_slug_text_in(
         hidden.see(primitive, transform_stack.last());
         match primitive {
             Primitive::PushTransform(_) | Primitive::PopTransform => {
-                crate::render::apply_transform_primitive(primitive, &mut transform_stack);
+                crate::scene_rules::apply_transform_primitive(primitive, &mut transform_stack);
                 out.push(primitive.clone());
             }
             Primitive::Text(text) => {
@@ -674,7 +674,7 @@ fn active_node_scale(transform_stack: &[crate::types::ActiveTransform]) -> f32 {
     // the resulting blob identical to this same glyph
     // un-transformed, maximizing the chance of a cache hit
     // against an unrelated un-transformed instance.
-    if raw_node_scale.abs() < crate::render::MIN_VISIBLE_SCALE_PX_PER_UNIT {
+    if raw_node_scale.abs() < crate::scene_rules::MIN_VISIBLE_SCALE_PX_PER_UNIT {
         1.0
     } else {
         raw_node_scale

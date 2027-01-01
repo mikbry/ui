@@ -122,6 +122,7 @@ pub mod dropdowns;
 pub mod render;
 pub mod render_command;
 pub mod renderer;
+mod scene_rules;
 pub mod scroll;
 #[doc(hidden)]
 pub mod scroll_input;

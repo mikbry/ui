@@ -9,7 +9,7 @@ use mikui_runtime::animation::{advance, reduced_motion};
 
 use crate::components::spinner::swept_radii;
 use crate::fade::Fade;
-use crate::render::{apply_transform_primitive, transform_clip_radii, transform_clip_rect};
+use crate::scene_rules::{apply_transform_primitive, transform_clip_radii, transform_clip_rect};
 use crate::tessellation::clamp_corner_radii;
 use crate::types::{ActiveTransform, CornerRadii, Point, Primitive, Rect, Scene, Size};
 
