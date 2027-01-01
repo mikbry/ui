@@ -257,6 +257,7 @@ On the Web (wasm32) there are no threads to block: `Blocking`, `BlockingError`,
 - `TextError`
 - `TextFieldKind`
 - `TextSize`
+- `TextSmoothing`
 - `TextureHandle`
 - `TextVariant`
 - `TextVariantParseError`
