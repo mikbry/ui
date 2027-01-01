@@ -127,15 +127,16 @@ impl SlugConfig {
 ///
 /// Every field is a real value, never a pre-hashed surrogate, so equality and
 /// hashing are exact. Subpixel position, scene/layout placement, and output
-/// format are always excluded. Pixel size and hinting are excluded too **as
-/// long as [`hint`](Self::hint) is `None`** (the unhinted case, and every
-/// caller that never requests hinting): that blob is size-independent, one
-/// per glyph regardless of size. Requesting a non-[`HintingMode::None`] mode
-/// sets `hint`, which folds the target pixel size into the key (#261) — a
-/// grid-fit outline is inherently a function of the pixel size it was fit
-/// to, so a hinted 13px blob and a hinted 20px blob must not alias. This
-/// keeps the `None` path's one-blob-per-glyph cache density completely
-/// unaffected by a caller that opts into hinting at several sizes.
+/// format are always excluded. Pixel size is in the key only as far as it
+/// changes the outline, through [`hint`](Self::hint) and
+/// [`outset`](Self::outset). Hinting is excluded as long as `hint` is `None`
+/// (the unhinted case, and every caller that never requests hinting): that
+/// blob does not depend on hinting at any size. Requesting a
+/// non-[`HintingMode::None`] mode sets `hint`, which folds the target pixel
+/// size into the key (#261) — a grid-fit outline is inherently a function of
+/// the pixel size it was fit to, so a hinted 13px blob and a hinted 20px blob
+/// must not alias. A caller that opts into hinting at several sizes leaves the
+/// unhinted blobs unaffected.
 /// `outline_transform` carries only outline-local synthesis/normalization,
 /// never the glyph quad position.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -147,6 +148,8 @@ pub struct SlugGlyphKey {
     pub synthesis_flags: u32,
     pub outline_transform: Affine2Fixed,
     pub hint: Option<SlugHintSpec>,
+    /// Weight added to the outline, in 1/4096 em; 0 is none.
+    pub outset: u16,
 }
 
 /// The pixel-size-dependent half of a hinted [`SlugGlyphKey`]: which
@@ -181,6 +184,19 @@ impl SlugHintSpec {
 }
 
 impl SlugGlyphKey {
+    /// Which cap of [`SlugBlobCache`] the entry counts under: 1 for a hinted
+    /// one with no outset, otherwise 0.
+    fn cap_kind(&self) -> usize {
+        usize::from(self.hint.is_some() && self.outset == 0)
+    }
+
+    /// This key for the outline with `outset` added (see
+    /// [`mikui_text::outset_outline`]).
+    #[must_use]
+    pub fn with_outset(self, outset: u16) -> Self {
+        Self { outset, ..self }
+    }
+
     /// Propagate a Slug run's canonical identity into an outline-cache key.
     ///
     /// This is #67's #65-side propagation seam: a [`TextRenderClass::Slug`](mikui_text::TextRenderClass)
@@ -226,6 +242,7 @@ impl SlugGlyphKey {
                 mode: run.hinting,
                 size_px_q26_6: (run.font_size_px * device_pixel_ratio * 64.0).round() as i32,
             }),
+            outset: 0,
         }
     }
 }
@@ -609,8 +626,8 @@ pub(crate) fn build_bands(
     (bands, stream)
 }
 
-/// Default cap on the number of **hinted** ([`SlugGlyphKey::hint`] `Some`)
-/// blobs a [`SlugBlobCache`] retains before it starts evicting (#261's
+/// Default cap on the number of **hinted** ([`SlugGlyphKey::hint`] `Some`,
+/// with no outset) blobs a [`SlugBlobCache`] retains before it evicts (#261's
 /// "hinted-mode cache growth" follow-up scope). A hinted run keeps one blob
 /// per *(glyph, size)* pair ever requested, so it can grow without bound. A
 /// themed UI's own type scale is typically a handful of
@@ -697,7 +714,7 @@ impl SlugBlobCache {
     /// Count a hit of `key`, which makes it the last to be evicted.
     fn used(&mut self, key: &SlugGlyphKey) -> Option<(Arc<SlugGlyph>, f32)> {
         let entry = self.blobs.get_mut(key)?;
-        let by_use = &mut self.by_use[usize::from(key.hint.is_some())];
+        let by_use = &mut self.by_use[key.cap_kind()];
         if let Some(key) = by_use.remove(&entry.last_used) {
             by_use.insert(self.tick, key);
         }
@@ -708,7 +725,7 @@ impl SlugBlobCache {
     /// Store a new blob, evicting the least recently used of its kind if that
     /// kind is full. A cap of 0 still keeps the blob being stored.
     fn store(&mut self, key: SlugGlyphKey, blob: &Arc<SlugGlyph>, units_per_em: f32) {
-        let kind = usize::from(key.hint.is_some());
+        let kind = key.cap_kind();
         if self.by_use[kind].len() >= self.max_blobs[kind] {
             if let Some((_, oldest)) = self.by_use[kind].pop_first() {
                 self.blobs.remove(&oldest);
@@ -891,6 +908,7 @@ mod tests {
             synthesis_flags: 0,
             outline_transform: Affine2Fixed::IDENTITY,
             hint: None,
+            outset: 0,
         }
     }
 

@@ -33,6 +33,7 @@ fn key_for(font_id: FontId, glyph_id: u32) -> SlugGlyphKey {
         synthesis_flags: 0,
         outline_transform: Affine2Fixed::IDENTITY,
         hint: None,
+        outset: 0,
     }
 }
 

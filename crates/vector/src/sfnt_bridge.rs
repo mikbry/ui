@@ -46,7 +46,9 @@
 
 use std::sync::Arc;
 
-use mikui_text::{hint_outline_with_zones, GlyphOutline, OutlineCommand, SfntError, SfntFace};
+use mikui_text::{
+    hint_outline_with_zones, outset_outline, GlyphOutline, OutlineCommand, SfntError, SfntFace,
+};
 
 use crate::path::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 use crate::slug::{SlugBlobCache, SlugEncodeError, SlugGlyph, SlugGlyphKey};
@@ -135,12 +137,15 @@ impl From<SlugEncodeError> for TextExtractionError {
 /// it is converted/encoded — `key` already folds the size into the cache
 /// identity (see [`SlugGlyphKey::hint`]), so a hinted miss at a new size
 /// never aliases onto an unhinted or differently-sized hinted blob.
-/// `key.hint == None` takes the exact pre-#261 path: no outline mutation,
-/// byte-identical output. `spec.mode == HintingMode::Autohint` (#261
+/// `key.hint == None` with no `key.outset` takes the exact pre-#261 path: no
+/// outline mutation, byte-identical output. `spec.mode == HintingMode::Autohint` (#261
 /// follow-up scope item 3) passes `face`'s own [`SfntFace::blue_zones`] —
 /// computed once per face and cached there — so Autohint's cross-glyph
 /// alignment actually has font-wide zones to work with; every other mode
 /// ignores them.
+///
+/// A `key.outset` above 0 then adds that weight to the outline, hinted or
+/// not ([`mikui_text::outset_outline`]).
 pub fn extract_slug_glyph(
     cache: &mut SlugBlobCache,
     key: SlugGlyphKey,
@@ -149,6 +154,7 @@ pub fn extract_slug_glyph(
     let glyph_id = u16::try_from(key.glyph_id)
         .map_err(|_| TextExtractionError::MissingOutlineData("glyph id exceeds u16 range"))?;
     let hint = key.hint;
+    let outset = key.outset;
     let units_per_em = face.units_per_em() as f32;
 
     cache.get_or_try_encode_with_units_per_em(key, units_per_em, || {
@@ -165,6 +171,10 @@ pub fn extract_slug_glyph(
                 )
             }
             None => outline,
+        };
+        let outline = match outset {
+            0 => outline,
+            outset => outset_outline(&outline, outset),
         };
         outline_to_vector_path(&outline)
     })
@@ -303,5 +313,115 @@ mod tests {
             TextExtractionError::from(SlugEncodeError::EmptyOutline),
             TextExtractionError::MissingOutlineData("outline is empty: no drawable curves")
         );
+    }
+
+    const LATO: &[u8] = include_bytes!("../../text/tests/fixtures/lato/Lato-Regular.ttf");
+
+    fn lato() -> SfntFace {
+        SfntFace::parse(std::sync::Arc::from(LATO.to_vec()), 0).expect("Lato decodes")
+    }
+
+    fn h_key(face: &SfntFace) -> SlugGlyphKey {
+        SlugGlyphKey {
+            font_id: mikui_text::FontIdAllocator::new().allocate().unwrap(),
+            font_generation: 0,
+            glyph_id: u32::from(face.glyph_index('H').unwrap()),
+            variation_axes: mikui_text::VariationSettings::empty(),
+            synthesis_flags: 0,
+            outline_transform: mikui_text::Affine2Fixed::IDENTITY,
+            hint: None,
+            outset: 0,
+        }
+    }
+
+    fn cache() -> SlugBlobCache {
+        SlugBlobCache::new(crate::slug::SlugConfig::new(4, 4, 1))
+    }
+
+    #[test]
+    fn keys_that_differ_only_in_the_outset_give_two_blobs() {
+        let face = lato();
+        let key = h_key(&face);
+        let mut cache = cache();
+        let plain = extract_slug_glyph(&mut cache, key.clone(), &face).unwrap();
+        let heavy = extract_slug_glyph(&mut cache, key.clone().with_outset(100), &face).unwrap();
+        assert_eq!(cache.len(), 2);
+        assert!(heavy.bounds.x_max > plain.bounds.x_max, "the outline grew");
+        assert!(heavy.bounds.y_max > plain.bounds.y_max, "the top rose");
+    }
+
+    #[test]
+    fn an_outset_of_zero_is_the_plain_key_and_blob() {
+        let face = lato();
+        let key = h_key(&face);
+        let mut cache = cache();
+        assert_eq!(key.clone().with_outset(0), key);
+        let plain = extract_slug_glyph(&mut cache, key.clone(), &face).unwrap();
+        let zero = extract_slug_glyph(&mut cache, key.with_outset(0), &face).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&plain, &zero));
+        assert_eq!((cache.misses(), cache.hits()), (1, 1));
+    }
+
+    #[test]
+    fn a_blob_with_an_outset_is_built_once() {
+        let face = lato();
+        let key = h_key(&face).with_outset(48);
+        let mut cache = cache();
+        let first = extract_slug_glyph(&mut cache, key.clone(), &face).unwrap();
+        let second = extract_slug_glyph(&mut cache, key, &face).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+        assert_eq!((cache.misses(), cache.hits()), (1, 1));
+    }
+
+    #[test]
+    fn entries_with_an_outset_do_not_count_as_hinted() {
+        let face = lato();
+        let key = h_key(&face);
+        let mut cache =
+            SlugBlobCache::with_max_hinted_blobs(crate::slug::SlugConfig::new(4, 4, 1), 1);
+        extract_slug_glyph(&mut cache, key.clone().with_outset(48), &face).unwrap();
+        extract_slug_glyph(&mut cache, key.with_outset(68), &face).unwrap();
+        assert_eq!(cache.len(), 2);
+    }
+
+    #[test]
+    fn hinted_entries_with_an_outset_count_with_the_unhinted_ones() {
+        let face = lato();
+        let key = SlugGlyphKey {
+            hint: Some(crate::slug::SlugHintSpec {
+                mode: mikui_text::HintingMode::Light,
+                size_px_q26_6: 13 * 64,
+            }),
+            ..h_key(&face)
+        };
+        let mut cache =
+            SlugBlobCache::with_max_hinted_blobs(crate::slug::SlugConfig::new(4, 4, 1), 1);
+        extract_slug_glyph(&mut cache, key.clone().with_outset(48), &face).unwrap();
+        extract_slug_glyph(&mut cache, key.with_outset(68), &face).unwrap();
+        assert_eq!(cache.len(), 2);
+    }
+
+    #[test]
+    fn hinting_comes_before_the_outset() {
+        let face = lato();
+        let key = SlugGlyphKey {
+            hint: Some(crate::slug::SlugHintSpec {
+                mode: mikui_text::HintingMode::Light,
+                size_px_q26_6: 13 * 64,
+            }),
+            ..h_key(&face)
+        };
+        let spec = key.hint.unwrap();
+        let glyph = face.glyph_index('H').unwrap();
+        let hinted = mikui_text::hint_outline(
+            &face.glyph_outline(glyph).unwrap(),
+            spec.scale_px_per_unit(f32::from(face.units_per_em())),
+            spec.mode,
+        );
+        let expected = mikui_text::outset_outline(&hinted, 100).ink_bounds;
+        let blob = extract_slug_glyph(&mut cache(), key.with_outset(100), &face).unwrap();
+        assert_eq!(blob.bounds.y_max, expected.max_y);
+        assert_eq!(blob.bounds.x_max, expected.max_x);
+        assert!(expected.max_y > hinted.ink_bounds.max_y);
     }
 }
