@@ -331,21 +331,11 @@ impl EmbeddedRenderer {
         }
         let source = target.source.create_view(&Default::default());
         let destination = target.destination.create_view(&Default::default());
-        self.render_into_internal(
-            device,
-            queue,
-            encoder,
-            &destination,
-            size,
-            scene,
-            text_system,
-            None,
-            Some(&source),
-            None,
-            // The source is a caller's snapshot without the UI: a scrim must not
-            // sample it.
-            false,
-        );
+        // The source is a caller's snapshot without the UI: a scrim must not
+        // sample it, so the frame is not readable.
+        let mut frame = super::EmbeddedFrame::new(device, queue, encoder, &destination, size);
+        frame.backdrop_source = Some(&source);
+        let Ok(()) = crate::scene::Backend::draw(self, scene, text_system, frame);
         if let Some(blur) = &mut self.backdrop {
             blur.host_region_4k = false;
             blur.host_half_resolution = false;

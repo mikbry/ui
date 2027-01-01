@@ -2,7 +2,10 @@
 //! lowered to a [`Scene`]; a backend draws it. Nothing here names a GPU, a
 //! window or a component.
 
+pub mod backend;
 pub mod command;
+
+pub use backend::Backend;
 
 #[cfg(feature = "slug")]
 use std::sync::Arc;
