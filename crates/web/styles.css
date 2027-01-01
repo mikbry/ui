@@ -1360,6 +1360,7 @@
     --group-ring: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
   }
   :where(.input-group-disabled :is([data-slot="input-group-addon"], [data-input-group-addon])) { opacity: 0.5; }
+
   /* `Tabs` (#581): mirrors real shadcn/Radix `TabsList`/`TabsTrigger` —
      a muted track (`bg-muted`) with the active trigger lifted onto
      `--background` with a shadow, unlike `.segmented-select`'s flat,
