@@ -22,6 +22,7 @@ impl WgpuApp {
             WindowEvent::Touch(touch) => self.route_finger(touch),
             WindowEvent::Focused(false) => {
                 self.touch_pan = None;
+                self.fingers_down.clear();
                 self.drop_tap();
                 false
             }
