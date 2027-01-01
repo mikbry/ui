@@ -120,7 +120,7 @@ pub(crate) fn snap_stroked_quads<'a>(
                 let Some(snapped) = snap_box(rect, ratio_x, ratio_y) else {
                     return primitive.clone();
                 };
-                let (left, top) = (snapped.origin.x, snapped.origin.y);
+                let left = snapped.origin.x;
                 let stroke = quad.stroke.map(|mut stroke| {
                     let inner_x = (rect.origin.x + stroke.width) * ratio_x;
                     let inner_y = (rect.origin.y + stroke.width) * ratio_y;

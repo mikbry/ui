@@ -1333,6 +1333,16 @@ impl CanvasApp {
                         })
             });
         self.interaction.hovered_node = hovered_node;
+        let cursor = self
+            .pointer
+            .present_cursor(self.device_pixel_ratio)
+            .filter(|&point| !self.over_bar() && !self.dropdowns.contains(point));
+        // A change is drawn by the walk below.
+        self.registry
+            .hover_passive(self.core.tree(), &self.hit_tests, cursor, |id| {
+                self.overlay_node_allowed(id)
+                    && cursor.is_some_and(|point| self.overlay_hit_allowed(id, point))
+            });
         if self
             .dismissed_tooltip
             .is_some_and(|id| hovered_node != Some(id) && self.interaction.focused_node != Some(id))

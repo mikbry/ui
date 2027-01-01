@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use mikui_core::components::{
-    Badge, BadgeVariant, ButtonIconPosition, Field, Mikui, TextField, View,
+    Badge, BadgeVariant, Button, ButtonIconPosition, Field, Mikui, ScrollArea, TextField, View,
 };
 use mikui_runtime::animation::set_reduced_motion;
 use mikui_runtime::{NodeId, NodeKind};
@@ -19,7 +19,7 @@ use crate::tessellation::snap_box;
 use crate::theme::button_paint_tests::chevron;
 use crate::theme::{css_neutral_fill, recipe_color, srgb_over, WgpuTheme};
 use crate::transitions::tests::preference;
-use crate::types::{Color, Primitive, Quad, Rect, Size, Text};
+use crate::types::{Color, Point, Primitive, Quad, Rect, Size, Text};
 use crate::walker::seed_ambient_background;
 use crate::walker::{walk_app_tree_cached, WalkCache, WalkOptions, WalkOutput, WalkStats};
 use crate::WgpuRendererRegistry;
@@ -568,5 +568,86 @@ fn a_label_badge_follows_its_field_as_the_label_does() {
         let output = page.frame(0);
         let colour = text(&output, "Beta").style.color;
         assert_eq!(colour == destructive(&page), takes, "{variant:?}");
+    }
+}
+
+fn middle(rect: Rect) -> Point {
+    let (x, y) = (rect.origin.x, rect.origin.y);
+    Point::new(x + rect.size.width / 2., y + rect.size.height / 2.)
+}
+
+/// Hover at `point` as a host does, and say whether a walk is owed.
+fn point_at(page: &Page, output: &WalkOutput, point: Option<Point>) -> bool {
+    page.registry
+        .hover_passive(page.core.tree(), &output.hit_tests, point, |_| true)
+}
+
+#[test]
+fn a_ghost_or_link_badge_without_a_link_hovers_without_a_hit() {
+    let _lock = preference();
+    for variant in [BadgeVariant::Ghost, BadgeVariant::Link] {
+        let mut page = one(Badge::new("New").variant(variant).nova());
+        let node = page.badges()[0];
+        page.frame(0);
+        let rest = page.frame(0);
+        assert!(rest.hit_tests.iter().all(|hit| hit.node != node));
+        let at = middle(place(&rest, node));
+
+        assert!(point_at(&page, &rest, Some(at)), "{variant:?}");
+        assert!(!point_at(&page, &rest, Some(at)));
+        page.frame(0);
+        let hovered = page.frame(END);
+        assert_ne!(hovered.scene.primitives, rest.scene.primitives);
+        assert_eq!(hovered.hit_tests.len(), rest.hit_tests.len());
+
+        assert!(point_at(&page, &hovered, None));
+        page.frame(END);
+        let left = page.frame(2 * END);
+        assert_eq!(left.scene.primitives, rest.scene.primitives, "{variant:?}");
+    }
+}
+
+#[test]
+fn a_covered_or_clipped_badge_is_not_hovered() {
+    let mut page = Page::new(
+        View::new()
+            .child(Button::new("Before"))
+            .child(
+                ScrollArea::new()
+                    .class("h-3")
+                    .child(Badge::new("New").variant(BadgeVariant::Ghost).nova()),
+            )
+            .child(Button::new("After")),
+    );
+    let node = page.badges()[0];
+    let output = page.frame(0);
+    let rect = place(&output, node);
+    let top = Point::new(middle(rect).x, rect.origin.y + 4.);
+    let below = Point::new(top.x, rect.origin.y + 15.);
+    assert!(!point_at(&page, &output, Some(below)), "clipped");
+    assert!(point_at(&page, &output, Some(top)));
+    assert!(point_at(&page, &output, None));
+
+    // A button's own entry, laid over the badge.
+    let mut buttons: Vec<_> = output
+        .hit_tests
+        .iter()
+        .filter(|hit| {
+            let node = page.core.tree().get(hit.node);
+            matches!(node.map(|n| &n.kind), Some(NodeKind::Button(_)))
+        })
+        .cloned()
+        .collect();
+    buttons.dedup_by_key(|hit| hit.node);
+    assert_eq!(buttons.len(), 2);
+    for (button, covers) in buttons.into_iter().zip([false, true]) {
+        let mut over = button;
+        over.rect = rect;
+        let hits = [over];
+        let found = page
+            .registry
+            .hover_passive(page.core.tree(), &hits, Some(top), |_| true);
+        assert_eq!(found, !covers, "painted after: {covers}");
+        point_at(&page, &output, None);
     }
 }

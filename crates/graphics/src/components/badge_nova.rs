@@ -26,6 +26,13 @@ pub(crate) fn details(props: &Value) -> ButtonDetails {
         .unwrap_or_default()
 }
 
+/// A `ghost` or `link` Badge changes under the pointer also where it is no link.
+pub(crate) fn hovers_without_a_hit(props: &Value) -> bool {
+    props["nova"] == true
+        && !props["href"].is_string()
+        && matches!(props["variant"].as_str(), Some("ghost" | "link"))
+}
+
 pub(crate) fn chrome_width(details: &ButtonDetails) -> f32 {
     let recipe = badge();
     (recipe.inset(details.has_start()) + recipe.inset(details.has_end())) as f32
@@ -40,7 +47,9 @@ pub(crate) fn paint(
 ) {
     let details = details(props);
     let link = props["href"].is_string();
-    let hover = ctx.hovered_node == Some(node.id);
+    let passive = hovers_without_a_hit(props);
+    let hover = ctx.hovered_node == Some(node.id)
+        || passive && ctx.registry.passive.borrow().hovered == Some(node.id);
     let focus = link && ctx.focused_node == Some(node.id);
     let invalid = ctx
         .tree
@@ -182,7 +191,10 @@ pub(crate) fn paint(
     if focus {
         outline(ctx.scene, boxed, radius, dark);
     }
-    if link {
+    if passive {
+        let entry = crate::passive_hover::entry(node.id, rect, corner_radii);
+        ctx.hits.push(entry);
+    } else if link {
         ctx.hits.push(HitTestEntry {
             node: node.id,
             rect,

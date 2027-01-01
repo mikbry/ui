@@ -105,6 +105,7 @@ pub mod high_level;
 // `InputRouter` directly rather than re-deriving its modal-stack/Tab-trap
 // contract from scratch.
 pub mod input_router;
+mod passive_hover;
 #[cfg(native_shell)]
 pub(crate) mod platform;
 pub mod pointer;

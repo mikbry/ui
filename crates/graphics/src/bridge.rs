@@ -337,6 +337,7 @@ pub struct WgpuRendererRegistry {
     pub(crate) spinner_geometry: bool,
     /// The built-in Badge renderer is the one registered.
     pub(crate) badge_replayed: bool,
+    pub(crate) passive: std::cell::RefCell<crate::passive_hover::PassiveHover>,
     // The test-only #253 probe must not trust a replaceable type name.
     #[cfg(test)]
     probe_builtin_separator: bool,
@@ -370,6 +371,25 @@ impl WgpuRendererRegistry {
     /// Hosts rendering the full surface can leave this unset.
     pub fn set_visible_viewport(&mut self, viewport: Option<crate::types::Rect>) {
         self.visible_viewport = viewport;
+    }
+
+    /// Hover the box under `cursor` that takes no pointer, such as a `ghost`
+    /// Badge that is no link: the hit list of the last walk does not hold it.
+    /// `cursor` is `None` where nothing may be hovered, and `allowed` may
+    /// refuse the box found. `true` when another one, or none, is hovered
+    /// now: walk again.
+    pub fn hover_passive(
+        &self,
+        tree: &mikui_runtime::AppTree,
+        hits: &[crate::walker::HitTestEntry],
+        cursor: Option<crate::types::Point>,
+        allowed: impl Fn(mikui_runtime::NodeId) -> bool,
+    ) -> bool {
+        let mut passive = self.passive.borrow_mut();
+        let next = cursor
+            .and_then(|point| passive.under(tree, hits, point))
+            .filter(|&id| allowed(id));
+        std::mem::replace(&mut passive.hovered, next) != next
     }
 
     /// Set the physical pixels per logical one of the surface the next walks
@@ -456,6 +476,7 @@ impl WgpuRendererRegistry {
             chart_geometry: false,
             spinner_geometry: false,
             badge_replayed: false,
+            passive: Default::default(),
             #[cfg(test)]
             probe_builtin_separator: false,
         }
