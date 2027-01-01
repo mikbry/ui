@@ -5,9 +5,10 @@ use std::rc::Rc;
 
 use mikui_core::components::select::{list_touched, SelectOption};
 use mikui_core::components::{
-    Button, Checkbox, Combobox, Component, DropdownMenu, MenuEntry, Mikui, ScrollArea,
-    SegmentedSelect, Select, Switch, TabItem, Tabs, Text, View,
+    Button, Checkbox, Combobox, Component, DropdownMenu, LowerToTree, MenuEntry, Mikui, ScrollArea,
+    SegmentedSelect, Select, Switch, TabItem, Tabs, Text, ToastPlacement, ToastViewport, View,
 };
+use mikui_core::headless::toast::{ToastTarget, ToastVariant};
 use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
 use mikui_runtime::NodeId;
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -15,6 +16,7 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use crate::app::WgpuApp;
 use crate::bridge::WgpuRendererRegistry;
 use crate::platform::{DeviceId, PhysicalPosition, Touch, TouchPhase};
+use crate::render::RenderOutcome;
 use crate::types::{Point, Size};
 
 type Count = Rc<Cell<usize>>;
@@ -34,16 +36,19 @@ fn app(child: impl Component + 'static) -> WgpuApp {
 }
 
 fn touch(app: &mut WgpuApp, phase: TouchPhase, finger: u64, point: Point) {
+    let touch = contact(app, phase, finger, point);
+    app.own_window_event(WindowEvent::Touch(touch), &mut None);
+}
+
+fn contact(app: &WgpuApp, phase: TouchPhase, finger: u64, point: Point) -> Touch {
     let scale = app.cursor_scale_factor();
-    let location = PhysicalPosition::new(point.x as f64 * scale, point.y as f64 * scale);
-    let event = WindowEvent::Touch(Touch {
+    Touch {
         device_id: DeviceId::dummy(),
         phase,
-        location,
+        location: PhysicalPosition::new(point.x as f64 * scale, point.y as f64 * scale),
         force: None,
         id: finger,
-    });
-    app.own_window_event(event, &mut None);
+    }
 }
 
 fn tap(app: &mut WgpuApp, point: Point) {
@@ -404,11 +409,8 @@ fn a_finger_does_not_end_what_the_mouse_holds() {
     assert_eq!(*pressed.borrow(), ['A', 'B']);
 }
 
-#[test]
-fn a_finger_lifted_while_another_drags_a_divider_is_forgotten() {
-    let (count, press) = counter();
-    let mut app = app(Button::new("Add").on_press(press));
-    let (_, button) = controls(&app)[0];
+/// Returns where a finger meets the divider.
+fn add_divider(app: &mut WgpuApp) -> Point {
     let root = app.core.as_ref().unwrap().borrow().tree().root();
     let half = PanelLimits {
         min: 10.0,
@@ -419,8 +421,99 @@ fn a_finger_lifted_while_another_drags_a_divider_is_forgotten() {
         .mount_resizable(root, "w-96 h-24 shrink-0", model, false, |_, _, _, _| {})
         .unwrap();
     app.rebuild_scene_from_tree();
-    let divider = controls(&app).into_iter().find(|(id, _)| *id == split);
-    let (_, divider) = divider.expect("a divider");
+    let divider = controls(app).into_iter().find(|(id, _)| *id == split);
+    divider.expect("a divider").1
+}
+
+/// Returns where a finger closes the Toast.
+fn add_toast(app: &mut WgpuApp) -> Point {
+    let mount = {
+        let mut core = app.core.as_ref().unwrap().borrow_mut();
+        let registry = core.registry().clone();
+        let tree = core.tree_mut();
+        let root = tree.root();
+        ToastViewport::new(ToastPlacement::BottomRight)
+            .lower_to_tree(tree, root, &registry)
+            .unwrap()
+    };
+    let id = app.push_toast(mount, ToastVariant::Info, "Saved", None);
+    let id = id.expect("a Toast");
+    app.update_frame();
+    app.handle_render_outcome_for_redraw(RenderOutcome::Drawn);
+    let layout = app.toast_stack(mount).unwrap().layout();
+    let mut regions = layout.hit_regions.iter();
+    let close = regions.find(|hit| hit.target == ToastTarget::Dismiss(id));
+    close.expect("a close control").rect.center()
+}
+
+/// Plays a finger on a button and a second one at a place that `add` makes, then
+/// lifts them in both orders, through the events of winit and through the touches
+/// of a host without them. `taken` tells that the place took the second finger,
+/// once it is down and once both are lifted.
+fn a_finger_beside(add: fn(&mut WgpuApp) -> Point, taken: fn(&WgpuApp, bool) -> bool) {
+    use TouchPhase::{Ended, Started};
+    let winit: fn(&mut WgpuApp, TouchPhase, u64, Point) = touch;
+    let own: fn(&mut WgpuApp, TouchPhase, u64, Point) = |app, phase, finger, point| {
+        let touch = contact(app, phase, finger, point);
+        app.handle_touch(&touch);
+    };
+    let mut wrong = Vec::new();
+    for (host, send) in [("winit", winit), ("own", own)] {
+        for first_up in [1, 2] {
+            let (count, press) = counter();
+            let mut app = app(Button::new("Add").on_press(press));
+            let (button, point) = controls(&app)[0];
+            let beside = add(&mut app);
+            send(&mut app, Started, 1, point);
+            assert_eq!(app.armed_node, Some(button));
+            send(&mut app, Started, 2, beside);
+            assert!(taken(&app, true), "{host}: the second finger is on it");
+            let looks_pressed = app.armed_node.is_some();
+            for finger in [first_up, 3 - first_up] {
+                let at = if finger == 1 { point } else { beside };
+                send(&mut app, Ended, finger, at);
+            }
+            assert!(taken(&app, false), "{host}: the second finger was on it");
+            if looks_pressed || count.get() != 0 {
+                wrong.push((host, first_up, looks_pressed, count.get()));
+            }
+            // With both gone, a tap is a tap again.
+            let before = count.get();
+            send(&mut app, Started, 3, point);
+            send(&mut app, Ended, 3, point);
+            assert_eq!(count.get(), before + 1);
+        }
+    }
+    assert!(wrong.is_empty(), "host, first up, look, presses: {wrong:?}");
+}
+
+#[test]
+fn a_second_finger_on_a_toast_ends_the_tap_of_the_first() {
+    // Only a finger that the Toast took closes it.
+    a_finger_beside(add_toast, |app, down| {
+        down || {
+            let core = app.core.as_ref().unwrap().borrow();
+            let root = core.tree().get(core.tree().root()).unwrap();
+            let mount = *root.children.last().unwrap();
+            app.toast_stack(mount)
+                .is_none_or(|stack| stack.stack().active().is_empty())
+        }
+    });
+}
+
+#[test]
+fn a_second_finger_on_a_divider_ends_the_tap_of_the_first() {
+    a_finger_beside(add_divider, |app, down| {
+        app.resizable_input.press.is_some() == down
+    });
+}
+
+#[test]
+fn a_finger_lifted_while_another_drags_a_divider_is_forgotten() {
+    let (count, press) = counter();
+    let mut app = app(Button::new("Add").on_press(press));
+    let (_, button) = controls(&app)[0];
+    let divider = add_divider(&mut app);
     let empty = Point::new(700.0, 500.0);
     touch(&mut app, TouchPhase::Started, 1, empty);
     touch(&mut app, TouchPhase::Started, 2, divider);
