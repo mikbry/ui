@@ -393,6 +393,10 @@ with a picture or an unknown surface behind it, too little contrast, too little
 ink, or something else in its box, and a text that the page draws over the
 canvas. A pane that cannot be read at 2x is listed with its reason. The
 measure is [viewer-ink.mjs](viewer-ink.mjs).
+From the same captures, each **Spinner** that both panes name is compared by
+where its ink lies in its box (the share in each cell of a 4 by 4 raster, `wrong`
+when more than 20 % is in other cells), so another glyph is found; the canvas
+names none inside a Button or Badge, which is listed as not compared.
 
 The canvas states no border, so a line drawn too thin shows only in pixels. From
 the same captures, the **edge** of each pair of controls of which the reference

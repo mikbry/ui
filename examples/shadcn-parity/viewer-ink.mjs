@@ -114,3 +114,47 @@ export function inkOf(image, scale, origin, item, stated, height = item.height, 
   if (off > OFF_SHARE * pixels.length) return { reason: 'something else is drawn in the box of the text' };
   return { ink: ink / scale ** 2 };
 }
+
+// The raster over a Spinner's box, and the share of ink in other cells that is still
+// the same glyph. Of one glyph drawn by the canvas and by the browser, 12 to 32 px at
+// 1x and 2x, 5.8 % at most was elsewhere; of Lucide's "loader" for the arc, 42 % at least.
+export const GLYPH_GRID = 4;
+export const GLYPH_SAME = 0.2;
+// Differences from the ground up to this, of 255, are its noise.
+const NOISE = 8;
+
+/**
+ * `{ cells }`: the share of the ink of `box` in each cell of a `grid` by `grid`
+ * raster over it, whatever the ink's colour; or `{ reason }`. A pixel counts in
+ * each cell by the area it covers there, so a box may lie at a fraction of a pixel.
+ */
+export function glyphOf(image, scale, origin, box, grid) {
+  const placed = { x: origin.x + box.x, y: origin.y + box.y, width: box.width, height: box.height };
+  const around = pixelsOf(image, placed, scale, AROUND);
+  if (!around) return { reason: 'the box reaches the edge of the picture' };
+  const { colour: ground, share } = groundOf(around);
+  if (share < GROUND_SHARE) return { reason: 'a picture or no one colour is behind it' };
+  const left = placed.x * scale, top = placed.y * scale, width = placed.width * scale, height = placed.height * scale;
+  // How much of the pixel at `n` lies in each cell along a side that starts at `from`.
+  const shares = (n, from, size) => Array.from({ length: grid }, (_, i) => Math.max(0,
+    Math.min(n + 1, from + (i + 1) * size / grid) - Math.max(n, from + i * size / grid)));
+  const cells = new Array(grid * grid).fill(0);
+  let strongest = 0;
+  for (let y = Math.floor(top); y < Math.ceil(top + height); y++) {
+    const down = shares(y, top, height);
+    for (let x = Math.floor(left); x < Math.ceil(left + width); x++) {
+      const i = (y * image.width + x) * image.channels;
+      const far = apart([image.data[i], image.data[i + 1], image.data[i + 2]], ground);
+      if (far <= NOISE) continue;
+      strongest = Math.max(strongest, far);
+      const across = shares(x, left, width);
+      down.forEach((h, row) => across.forEach((w, column) => { cells[row * grid + column] += far * w * h; }));
+    }
+  }
+  if (strongest < CONTRAST) return { reason: 'too little contrast with its ground' };
+  const total = cells.reduce((sum, v) => sum + v, 0);
+  return { cells: cells.map(v => v / total) };
+}
+
+/** The share of the ink that lies in other cells: 0 for the same places, 1 for none in common. */
+export const inkApart = (a, b) => a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / 2;
