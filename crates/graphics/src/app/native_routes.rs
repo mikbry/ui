@@ -8,7 +8,7 @@ use super::overlay_accessibility::{self, Hits, PartKind};
 use super::{WalkSnapshot, WgpuApp};
 use crate::components::navigation_menu::retained::{props, CONTROL};
 use mikui_a11y::{AccessNode, AccessTarget, AccessTree, PartId};
-use mikui_core::components::view_input::{TabindexFocus, ViewEvent, ViewInput};
+use mikui_core::components::view_input::{TabStopOnly, TabindexFocus, ViewEvent, ViewInput};
 use mikui_core::headless::{MenubarFocus, MenubarSelection};
 use mikui_runtime::{
     view_geometry::ElementAttributes, AccessRole, ActionId, AppTree, LocalAction, NodeId, NodeKind,
@@ -249,6 +249,10 @@ pub(super) fn routes(
         // its selected tab only.
         let press = shown && !node.actions.is_empty();
         return (focus, press.then_some(PressRoute::Tab));
+    }
+    // The shown panel of a view's own tabs, a stop of the Tab key and no more.
+    if node.role == AccessRole::TabPanel && tree.presentation::<TabStopOnly>(source).is_some() {
+        return (routed && walk.frames.get(source).is_ok(), None);
     }
     // The trigger or link of a Navigation Menu, which its menu routes.
     if matches!(node.role, AccessRole::Button | AccessRole::Link)

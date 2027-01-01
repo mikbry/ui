@@ -343,7 +343,8 @@ pub fn declared_access_semantics(
             }
         }
         AccessRole::TabPanel => {
-            semantics.focusable &= !semantics.disabled;
+            // The shown panel is a stop of the Tab key.
+            semantics.focusable = attribute("tabindex").is_some() && !semantics.disabled;
             if semantics.name.is_none() {
                 semantics.name = attribute("aria-labelledby").and_then(|id| name_of(tree, id));
             }

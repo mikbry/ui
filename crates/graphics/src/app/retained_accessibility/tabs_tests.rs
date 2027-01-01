@@ -90,7 +90,7 @@ fn expected(selected: usize) -> Vec<(AccessRole, String, bool, bool, bool)> {
         tab(0, "Account", false),
         tab(1, "Billing", true),
         tab(2, "Team", false),
-        (AccessRole::TabPanel, name.to_owned(), false, false, false),
+        (AccessRole::TabPanel, name.to_owned(), false, true, false),
         (AccessRole::StaticText, text.to_owned(), false, false, false),
     ]
 }
@@ -140,6 +140,24 @@ fn every_tab_takes_focus_and_a_press_selects_only_an_enabled_one() {
     assert_eq!(said(&frame(&mut owner)), expected(2));
     let mut fresh = tabs(2, false, &Log::default());
     assert_eq!(said(&frame(&mut owner)), said(&frame(&mut fresh)));
+}
+
+/// The role of the element that is said to hold the focus.
+fn focused_role(owner: &mut Owner) -> Option<AccessRole> {
+    let snapshot = frame(owner);
+    snapshot.get(snapshot.focus).map(|node| node.role)
+}
+
+#[test]
+fn the_shown_panel_is_said_to_hold_the_focus_the_tab_key_gives_it() {
+    for disabled in [false, true] {
+        let mut owner = tabs(0, disabled, &Log::default());
+        frame(&mut owner);
+        for _ in 0..if disabled { 1 } else { 2 } {
+            owner.app.borrow_mut().apply_tab_press(false);
+        }
+        assert_eq!(focused_role(&mut owner), Some(AccessRole::TabPanel));
+    }
 }
 
 #[test]
