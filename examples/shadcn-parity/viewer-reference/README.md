@@ -58,10 +58,9 @@ upstream destinations. [Attachment docs](https://ui.shadcn.com/docs/components/b
 [Published Rhea Attachment recipe](https://ui.shadcn.com/r/styles/base-rhea/attachment.json)
 [Photograph provenance](../images/attachment/README.md)
 
-## Select, Table and other previews
+## Select and other previews
 
-Select and Table still use initial previews. [Select recipe](https://ui.shadcn.com/r/styles/base-nova/select.json)
-[Table recipe](https://ui.shadcn.com/r/styles/base-nova/table.json)
+[Select recipe](https://ui.shadcn.com/r/styles/base-nova/select.json)
 
 The [row inventory](../viewer-examples.json) tracks all pages at the same revision.
 Calendar uses react-day-picker, Carousel uses Embla, Chart uses Recharts and
@@ -496,6 +495,16 @@ the pinned examples.
 [Switch docs](https://ui.shadcn.com/docs/components/base/switch)
 
 The RTL row imports the `-rtl` wrapper, the same file with the class rules of
+the pinned `packages/registry/src/transformers/transform-rtl.ts` applied.
+
+## Table
+
+The four rows use the Base Nova Table recipe with the pinned examples. Imports
+resolve locally, and Actions uses the shared Button and Dropdown Menu recipes.
+[Table docs](https://ui.shadcn.com/docs/components/base/table)
+[Table recipe](https://ui.shadcn.com/r/styles/base-nova/table.json)
+
+The RTL row imports `ui/table-rtl`, the same file with the class rules of
 the pinned `packages/registry/src/transformers/transform-rtl.ts` applied.
 
 ## Spinner

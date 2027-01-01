@@ -115,7 +115,7 @@ export function collectSources() {
       rust['Animation loop'] = excerpt(fixture + 'viewer-pane.mjs', /^export async function animatePaint/, /^}$/);
     }
     ref['Reference layout'] = excerpt(reference + 'reference.css');
-    ref['Reference version and adaptations'] = excerpt(reference + 'README.md', /^## Upstream sources/, /^## Select,/, -2);
+    ref['Reference version and adaptations'] = excerpt(reference + 'README.md', /^## Upstream sources/, /^## Select and/, -2);
     examples['button/' + id] = { rust: { ...rust, ...buttonParts, ...layout }, ref };
   }
 
@@ -744,6 +744,15 @@ export function collectSources() {
         ref['Reference frame'] = tsx('select-examples');
         if (id === 'align-item') Object.assign(ref, { Field: tsx('ui/field'), Switch: tsx('ui/switch'), Label: tsx('ui/label') });
         if (id === 'invalid') ref.Field = tsx('ui/field');
+      }
+      if (component === 'table') {
+        rust['Table API'] = excerpt('crates/core/src/components/table.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['DOM renderer'] = excerpt('crates/web/src/render.rs', /^        NodeKind::Table\(_\) => \{/, /^        NodeKind::Button\(/, -1, /^fn render_node/);
+        rust['WebGPU renderer'] = fn('crates/graphics/src/walker.rs', 'render_table_row');
+        if (id === 'actions') {
+          ref.Button = tsx('ui/button');
+          ref.Menu = tsx('ui/dropdown-menu');
+        }
       }
       if (component === 'separator') {
         rust['Separator API'] = excerpt('crates/core/src/components/separator.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
@@ -1377,7 +1386,7 @@ export function collectSources() {
     if (id === 'typography') rust.Blocks = fn(shared + 'typography.rs', 'examples');
     if (local) rust['Capture class filtering'] = fn(fixture + 'src/lib.rs', 'harness_class');
     const ref = {};
-    if (['select', 'table'].includes(id)) {
+    if (id === 'select') {
       ref.Example = tsx('examples/' + id + '-preview');
       ref.Component = tsx('ui/' + id);
     } else if (id === 'checkbox') {

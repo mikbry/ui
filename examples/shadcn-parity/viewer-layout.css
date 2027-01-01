@@ -18,3 +18,5 @@
 /* The ground of the Card's edge-to-edge example. */
 @theme inline { --color-muted: var(--muted, oklch(0.97 0 0)); }
 @source inline("bg-muted/50");
+/* The Table examples' first column. */
+@source inline("w-25");

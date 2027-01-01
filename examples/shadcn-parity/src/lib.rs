@@ -163,6 +163,8 @@ mod viewer_stand_ins;
 mod viewer_switch;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_switch_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_table;
 #[cfg(target_arch = "wasm32")]
 mod viewer_text_input;
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -2882,6 +2884,7 @@ mod canvas_demo {
                     | "scroll-area"
                     | "select"
                     | "separator"
+                    | "table"
                     | "sheet"
                     | "sidebar"
                     | "skeleton"

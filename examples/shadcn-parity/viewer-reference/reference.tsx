@@ -106,6 +106,8 @@ import { sheetExamples } from "./sheet-examples"
 import sheetRows from "../viewer-sheet-rows.json"
 import { separatorExamples } from "./separator-examples"
 import separatorRows from "../viewer-separator-rows.json"
+import { tableExamples } from "./table-examples"
+import tableRows from "../viewer-table-rows.json"
 import { selectExamples } from "./select-examples"
 import selectRows from "../viewer-select-rows.json"
 import { SelectPlaced, SelectSpecimens } from "./select-specimens"
@@ -171,7 +173,6 @@ import ButtonSecondary from "./examples/button-secondary"
 import ButtonSize from "./examples/button-size"
 import ButtonLoading from "./examples/button-spinner"
 import ButtonWithIcon from "./examples/button-with-icon"
-import { TablePreview } from "./examples/table-preview"
 import {
   LanguageProvider,
   LanguageSelector,
@@ -320,6 +321,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["resizable", { rows: resizableRows, examples: resizableExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["scroll-area", { rows: scrollAreaRows, examples: scrollAreaExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["select", { rows: selectRows, examples: selectExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["table", { rows: tableRows, examples: tableExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["separator", { rows: separatorRows, examples: separatorExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["sheet", { rows: sheetRows, examples: sheetExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["sidebar", { rows: sidebarRows, examples: sidebarExamples(child => <RtlExample>{child}</RtlExample>) }],
@@ -360,7 +362,6 @@ const documented = new Map<string, ExampleRowsProps>([
 ])
 
 const previews: ReadonlyMap<string, ReactNode> = new Map([
-  ["table", <TablePreview />],
   // Measured by ../measured, and listed nowhere.
   ["button-specimens", <ButtonSpecimens />],
   ["switch-specimens", <SwitchSpecimens />],

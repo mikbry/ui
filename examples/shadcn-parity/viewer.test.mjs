@@ -827,6 +827,21 @@ test('Select shows the public API, headless selection and pinned examples', () =
   assert.match(sources[examples['select/align-item'].rust['Align Item switch']].code, /set_select_align_item/);
 });
 
+test('Table shows the public element and pinned examples', () => {
+  const rows = readJson('./viewer-table-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'footer', 'actions', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['table/' + id];
+    assert.ok(sources[rust.Example].path.endsWith('/src/viewer_table/' + id + '.rs'));
+    assert.equal(sources[rust['Table API']].path, 'crates/core/src/components/table.rs');
+    assert.match(sources[rust['DOM renderer']].code, /NodeKind::Table\(_\)[\s\S]*NodeKind::TableCell/);
+    assert.match(sources[rust['WebGPU renderer']].code, /fn render_table_row/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/table-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith(id === 'rtl' ? '/ui/table-rtl.tsx' : '/ui/table.tsx'));
+  }
+});
+
 test('Separator shows the public element and pinned examples', () => {
   const rows = readJson('./viewer-separator-rows.json');
   assert.deepEqual(rows.map(({id}) => id), ['demo', 'vertical', 'menu', 'list', 'rtl']);
