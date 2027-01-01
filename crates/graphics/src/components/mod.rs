@@ -174,7 +174,7 @@ pub use button::BlendSpace;
 // `walker::render_button` already uses via `emit_focus_ring` (#480).
 pub(crate) use button::{
     clipped_button_box, emit_focus_ring, emit_focus_ring_with_radii, emit_halo_of,
-    emit_inset_focus_ring, emit_ring, halo_color,
+    emit_inset_focus_ring, emit_outset, emit_ring, halo_color,
 };
 pub(crate) use button::{FOCUS_RING_HALO_ALPHA, FOCUS_RING_HALO_WIDTH_PX};
 pub use card::card;

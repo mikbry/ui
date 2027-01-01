@@ -3,14 +3,21 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use mikui_core::components::{Badge, ButtonIconPosition, Mikui, View};
+use mikui_core::components::{Badge, BadgeVariant, ButtonIconPosition, Mikui, View};
+use mikui_runtime::animation::set_reduced_motion;
 use mikui_runtime::{NodeId, NodeKind};
+use mikui_style::element::{Foreground, Inheritable, Paint};
+use mikui_style::measured::shadcn_nova::badge::{self as measured, Variant};
+use mikui_style::recipe::{Color as Named, Token};
 use mikui_text::{layout_width_px, CompositeTextSystem, FontId};
 
-use crate::components::{measure_label_width, BlendSpace};
+use crate::button_motion_tests::halfway;
+use crate::components::{halo_color, measure_label_width, BlendSpace};
 use crate::theme::button_paint_tests::chevron;
-use crate::theme::WgpuTheme;
-use crate::types::{Primitive, Rect, Size, Text};
+use crate::theme::{css_neutral_fill, recipe_color, srgb_over, WgpuTheme};
+use crate::transitions::tests::preference;
+use crate::types::{Color, Primitive, Quad, Rect, Size, Text};
+use crate::walker::seed_ambient_background;
 use crate::walker::{walk_app_tree_cached, WalkCache, WalkOptions, WalkOutput, WalkStats};
 use crate::WgpuRendererRegistry;
 
@@ -112,8 +119,16 @@ impl Page {
         .0
     }
 
+    /// A host flushes its cache for a change of focus.
+    fn focus(&mut self, node: NodeId) {
+        self.focused = Some(node);
+        self.cache = WalkCache::new();
+    }
+
     fn width(&self, label: &str) -> f32 {
-        measure_label_width(&self.text_system, self.font, 12., 16., label)
+        let recipe = mikui_style::badge::badge();
+        let (size, line) = (recipe.font_size as f32, recipe.line_height as f32);
+        measure_label_width(&self.text_system, self.font, size, line, label)
     }
 }
 
@@ -142,7 +157,7 @@ fn a_badge_is_as_wide_as_its_label_and_chrome() {
     let output = page.frame(0);
     let recipe = mikui_style::badge::badge();
     let chrome = (recipe.inset(false) * 2) as f32;
-    let mut next = None;
+    let mut next: Option<f32> = None;
     for (label, node) in labels.into_iter().zip(page.badges()) {
         let rect = place(&output, node);
         // A browser's layout unit is 1/64 px, rounded up.
@@ -152,7 +167,7 @@ fn a_badge_is_as_wide_as_its_label_and_chrome() {
             "{label}: {rect:?}, wanted {wanted}"
         );
         if let Some(x) = next {
-            assert!((rect.origin.x - x as f32).abs() < 1e-3, "{label}: {rect:?}");
+            assert!((rect.origin.x - x).abs() < 1e-3, "{label}: {rect:?}");
         }
         next = Some(rect.width_end() + 8.);
     }
@@ -190,4 +205,273 @@ fn no_label_is_narrower_than_itself() {
             }
         }
     }
+}
+
+const END: u64 = 1150;
+
+const VARIANTS: [(BadgeVariant, Variant); 6] = [
+    (BadgeVariant::Default, Variant::Default),
+    (BadgeVariant::Secondary, Variant::Secondary),
+    (BadgeVariant::Destructive, Variant::Destructive),
+    (BadgeVariant::Outline, Variant::Outline),
+    (BadgeVariant::Ghost, Variant::Ghost),
+    (BadgeVariant::Link, Variant::Link),
+];
+
+fn themed(page: &Page, paint: mikui_style::element::Paint) -> Color {
+    let Paint::Themed { light, dark } = paint else {
+        panic!("a themed paint")
+    };
+    let dark_theme = page.theme == WgpuTheme::dark();
+    recipe_color(if dark_theme { dark } else { light }, &page.theme.tokens)
+}
+
+fn one(badge: Badge) -> Page {
+    Page::new(View::new().child(badge))
+}
+
+fn quads(output: &WalkOutput) -> impl Iterator<Item = &Quad> {
+    output.scene.primitives.iter().filter_map(|p| match p {
+        Primitive::Quad(quad) => Some(quad),
+        _ => None,
+    })
+}
+
+/// The quad whose rect is `outset` outside the badge's.
+fn around(output: &WalkOutput, node: NodeId, outset: f32) -> Option<Quad> {
+    let rect = place(output, node).expand(outset);
+    quads(output).find(|quad| quad.rect == rect).copied()
+}
+
+fn under(page: &Page) -> Color {
+    seed_ambient_background(&page.theme, None)
+}
+
+#[test]
+fn the_radius_follows_the_theme_up_to_a_pill() {
+    let mut page = one(Badge::new("New").nova());
+    let node = page.badges()[0];
+    let recipe = mikui_style::badge::badge();
+    for theme_radius in [2.0, page.theme.tokens.spacing.radius_relaxed, 40.] {
+        page.theme.tokens.spacing.radius_relaxed = theme_radius;
+        let output = page.frame(0);
+        let quad = around(&output, node, 0.).expect("the box");
+        let wanted = recipe.radius_px(theme_radius);
+        assert_eq!(quad.corner_radii.top_left, wanted, "{theme_radius}");
+    }
+    assert!(recipe.radius_px(2.0) < recipe.height as f32 / 2.0);
+    assert_eq!(recipe.radius_px(40.), recipe.height as f32 / 2.0);
+}
+
+/// The reference clips no background, so a translucent border shows the
+/// badge's own fill, not what is around the badge.
+#[test]
+fn a_translucent_border_lies_over_the_fill() {
+    let palette = mikui_style::badge::BadgePalette::BLUE;
+    let mut page = one(Badge::new("New")
+        .variant(BadgeVariant::Outline)
+        .palette(palette));
+    let output = page.frame(0);
+    let stroke = around(&output, page.badges()[0], 0.)
+        .and_then(|quad| quad.stroke)
+        .expect("a border");
+    let [r, g, b] = palette.dark.background;
+    let fill = recipe_color(Named::Srgb([r, g, b]), &page.theme.tokens);
+    let border = themed(&page, measured::root_border_color(Variant::Outline, false));
+    assert!(border.a < 1.0, "{border:?}");
+    let wanted = css_neutral_fill(border, srgb_over(fill, under(&page)), page.space);
+    assert_eq!(stroke.color, wanted);
+}
+
+#[test]
+fn an_invalid_badge_has_its_border_and_rings_only_with_focus() {
+    let recipe = mikui_style::badge::badge();
+    let width = recipe.focus_width as f32;
+    for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+        for (variant, measured_variant) in VARIANTS {
+            let mut page = one(Badge::new("New").variant(variant).invalid(true).link("#"));
+            page.theme = theme;
+            let node = page.badges()[0];
+            for focused in [false, true] {
+                if focused {
+                    page.focus(node);
+                }
+                let output = page.settled();
+                let at = format!("{variant:?} focused={focused}");
+                let border = around(&output, node, 0.)
+                    .and_then(|quad| quad.stroke)
+                    .expect("a border");
+                let named = measured::link_border_color(measured_variant, true, focused);
+                assert_eq!(border.color, themed(&page, named), "{at}");
+                let ring = around(&output, node, width).and_then(|quad| quad.stroke);
+                let wanted = measured::link_shadows(measured_variant, true, focused)
+                    .first()
+                    .map(|shadow| {
+                        let color = themed(&page, shadow.color);
+                        halo_color(color, under(&page), page.space)
+                    });
+                assert_eq!(ring.map(|ring| ring.color), wanted, "{at}");
+            }
+            // Not a link: the border alone.
+            let mut page = one(Badge::new("New").variant(variant).invalid(true));
+            page.theme = theme;
+            let node = page.badges()[0];
+            let output = page.settled();
+            let border = around(&output, node, 0.)
+                .and_then(|quad| quad.stroke)
+                .expect("a border");
+            let named = measured::root_border_color(measured_variant, true);
+            assert_eq!(border.color, themed(&page, named), "{variant:?}");
+            assert_eq!(around(&output, node, width), None, "{variant:?}");
+        }
+    }
+}
+
+#[test]
+fn a_ghost_badge_takes_the_colour_around_it_with_a_warm_cache() {
+    let _lock = preference();
+    let mut page = one(Badge::new("New")
+        .variant(BadgeVariant::Ghost)
+        .icon(ButtonIconPosition::Start, chevron()));
+    let tree = page.core.tree();
+    let view = tree.get(page.badges()[0]).and_then(|node| node.parent);
+    let view = view.expect("its container");
+    for (step, token) in [Token::Destructive, Token::Primary].into_iter().enumerate() {
+        let paint = Paint::Themed {
+            light: Named::Token(token),
+            dark: Named::Token(token),
+        };
+        page.core
+            .tree_mut()
+            .set_presentation(view, Foreground(paint));
+        let wanted = recipe_color(Named::Token(token), &page.theme.tokens);
+        let start = 1000 * step as u64;
+        page.frame(start);
+        let moved = page.frame(start + END);
+        assert_eq!(moved.scene.primitives, page.settled().scene.primitives);
+        assert_eq!(text(&moved, "New").style.color, wanted, "{token:?}");
+        // A settled badge is replayed, not walked again.
+        let (again, stats) = page.walk();
+        assert!(stats.reused > 0, "{stats:?}");
+        assert_eq!(again.scene.primitives, moved.scene.primitives);
+    }
+}
+
+#[test]
+fn hover_and_focus_move_as_the_reference_does() {
+    let _lock = preference();
+    let mut page = one(Badge::new("New").variant(BadgeVariant::Ghost).link("#"));
+    let node = page.badges()[0];
+    let rest = page.frame(0);
+    let recipe = mikui_style::badge::badge();
+
+    page.hovered = Some(node);
+    page.frame(1000);
+    let half = page.frame(1075);
+    let after = page.frame(END);
+    assert_eq!(after.scene.primitives, page.settled().scene.primitives);
+    let from = text(&rest, "New").style.color;
+    let to = text(&after, "New").style.color;
+    let Inheritable::Own(paint) = measured::link_text_color(Variant::Ghost, true) else {
+        panic!("a hovered ghost link has its own colour")
+    };
+    assert_eq!(to, themed(&page, paint));
+    let mid = text(&half, "New").style.color;
+    let wanted = halfway(from, to);
+    assert!(
+        close(mid, wanted) && mid != from && mid != to,
+        "{mid:?} {wanted:?}"
+    );
+
+    // The ring grows with the focus.
+    page.focus(node);
+    page.frame(2000);
+    let half = page.frame(2075);
+    let after = page.frame(2150);
+    assert_eq!(after.scene.primitives, page.settled().scene.primitives);
+    let width = recipe.focus_width as f32;
+    let share = measured::LINK_TRANSITION.progress(Duration::from_millis(75));
+    let moving = around(&half, node, width * share).and_then(|quad| quad.stroke);
+    assert!(
+        (moving.expect("a ring").width - width * share).abs() < 1e-3,
+        "{moving:?}"
+    );
+    assert!(around(&after, node, width).is_some());
+}
+
+#[test]
+fn nothing_moves_with_reduced_motion_or_on_arrival() {
+    let _lock = preference();
+    for reduced in [false, true] {
+        set_reduced_motion(reduced);
+        let mut page = one(Badge::new("New").variant(BadgeVariant::Ghost).link("#"));
+        let node = page.badges()[0];
+        page.hovered = Some(node);
+        let first = page.frame(0);
+        let arrived = page.settled();
+        page.hovered = None;
+        let next = page.frame(1000);
+        let settled = page.settled();
+        let running = page.registry.motion_running();
+        set_reduced_motion(false);
+        assert_eq!(first.scene.primitives, arrived.scene.primitives);
+        assert_eq!(running, !reduced);
+        assert_eq!(next.scene.primitives == settled.scene.primitives, reduced);
+    }
+}
+
+#[test]
+fn a_focused_link_has_the_browsers_outline_over_its_ring() {
+    let recipe = mikui_style::badge::badge();
+    let width = recipe.outline_width as f32;
+    let offset = recipe.outline_offset as f32;
+    // The reference's greys, against the box and outside that.
+    for (theme, greys) in [
+        (WgpuTheme::light(), [208u8, 255]),
+        (WgpuTheme::dark(), [66, 16]),
+    ] {
+        for (variant, _) in VARIANTS {
+            for invalid in [false, true] {
+                let badge = Badge::new("New").variant(variant).invalid(invalid);
+                let mut page = one(badge.link("#"));
+                page.theme = theme;
+                let node = page.badges()[0];
+                let at = format!("{variant:?} invalid={invalid}");
+                assert_eq!(around(&page.settled(), node, offset + width), None);
+                page.focus(node);
+                let output = page.settled();
+                let place = |outset| {
+                    let found = around(&output, node, outset).expect("a quad");
+                    quads(&output).position(|quad| *quad == found)
+                };
+                let mut last = place(recipe.focus_width as f32);
+                for (outset, byte) in [offset, offset + width].into_iter().zip(greys) {
+                    let stroke = around(&output, node, outset).and_then(|quad| quad.stroke);
+                    let stroke = stroke.expect("a line of the outline");
+                    let grey = f32::from(byte) / 255.0;
+                    assert_eq!(stroke.color, Color::rgb(grey, grey, grey), "{at}");
+                    assert_eq!(stroke.width, width, "{at}");
+                    assert!(last < place(outset), "{at}");
+                    last = place(outset);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_badge_with_a_spinner_asks_for_it_on_every_walk() {
+    let mut page = one(Badge::new("New").spinner(ButtonIconPosition::Start));
+    for _ in 0..2 {
+        page.registry.animation_slots.replace(Some(Vec::new()));
+        page.walk();
+        let slots = page.registry.animation_slots.take().expect("recording");
+        assert_eq!(slots.len(), 1);
+    }
+}
+
+fn close(a: Color, b: Color) -> bool {
+    [a.r - b.r, a.g - b.g, a.b - b.b, a.a - b.a]
+        .into_iter()
+        .all(|d| d.abs() < 1e-3)
 }

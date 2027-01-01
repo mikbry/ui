@@ -528,6 +528,8 @@ const concepts = {
   UNDERLINE: { from: ['text-decoration-line'], type: 'bool',
     say: (w, [v]) => word(w, v, { underline: 'true', none: 'false' }) },
   UNDERLINE_OFFSET: size(['text-underline-offset']),
+  OUTLINE_WIDTH: { ...size(['outline-width']), skippable: true },
+  OUTLINE_OFFSET: { ...size(['outline-offset']), skippable: true },
   BACKGROUND_CLIP: { from: ['background-clip'], type: '&str', say: (w, [v]) => `"${v}"` },
   Z_INDEX: { from: ['z-index'], type: 'i32', optional: true, skippable: true,
     say: (w, [v]) => /^-?\d+$/.test(v) ? v : fail(w, `the z-index ${v}`) },

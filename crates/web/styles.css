@@ -4230,7 +4230,7 @@
 }
 
 /* generated: badge, start */
-/* From shadcn-nova/badge.json, sha256 27647494937a3187c30e11bb875300796856b6fc52dcf58aa7ea596c8ff48b38. Do not edit. */
+/* From shadcn-nova/badge.json, sha256 4a163274031789f6f50f7edc2804c5400b5621f52b0ba377f6b626fcd649c12e. Do not edit. */
 @layer mikui-defaults {
   :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]) {
     align-items: center;

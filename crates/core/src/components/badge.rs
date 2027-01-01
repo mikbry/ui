@@ -169,8 +169,9 @@ impl Badge {
         self
     }
 
-    /// Mark this badge invalid: it carries `aria-invalid="true"` and, in the
-    /// DOM, takes the invalid border, and on a focused link the invalid ring.
+    /// Mark this badge invalid: it carries `aria-invalid="true"` and takes, in
+    /// the DOM and on the canvas, the invalid border, and on a focused link the
+    /// invalid ring.
     /// Uses the Nova recipe, also when `invalid` is false, so that the look
     /// does not change with it.
     pub fn invalid(mut self, invalid: bool) -> Self {

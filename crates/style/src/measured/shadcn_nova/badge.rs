@@ -1,5 +1,5 @@
 //! Generated from the measured badge of shadcn-nova; do not edit.
-//! Source: shadcn-nova/badge.json, sha256 27647494937a3187c30e11bb875300796856b6fc52dcf58aa7ea596c8ff48b38
+//! Source: shadcn-nova/badge.json, sha256 4a163274031789f6f50f7edc2804c5400b5621f52b0ba377f6b626fcd649c12e
 
 use crate::element::{Inheritable, Paint, Shadow};
 use crate::motion::Transition;
@@ -41,6 +41,20 @@ pub const fn link_underline_offset(variant: Variant) -> Option<f32> {
         Variant::Link => Some(4.0),
         Variant::Outline => None,
         Variant::Secondary => None,
+    }
+}
+
+pub const fn link_outline_width(focus: bool) -> f32 {
+    match focus {
+        false => 3.0,
+        true => 1.0,
+    }
+}
+
+pub const fn link_outline_offset(focus: bool) -> f32 {
+    match focus {
+        false => 0.0,
+        true => 1.0,
     }
 }
 

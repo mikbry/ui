@@ -160,9 +160,7 @@
     "overflow-block": "says again what overflow-x and overflow-y say",
     "overflow-inline": "says again what overflow-x and overflow-y say",
     "cursor": "the pointer shape belongs to the host element",
-    "outline-style": "the browser's own ring of a focused link, which the reference paints over its shadow ring; the other renderers cannot draw the browser's ring",
-    "outline-width": "the browser's own ring of a focused link, which the reference paints over its shadow ring; the other renderers cannot draw the browser's ring",
-    "outline-offset": "the browser's own ring of a focused link, which the reference paints over its shadow ring; the other renderers cannot draw the browser's ring"
+    "outline-style": "the browser's own ring of a focused link, which the reference paints over its shadow ring; the other renderers cannot draw the browser's ring"
   },
   "unpainted": "a border without a width and an outline without a style draw nothing"
 }

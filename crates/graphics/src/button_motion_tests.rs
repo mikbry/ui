@@ -217,7 +217,7 @@ fn the_paints_move_and_a_settled_frame_is_what_it_was() {
 }
 
 /// `from` moved toward `to` as far as 75 ms get, mixed as a browser mixes.
-fn halfway(from: Color, to: Color) -> Color {
+pub(crate) fn halfway(from: Color, to: Color) -> Color {
     let lab = |c: Color| {
         let oklch = Oklch::from_srgb(Srgb::new(c.r, c.g, c.b, c.a));
         let (sin, cos) = oklch.h.to_radians().sin_cos();

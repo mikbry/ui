@@ -335,6 +335,8 @@ pub struct WgpuRendererRegistry {
     pub(crate) progress_geometry: bool,
     pub(crate) chart_geometry: bool,
     pub(crate) spinner_geometry: bool,
+    /// The built-in Badge renderer is the one registered.
+    pub(crate) badge_replayed: bool,
     // The test-only #253 probe must not trust a replaceable type name.
     #[cfg(test)]
     probe_builtin_separator: bool,
@@ -453,6 +455,7 @@ impl WgpuRendererRegistry {
             progress_geometry: false,
             chart_geometry: false,
             spinner_geometry: false,
+            badge_replayed: false,
             #[cfg(test)]
             probe_builtin_separator: false,
         }
@@ -527,6 +530,9 @@ impl WgpuRendererRegistry {
             }
             "slider" => {
                 self.slider_geometry = TypeId::of::<T>() == TypeId::of::<builtins::SliderRenderer>()
+            }
+            "badge" => {
+                self.badge_replayed = TypeId::of::<T>() == TypeId::of::<builtins::BadgeRenderer>()
             }
             "progress" => {
                 self.progress_geometry = TypeId::of::<T>()

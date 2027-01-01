@@ -70,6 +70,9 @@ pub struct BadgeRecipe {
     pub padding: u32,
     pub icon_padding: u32,
     pub focus_width: u32,
+    /// The browser's own ring of a focused link, over the shadow ring.
+    pub outline_width: u32,
+    pub outline_offset: u32,
     pub underline_offset: u32,
 }
 
@@ -80,6 +83,15 @@ impl BadgeRecipe {
         } else {
             self.padding
         }
+    }
+
+    /// The corner radius under a theme whose radius is `theme`, no rounder
+    /// than a pill.
+    pub fn radius_px(self, theme: f32) -> f32 {
+        let Some(radius) = measured_size::ROOT_RADIUS_SOURCE else {
+            unreachable!("the measured radius follows the theme's")
+        };
+        (theme * radius.factor).min(self.height as f32 / 2.0)
     }
 
     pub fn inset(self, adorned: bool) -> u32 {
@@ -99,6 +111,8 @@ pub const fn badge() -> BadgeRecipe {
         padding: measured_size::root_padding(false, false, false).left as u32,
         icon_padding: measured_size::root_padding(false, true, false).left as u32,
         focus_width: measured::link_shadows(Variant::Default, false, true)[0].spread as u32,
+        outline_width: measured::link_outline_width(true) as u32,
+        outline_offset: measured::link_outline_offset(true) as u32,
         underline_offset: match measured::root_underline_offset(Variant::Link) {
             Some(offset) => offset as u32,
             None => panic!("the measured link has an underline offset"),
@@ -112,8 +126,19 @@ pub struct BadgePaint {
     /// `Inherited`: the text colour around the badge.
     pub text: Inheritable<Color>,
     pub border: Color,
+    /// Transparent and 0 wide without one.
     pub ring: Color,
+    pub ring_width: f32,
     pub underline: bool,
+}
+
+/// What a Badge is doing. Only a link is hovered or takes the focus.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct BadgeState {
+    pub linked: bool,
+    pub hovered: bool,
+    pub invalid: bool,
+    pub focused: bool,
 }
 
 fn themed(paint: Paint, dark: bool) -> Color {
@@ -134,11 +159,16 @@ impl BadgeRecipe {
         self,
         variant: &str,
         dark: bool,
-        linked: bool,
-        hovered: bool,
+        state: BadgeState,
         palette: Option<BadgePalette>,
     ) -> BadgePaint {
         use measured::Variant;
+        let BadgeState {
+            linked,
+            hovered,
+            invalid,
+            focused,
+        } = state;
         let variant = match variant {
             "secondary" => Variant::Secondary,
             "destructive" => Variant::Destructive,
@@ -151,16 +181,21 @@ impl BadgeRecipe {
             (
                 measured::link_fill(variant, hovered),
                 measured::link_text_color(variant, hovered),
-                measured::link_border_color(variant, false, false),
+                measured::link_border_color(variant, invalid, focused),
                 measured::link_underline(variant, hovered),
             )
         } else {
             (
                 measured::root_fill(variant, hovered),
                 measured::root_text_color(variant, hovered),
-                measured::root_border_color(variant, false),
+                measured::root_border_color(variant, invalid),
                 measured::root_underline(variant, hovered),
             )
+        };
+        let shadow = if linked {
+            measured::link_shadows(variant, invalid, focused).first()
+        } else {
+            None
         };
         let mut fill = themed(fill, dark);
         let text = if let Some(palette) = palette {
@@ -177,8 +212,8 @@ impl BadgeRecipe {
             fill,
             text,
             border: themed(border, dark),
-            // Only a link takes the focus.
-            ring: themed(measured::link_shadows(variant, false, true)[0].color, dark),
+            ring: shadow.map_or(Color::Transparent, |shadow| themed(shadow.color, dark)),
+            ring_width: shadow.map_or(0.0, |shadow| shadow.spread),
             underline,
         }
     }

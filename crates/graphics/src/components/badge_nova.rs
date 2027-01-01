@@ -1,19 +1,22 @@
 //! The opt-in Nova Badge metrics and painting shared by ordinary badge layouts.
 
+use mikui_runtime::view_geometry::ElementAttributes;
 use mikui_runtime::{ButtonDetails, ButtonIconPosition, Direction, Node};
 use serde_json::Value;
 
 use crate::bridge::WgpuRenderCtx;
 use crate::theme::recipe_color;
 use crate::types::{
-    CornerRadii, FontWeight, Point, Quad, Rect, Size, Stroke, Text, TextAlign, TextStyle,
+    Color, CornerRadii, FontWeight, Point, Quad, Rect, Scene, Size, Stroke, Text, TextAlign,
+    TextStyle,
 };
+use crate::walker::button_motion::{self, Paints};
 use crate::walker::{icon, HitTestEntry};
-use mikui_style::badge::{badge, BadgePalette};
+use mikui_style::badge::{badge, BadgePalette, BadgeState};
 use mikui_style::element::{Inheritable, Underline};
-use mikui_style::recipe::{Color, Token};
+use mikui_style::measured::shadcn_nova::badge as measured;
 
-use super::{composite_over, emit_focus_ring, halo_color, BlendSpace};
+use super::{composite_over, emit_halo_of, emit_outset, halo_color, BlendSpace};
 
 pub(crate) fn details(props: &Value) -> ButtonDetails {
     props
@@ -38,6 +41,14 @@ pub(crate) fn paint(
     let link = props["href"].is_string();
     let hover = ctx.hovered_node == Some(node.id);
     let focus = link && ctx.focused_node == Some(node.id);
+    let invalid = ctx
+        .tree
+        .presentation::<ElementAttributes>(node.id)
+        .is_some_and(|all| {
+            all.0
+                .iter()
+                .any(|(name, value)| *name == "aria-invalid" && value == "true")
+        });
     let tokens = &ctx.theme.tokens;
     let dark = tokens.input_idle_fill_opacity > 0.0;
     let recipe = badge();
@@ -45,29 +56,48 @@ pub(crate) fn paint(
     let palette = props
         .get("palette")
         .and_then(|value| serde_json::from_value::<BadgePalette>(value.clone()).ok());
-    let paint = recipe.paint(variant, dark, link, hover, palette);
-    let fill = recipe_color(paint.fill, tokens);
-    let fill = if matches!(paint.fill, Color::Tint(..)) {
-        composite_over(fill, ctx.current_background, BlendSpace::SrgbDirect)
-    } else {
-        fill
+    let state = BadgeState {
+        linked: link,
+        hovered: hover,
+        invalid,
+        focused: focus,
     };
-    // A ghost badge has no text colour of its own.
-    let text = match paint.text {
-        Inheritable::Own(color) => recipe_color(color, tokens),
-        Inheritable::Inherited => recipe_color(Color::Token(Token::Foreground), tokens),
+    let paint = recipe.paint(variant, dark, state, palette);
+    // The CSS paints of this state, before anything is composited.
+    let wanted = Paints {
+        fill: recipe_color(paint.fill, tokens),
+        border: recipe_color(paint.border, tokens),
+        // A ghost badge has no text colour of its own.
+        label: match paint.text {
+            Inheritable::Own(color) => recipe_color(color, tokens),
+            Inheritable::Inherited => ctx.current_foreground,
+        },
+        ring: recipe_color(paint.ring, tokens),
+        ring_width: paint.ring_width,
     };
-    let border = if focus {
-        tokens.primary_ring
-    } else {
-        crate::theme::stroke_for_blend_space(
-            recipe_color(paint.border, tokens),
-            fill,
-            ctx.current_background,
-            ctx.blend_space,
-        )
+    let shown = {
+        let mut motion = ctx.registry.transitions.borrow_mut();
+        let timing = if link {
+            &measured::LINK_TRANSITION
+        } else {
+            &measured::ROOT_TRANSITION
+        };
+        button_motion::paints(&mut motion, ctx.tree, node.id, timing, wanted)
     };
-    let radius = rect.size.height * 0.5;
+    let mut fill = shown.fill.unwrap_or(wanted.fill);
+    // A translucent fill is mixed with the ground as CSS mixes it.
+    if fill.a > 0.0 && fill.a < 1.0 {
+        fill = composite_over(fill, ctx.current_background, BlendSpace::SrgbDirect);
+    }
+    // The border lies over the badge's own fill.
+    let border = crate::theme::stroke_for_blend_space(
+        shown.border.unwrap_or(wanted.border),
+        fill,
+        ctx.current_background,
+        ctx.blend_space,
+    );
+    let text = shown.label.unwrap_or(wanted.label);
+    let radius = recipe.radius_px(ctx.theme.tokens.spacing.radius_relaxed);
     let corner_radii = CornerRadii::all(radius);
     ctx.scene.quad(Quad {
         rect,
@@ -129,13 +159,12 @@ pub(crate) fn paint(
             icon::render_document(icon, ctx.scene, bounds, text);
         }
     }
+    if shown.ring_width > 0.0 && shown.ring.a > 0.0 {
+        let ring = halo_color(shown.ring, ctx.current_background, ctx.blend_space);
+        emit_halo_of(ctx.scene, rect, corner_radii, shown.ring_width, 0.0, ring);
+    }
     if focus {
-        let ring = halo_color(
-            recipe_color(paint.ring, tokens),
-            ctx.current_background,
-            ctx.blend_space,
-        );
-        emit_focus_ring(ctx.scene, rect, radius, ring);
+        outline(ctx.scene, rect, radius, dark);
     }
     if link {
         ctx.hits.push(HitTestEntry {
@@ -149,5 +178,23 @@ pub(crate) fn paint(
             transform: None,
             rounded_clip: None,
         });
+    }
+}
+
+/// The browser's own ring of a focused link, drawn over the shadow ring: a grey
+/// line against the box and a contrasting one outside it. The colours are read
+/// from the reference's pixels, the same for every variant, invalid or not.
+fn outline(scene: &mut Scene, rect: Rect, radius: f32, dark: bool) {
+    let grey = |byte: u8| {
+        let v = f32::from(byte) / 255.0;
+        Color::rgb(v, v, v)
+    };
+    let (inner, outer) = if dark { (66, 16) } else { (208, 255) };
+    let recipe = badge();
+    let width = recipe.outline_width as f32;
+    let offset = recipe.outline_offset as f32;
+    for (outset, color) in [(offset, inner), (offset + width, outer)] {
+        let radii = CornerRadii::all(radius);
+        emit_outset(scene, rect, radii, outset, width, grey(color));
     }
 }

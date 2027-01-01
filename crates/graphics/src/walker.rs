@@ -95,7 +95,8 @@
 //! can read state that lives outside the tree entirely (scroll offset,
 //! the pointer, the toast queue, wall-clock-driven animation) — see
 //! `crate::bridge::WgpuRenderable` — so their output is not a pure function
-//! of `subtree_revision` and must never be treated as cacheable.
+//! of `subtree_revision` and must never be treated as cacheable. The one
+//! exception is the built-in measured Badge without a spinner.
 //!
 //! The cache key also requires the entry's final [`crate::types::Rect`] (as
 //! [`mikui_layout::compute_layout`] computed it this call) and inherited
@@ -146,7 +147,7 @@ use crate::types::{
 
 mod avatar;
 mod button_group;
-mod button_motion;
+pub(crate) mod button_motion;
 mod calendar;
 mod context_surface;
 mod dashed_border;
@@ -885,7 +886,8 @@ struct CacheEntry {
 /// hover of a node inside it (the field card, the attachment card) is one of
 /// those ancestors. A paint must not read the hover of a node it does not
 /// contain, unless it is outside the cache (the automatic tooltip) or in a
-/// `Custom` subtree, which is never cached.
+/// `Custom` subtree, which is never cached, the built-in measured Badge
+/// apart.
 #[derive(Default)]
 pub struct WalkCache {
     entries: HashMap<NodeId, CacheEntry>,
@@ -5327,7 +5329,8 @@ fn walk_children(
 /// no registry dispatch.
 ///
 /// On a miss, this calls through to [`walk_node`] and, provided the walk
-/// touched no `NodeKind::Custom` node anywhere inside it and asked for no
+/// touched no `NodeKind::Custom` node anywhere inside it (the built-in
+/// measured Badge apart) and asked for no
 /// transition value that is moving or not replayable, captures the
 /// newly-appended primitives/hits/layouts into a fresh cache entry so the
 /// *next* frame can hit.
@@ -5908,16 +5911,27 @@ fn walk_node_dispatch(
             // Custom renderers may read state that lives outside the tree
             // (#229 — see the module docs): poison this subtree for caching
             // purposes regardless of what it does with its children below.
+            // The built-in measured Badge draws from what a cache entry is
+            // keyed and evicted for; a spinner has to be asked for each walk.
+            let replayed = type_name == "badge"
+                && props["nova"] == true
+                && ctx.registry.badge_replayed
+                && crate::components::badge_nova::details(props)
+                    .loading
+                    .is_none();
             #[cfg(not(test))]
             {
-                stats.saw_custom = true;
+                stats.saw_custom |= !replayed;
             }
             #[cfg(test)]
             {
                 // Only the closed diagnostic fixture installs the actual
                 // stateless SeparatorRenderer and enables this per-cache
                 // switch. Never infer production purity from a type name.
-                if !(stats.probe_separator && type_name == "separator" && node.children.is_empty())
+                if !(replayed
+                    || stats.probe_separator
+                        && type_name == "separator"
+                        && node.children.is_empty())
                 {
                     stats.saw_custom = true;
                 }
@@ -9536,7 +9550,13 @@ fn render_button(
             (wanted.ring, wanted.ring_width) = (ring, ring_width);
         }
         let mut motion = ctx.registry.transitions.borrow_mut();
-        let shown = button_motion::paints(&mut motion, ctx.tree, node.id, link, wanted);
+        let shown = button_motion::paints(
+            &mut motion,
+            ctx.tree,
+            node.id,
+            button_motion::timing(link),
+            wanted,
+        );
         shift = button_motion::press(&mut motion, ctx.tree, node.id, link, press);
         let (under, space) = (ctx.current_background, ctx.blend_space);
         let dim = |color: Color| {
