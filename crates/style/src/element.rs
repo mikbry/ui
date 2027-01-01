@@ -525,7 +525,7 @@ pub enum SectionInset {
     All,
 }
 
-/// Which of a card's top and bottom padding follows the section spacing.
+/// Which of a card's top and bottom padding follows its spacing picker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SectionBlockInset {
     pub top: bool,

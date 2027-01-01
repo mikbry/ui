@@ -442,6 +442,45 @@ fn an_applications_display_shows_a_hidden_card_again() {
 }
 
 #[wasm_bindgen_test]
+fn a_card_that_the_browser_may_reveal_keeps_its_display() {
+    let page = one(composed(), "");
+    let card = page.one(COMPOSED);
+    card.set_attribute("hidden", "").unwrap();
+    assert_eq!(computed(&card, "display"), "none");
+    card.set_attribute("hidden", "until-found").unwrap();
+    assert_eq!(computed(&card, "display"), "flex");
+}
+
+#[wasm_bindgen_test]
+fn an_applications_padding_wins_over_the_cards() {
+    for utilities in ["", UTILITIES] {
+        let page = one(
+            composed().class("compact"),
+            &format!("{utilities} .compact {{ padding: 8px }}"),
+        );
+        assert_eq!(padding(&page.one(COMPOSED)), "8px 8px 8px 8px");
+    }
+}
+
+#[wasm_bindgen_test]
+fn an_applications_radius_reaches_the_card_its_cover_and_its_footer() {
+    let page = Page::new(
+        Mikui::new().child(bare()).child(
+            Card::new()
+                .cover(image("w-full"))
+                .footer(CardFooter::new().child(Text::new("Footer"))),
+        ),
+        ":root { --radius-xl: 24px }",
+    );
+    assert_eq!(corners(&page.one(BARE)), ["24px"; 4]);
+    assert_eq!(corners(&page.one(COMPOSED)), ["24px"; 4]);
+    let footer = corners(&page.one("[data-slot=card-footer]"));
+    assert_eq!(footer.iter().filter(|corner| *corner == "24px").count(), 2);
+    let cover = corners(&page.one("[data-slot=card] img"));
+    assert_eq!(cover.iter().filter(|corner| *corner == "24px").count(), 2);
+}
+
+#[wasm_bindgen_test]
 fn a_card_in_a_hover_card_keeps_its_look() {
     let page = Page::new(
         Mikui::new()

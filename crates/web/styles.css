@@ -435,7 +435,7 @@
   :where(.card) {
     background-color: var(--card, oklch(1 0 0));
     color: var(--card-foreground, oklch(0.145 0 0));
-    border-radius: calc(var(--radius, 10px) * 1.4);
+    border-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
     box-shadow: 0px 0px 0px 1px color-mix(in oklab, var(--foreground, oklch(0.145 0 0)) 10%, transparent);
   }
 
@@ -6310,8 +6310,8 @@
   :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) :is(.card[data-slot=card].card-has-cover > :first-child, .card[data-slot=card].card-has-cover > [data-radix-aspect-ratio-wrapper]:first-child > img)) {
     border-bottom-left-radius: 0px;
     border-bottom-right-radius: 0px;
-    border-top-left-radius: calc(var(--radius, 10px) * 1.4);
-    border-top-right-radius: calc(var(--radius, 10px) * 1.4);
+    border-top-left-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
+    border-top-right-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
     box-sizing: border-box;
     max-width: 100%;
     vertical-align: middle;
@@ -6329,8 +6329,8 @@
   :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card] [data-slot=card-footer]) {
     align-items: center;
     background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
-    border-bottom-left-radius: calc(var(--radius, 10px) * 1.4);
-    border-bottom-right-radius: calc(var(--radius, 10px) * 1.4);
+    border-bottom-left-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
+    border-bottom-right-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
     border-top-color: var(--border, oklch(0.922 0 0));
     border-top-style: solid;
     border-top-width: 1px;
@@ -6340,8 +6340,8 @@
   }
 
   :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card] [data-slot=card-header]) {
-    border-top-left-radius: calc(var(--radius, 10px) * 1.4);
-    border-top-right-radius: calc(var(--radius, 10px) * 1.4);
+    border-top-left-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
+    border-top-right-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
     box-sizing: border-box;
     column-gap: 4px;
     padding-left: var(--mikui-card-spacing, 16px);
@@ -6357,7 +6357,7 @@
   }
   :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .card[data-slot=card]) {
     background-color: var(--card, oklch(1 0 0));
-    border-radius: calc(var(--radius, 10px) * 1.4);
+    border-radius: var(--radius-xl, calc(var(--radius, 10px) * 1.4));
     box-shadow: 0px 0px 0px 1px color-mix(in oklab, var(--foreground, oklch(0.145 0 0)) 10%, transparent);
     box-sizing: border-box;
     color: var(--card-foreground, oklch(0.145 0 0));
@@ -6406,7 +6406,7 @@
 @layer mikui-defaults {
   :where(.card .card-body.card-edge) { padding-inline: 0; }
   /* The measured `display` must not show a hidden card or footer. */
-  :where(.card[data-slot=card], .card[data-slot=card] [data-slot=card-footer]):where(.hidden, [hidden]) { display: none; }
+  :where(.card[data-slot=card], .card[data-slot=card] [data-slot=card-footer]):where(.hidden, [hidden]:not([hidden=until-found i])) { display: none; }
   /* A caller's text size on a composed card. `text-sm` is the card's own. */
   :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) {
     & :where(.card[data-slot=card].text-xs) { font-size: .75rem; line-height: calc(1 / .75); }

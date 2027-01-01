@@ -194,7 +194,7 @@ function cssColor(color, variables) {
   return color.alpha === 1 ? token : `color-mix(in oklab, ${token} ${percent(color.alpha)}, transparent)`;
 }
 
-function cssValue(where, property, value, variables, radius, followed) {
+function cssValue(where, property, value, variables, { radius, radii, followed }) {
   if (property === 'box-shadow') {
     return drawn(value).map(({ x, y, blur, spread, inset, color }) =>
       `${x} ${y} ${blur} ${spread} ${cssColor(color, variables)}${inset ? ' inset' : ''}`).join(', ') || 'none';
@@ -207,7 +207,10 @@ function cssValue(where, property, value, variables, radius, followed) {
   }
   if (value?.factor !== undefined) {
     const length = `var(${radius}, ${variables[radius]})`;
-    const scaled = value.factor === 1 ? length : `calc(${length} * ${value.factor})`;
+    const own = value.factor === 1 ? length : `calc(${length} * ${value.factor})`;
+    // A theme's own variable for this step comes first.
+    const step = radii?.[value.factor];
+    const scaled = step ? `var(${step}, ${own})` : own;
     return value.max ? `min(${scaled}, ${value.max})` : scaled;
   }
   if (value === 'full') return 'calc(infinity * 1px)';
@@ -310,7 +313,7 @@ function declarations(where, data, part, cells, axes) {
       // A pseudo element of the reference's part may be an element of its own,
       // which has no content to say: the DOM's needs some to exist.
       const css = property === 'content' && value === 'normal' && pseudo ? '""'
-        : cssValue(where, property, value, light, data.radius, data.followed);
+        : cssValue(where, property, value, light, data);
       add(conditions, `${property}: ${css};`, into);
       // An inline opacity of the node replaces this one: its `calc` multiplies
       // with the property, so both count.
@@ -848,12 +851,12 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
   const selectors = new Map();
   for (const system of readdirSync(directory).sort()) {
     if (!existsSync(join(directory, system, 'system.json'))) continue;
-    const { module, radius } = json(join(directory, system, 'system.json'));
+    const { module, radius, radii } = json(join(directory, system, 'system.json'));
     for (const name of readdirSync(join(directory, system)).sort()) {
       // Data is what a spec says how to measure.
       if (name.endsWith('.spec.json') || !existsSync(join(directory, system, name.replace(/json$/, 'spec.json')))) continue;
       const bytes = readFileSync(join(directory, system, name));
-      const data = { ...JSON.parse(bytes), radius };
+      const data = { ...JSON.parse(bytes), radius, radii };
       const { ring, rendered, combines, inert, panels: inPanels, parts: specified } = json(join(directory, system, name.replace(/json$/, 'spec.json')));
       // The digest makes a change to any value of the data show in the output.
       const source = `${system}/${name}, sha256 ${createHash('sha256').update(bytes).digest('hex')}`;

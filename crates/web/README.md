@@ -302,11 +302,12 @@ fn install_component_recipe() -> Result<(), wasm_bindgen::JsValue> {
 ```
 
 The recipe needs no Tailwind build or showcase assets. It defines Card's fill,
-foreground, 1px border, radius, and shadow, plus disabled Button opacity and
-pointer behavior. Other layout utilities and Button variant styles remain
+foreground, radius, and edge (a 1px ring just outside the box, not a border),
+plus disabled Button opacity and pointer behavior. Other layout utilities and Button variant styles remain
 application-owned. No global reset, palette, padding, or typography is installed.
 
-Card reads `--card`, `--card-foreground`, `--border`, and `--radius-xl` (#647 —
+Card reads `--card`, `--card-foreground`, `--foreground` (its ring, at 10%), and
+`--radius-xl`, or `--radius` times 1.4 when that is not set (#647 —
 previously the flat `--radius`, matching shadcn/ui's real `Card`, which uses
 Tailwind's `rounded-xl` rather than its base radius) as complete CSS values,
 with neutral fallbacks. Set them on the app root or a card; unstyled children
@@ -319,7 +320,7 @@ the stylesheet. For example:
 
 ```css
 .my-app { --card: #202024; --card-foreground: #fafafa; --radius-xl: 12px; }
-.featured-card { border-color: gold; }
+.featured-card { padding: 8px; box-shadow: 0 0 0 2px gold; }
 ```
 
 A plain `@import "tailwindcss"` with no app-defined `--radius-xl` of its own

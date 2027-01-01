@@ -328,9 +328,12 @@ impl LowerToTree for Card {
         let has_cover = matches!(self.children.front(), Some(Part::Cover(_)));
         let mut class = std::mem::take(&mut self.class);
         let caller = self.caller_class.as_str();
+        // Only the picker needs it: the stylesheet and the class give every other
+        // card its padding, and an application's own rule must win over those.
+        let picked = picker.is_some();
         let block_inset = mikui_style::element::SectionBlockInset {
-            top: !has_cover && !names(caller, &["p-", "py-", "pt-"]),
-            bottom: !has_footer && !names(caller, &["p-", "py-", "pb-"]),
+            top: picked && !has_cover && !names(caller, &["p-", "py-", "pt-"]),
+            bottom: picked && !has_footer && !names(caller, &["p-", "py-", "pb-"]),
         };
         if self.has_header && pads(caller, &["p-"]) {
             if let Some(at) = class.rfind(HEADER_PADDING) {
