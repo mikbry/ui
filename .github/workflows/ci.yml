@@ -320,10 +320,22 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           set -euo pipefail
-          rustup target add aarch64-apple-ios aarch64-linux-android
+          # A download can fail on the network.
+          for attempt in 1 2 3 4; do
+            if rustup target add aarch64-apple-ios aarch64-linux-android; then break; fi
+            if [ "$attempt" = 4 ]; then exit 1; fi
+            sleep $((attempt * 15))
+          done
           for target in aarch64-apple-ios aarch64-linux-android; do
             cargo clippy --locked -p mikui --target "$target" --lib -- -D warnings
           done
+          # iOS has a window of its own (#1478): an application built with the
+          # iOS 27 SDK and winit 0.30 does not launch.
+          tree=$(cargo tree --locked -p mikui --target aarch64-apple-ios -e normal,build --prefix none)
+          if grep -E '^winit ' <<< "$tree"; then
+            echo "::error::winit is in the iOS build of mikui"
+            exit 1
+          fi
       - uses: ./.github/actions/cargo-prune
 
   test:

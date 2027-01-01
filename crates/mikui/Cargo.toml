@@ -38,13 +38,17 @@ mikui-console = { version = "0.10.0", path = "../console", optional = true }
 # default happens to be — see the `slug` feature forward for why.
 #
 # The windowing host is chosen per target (#605): macOS opens the owned
-# AppKit host with no winit; every other native target keeps winit. The
+# AppKit host and iOS the owned UIKit window (#1478), both with no winit; every
+# other native target keeps winit. The
 # `macos-winit` feature adds the winit compatibility route on macOS.
-[target.'cfg(not(any(target_os = "macos", target_arch = "wasm32")))'.dependencies]
+[target.'cfg(not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")))'.dependencies]
 mikui-graphics = { version = "0.10.0", path = "../graphics", optional = true, default-features = false, features = ["winit"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 mikui-graphics = { version = "0.10.0", path = "../graphics", optional = true, default-features = false, features = ["appkit-host"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+mikui-graphics = { version = "0.10.0", path = "../graphics", optional = true, default-features = false, features = ["uikit-host"] }
 
 [dev-dependencies]
 # The tests of the programs read the retained tree.

@@ -41,10 +41,19 @@ run clippy: cargo clippy -p mikui-web --target wasm32-unknown-unknown --features
 run clippy: cargo clippy -p mikui-text --target wasm32-unknown-unknown --features opentype-shaping --all-targets --locked -- -D warnings
 run clippy: cargo clippy -p mikui-color --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
 run clippy: set -euo pipefail
-run clippy: rustup target add aarch64-apple-ios aarch64-linux-android
+run clippy: for attempt in 1 2 3 4; do
+run clippy: if rustup target add aarch64-apple-ios aarch64-linux-android; then break; fi
+run clippy: if [ "$attempt" = 4 ]; then exit 1; fi
+run clippy: sleep $((attempt * 15))
+run clippy: done
 run clippy: for target in aarch64-apple-ios aarch64-linux-android; do
 run clippy: cargo clippy --locked -p mikui --target "$target" --lib -- -D warnings
 run clippy: done
+run clippy: tree=$(cargo tree --locked -p mikui --target aarch64-apple-ios -e normal,build --prefix none)
+run clippy: if grep -E '^winit ' <<< "$tree"; then
+run clippy: echo "::error::winit is in the iOS build of mikui"
+run clippy: exit 1
+run clippy: fi
 run test: sudo apt-get update
 run test: sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libatspi2.0-dev dbus-daemon
 run test: node .github/scripts/run-test-legs.mjs --group ${{ matrix.group }}
@@ -352,7 +361,9 @@ run ci-result: node .github/scripts/ci-result.mjs
 run cargo-prune: set -euo pipefail
 run cargo-prune: cargo clean --workspace --locked
 run cargo-prune: cargo clean --workspace --locked --release
-run cargo-prune: cargo clean --workspace --locked --target wasm32-unknown-unknown
+run cargo-prune: for target in wasm32-unknown-unknown aarch64-apple-ios aarch64-linux-android; do
+run cargo-prune: cargo clean --workspace --locked --target "$target"
+run cargo-prune: done
 run parity-setup: examples/shadcn-parity/block-reference-hosts.sh
 run parity-setup: sudo apt-get update
 run parity-setup: sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
