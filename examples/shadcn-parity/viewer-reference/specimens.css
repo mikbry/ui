@@ -1,3 +1,4 @@
 /* Sources outside those of reference.css, which is pinned. */
 @import "./reference.css";
 @source "./button-group-rtl.tsx";
+@source "./separator-specimens.tsx";

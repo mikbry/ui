@@ -146,6 +146,8 @@ mod viewer_select_specimens;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_separator;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_separator_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_sheet;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_sidebar;
