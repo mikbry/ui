@@ -5,7 +5,10 @@
 //   - a crate below `crates/` needs another member without the version of the
 //     workspace, or a published crate gives a version to a development dependency;
 //   - a manifest lacks what crates.io shows, or a licence file differs;
-//   - a package holds a file that it should not, or lacks one that it should.
+//   - a package holds a file that it should not, or lacks one that it should;
+//   - the list of examples of `mikui` or one of its programs has a fault, or the
+//     package does not hold exactly that list below `examples/` (see
+//     `examples-list.mjs`).
 // It packs into the target folder. A tree with changes needs `--allow-dirty`.
 //
 //   node .github/scripts/packages.mjs [--allow-dirty]
@@ -14,6 +17,7 @@ import { appendFileSync, existsSync, lstatSync, readFileSync, rmSync } from 'nod
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
+import { checkList, packedFaults } from './examples-list.mjs';
 import { PUBLISHED } from './published-crates.mjs';
 
 export const REPOSITORY = 'https://github.com/mikbry/ui';
@@ -146,15 +150,18 @@ export function checkManifest({ name, description, repository, readme, links = [
   return faults;
 }
 
-/** The faults of one package: its paths, without the leading folder. */
-export function checkContents(name, paths, packed, extra = EXTRA_FILES) {
+/**
+ * The faults of one package: its paths, without the leading folder. `listed` are
+ * the files of its list of examples.
+ */
+export function checkContents(name, paths, packed, extra = EXTRA_FILES, listed = []) {
   const faults = [];
   const fault = text => faults.push(`${name}: ${text}`);
   const named = path => (extra[name] ?? []).some(([entry]) => (typeof entry === 'string' ? entry === path : entry.test(path)));
   for (const path of paths) {
     if (PICTURE.test(path)) fault(`packs the picture ${path}`);
     else if (REPORT.test(path)) fault(`packs the report ${path}`);
-    else if (named(path)) continue;
+    else if (named(path) || listed.includes(path)) continue;
     else if (path.startsWith('src/') && TEXT.test(path)) fault(`packs the text ${path}, which is not expected (see EXTRA_FILES)`);
     else if (FOLDERS.test(path)) fault(`packs ${path}, from ${path.split('/')[0]}/`);
     else if (!path.startsWith('src/') && !CARGO_FILES.includes(path) && path !== 'README.md' && !LICENCE_FILES.includes(path)) {
@@ -237,7 +244,7 @@ function factsOf(member, rustVersion) {
 }
 
 // Packs the crates in one command, so that each finds the others, and reads them.
-function pack(members, directory, allowDirty) {
+function pack(members, directory, allowDirty, listed) {
   const faults = [], rows = [];
   const file = member => join(directory, 'package', `${member.name}-${member.version}.crate`);
   // An old package must not be read.
@@ -256,7 +263,9 @@ function pack(members, directory, allowDirty) {
   for (const member of members) {
     const crate = readFileSync(file(member));
     const files = filesOf(crate);
-    faults.push(...checkContents(member.name, files.map(entry => entry.path), crate.length));
+    const paths = files.map(entry => entry.path);
+    faults.push(...checkContents(member.name, paths, crate.length, EXTRA_FILES, listed[member.name]));
+    if (listed[member.name]) faults.push(...packedFaults(paths, listed[member.name]).map(fault => `${member.name}: ${fault}`));
     rows.push({ name: member.name, files: files.length, unpacked: files.reduce((sum, entry) => sum + entry.size, 0), packed: crate.length });
   }
   return { faults, rows };
@@ -281,7 +290,14 @@ function main(args) {
   const published = PUBLISHED.map(name => members.find(member => member.name === name)).filter(Boolean);
 
   const faults = [...checkMembers(members, version), ...published.flatMap(member => checkManifest(factsOf(member, rustVersion)))];
-  const packed = pack(published, metadata.target_directory, args.includes('--allow-dirty'));
+  const listed = {};
+  const mikui = published.find(member => member.name === 'mikui');
+  if (mikui) {
+    const list = checkList(mikui);
+    listed.mikui = list.listed;
+    faults.push(...list.faults.map(fault => `mikui: ${fault}`));
+  }
+  const packed = pack(published, metadata.target_directory, args.includes('--allow-dirty'), listed);
   faults.push(...packed.faults);
 
   if (packed.rows.length) {

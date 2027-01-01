@@ -5,8 +5,10 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use super::buffer_init::loss_point;
-use super::device_loss::{Kept, Present};
+use super::device_loss::{Kept, Present, Scale};
+use super::limit_cap::small_gpu;
 use super::shared_state_tests::{fonts, objects, texture, Fonts, Window};
+use super::small_gpu_tests::assert_small;
 use super::*;
 use crate::types::Color;
 
@@ -46,7 +48,7 @@ struct Owner {
 
 impl Owner {
     fn new(transparent: bool, fonts: &Fonts) -> Self {
-        let mut kept = Kept::new(SIZE, transparent);
+        let mut kept = Kept::new(SIZE, Scale::any(), transparent);
         kept.clear_color = Some(if transparent {
             Color::rgba(0.2, 0.1, 0.3, 0.5)
         } else {
@@ -104,6 +106,19 @@ impl Owner {
 fn submit(window: &mut Window, fonts: &Fonts) {
     let (commands, _target) = window.encode(fonts);
     window.frame.queue.submit([commands]);
+}
+
+#[test]
+fn the_first_window_device_and_the_next_ask_for_what_the_adapter_offers() {
+    let _cap = small_gpu();
+    let application = ApplicationRenderer::default();
+    let first = open(&application, ms(0));
+    assert_small(&first.gpu.device.limits());
+
+    application.__debug_lose_device();
+    let next = application.recover(ms(1_000), None).expect("a new device");
+    assert!(!Arc::ptr_eq(&first, &next));
+    assert_small(&next.gpu.device.limits());
 }
 
 #[test]

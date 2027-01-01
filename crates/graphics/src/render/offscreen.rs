@@ -50,7 +50,8 @@ pub const BYTES_PER_PIXEL: u32 = 4;
 pub enum OffscreenError {
     /// No adapter matched the requested backends (e.g. no Vulkan ICD present).
     AdapterUnavailable(String),
-    /// An adapter was found but `request_device` failed.
+    /// An adapter was found but `request_device` failed, or its device has no
+    /// texture as large as the target.
     DeviceUnavailable(String),
     /// `Device::poll` reported an error while waiting on a submission/map.
     Poll(String),
@@ -130,6 +131,8 @@ impl OffscreenRenderer {
     /// Provision the harness on the CI backend ([`CI_BACKENDS`] = Vulkan) at
     /// the given size. Blocks on adapter/device creation (the harness is
     /// driven from synchronous `#[test]` bodies).
+    ///
+    /// The device and the errors are those of [`Self::with_backends`].
     pub fn new(width: u32, height: u32) -> Result<Self, OffscreenError> {
         Self::with_backends(CI_BACKENDS, width, height)
     }
@@ -137,34 +140,37 @@ impl OffscreenRenderer {
     /// Provision the harness on an explicit backend set. Used by `new` and
     /// available to downstream GPU tests (#66/#67) that need a non-default
     /// backend locally.
+    ///
+    /// The device has wgpu's default limits, lowered where the adapter offers
+    /// less. A target wider or higher than its `max_texture_dimension_2d` is
+    /// [`OffscreenError::DeviceUnavailable`].
     pub fn with_backends(
         backends: wgpu::Backends,
         width: u32,
         height: u32,
     ) -> Result<Self, OffscreenError> {
-        Self::with_limits(
-            backends,
-            width,
-            height,
-            super::device_descriptor().required_limits,
-        )
+        pollster::block_on(Self::new_async(backends, width, height, None))
     }
 
     /// Provision an offscreen device with the specified WebGPU limits.
+    ///
+    /// The limits are asked for as given. [`OffscreenError::DeviceUnavailable`]
+    /// if the adapter lacks them, or if the target is wider or higher than
+    /// their `max_texture_dimension_2d`.
     pub fn with_limits(
         backends: wgpu::Backends,
         width: u32,
         height: u32,
         limits: wgpu::Limits,
     ) -> Result<Self, OffscreenError> {
-        pollster::block_on(Self::new_async(backends, width, height, limits))
+        pollster::block_on(Self::new_async(backends, width, height, Some(limits)))
     }
 
     async fn new_async(
         backends: wgpu::Backends,
         width: u32,
         height: u32,
-        limits: wgpu::Limits,
+        limits: Option<wgpu::Limits>,
     ) -> Result<Self, OffscreenError> {
         let width = width.max(1);
         let height = height.max(1);
@@ -187,13 +193,20 @@ impl OffscreenRenderer {
 
         let adapter_info = adapter.get_info();
 
+        let limits = limits.unwrap_or_else(|| super::device_limits(&adapter));
         let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                required_limits: limits,
-                ..super::device_descriptor()
-            })
+            .request_device(&super::device_descriptor(limits))
             .await
             .map_err(|e| OffscreenError::DeviceUnavailable(e.to_string()))?;
+
+        // `create_texture` panics on a larger one.
+        let largest = device.limits().max_texture_dimension_2d;
+        if width.max(height) > largest {
+            return Err(OffscreenError::DeviceUnavailable(format!(
+                "a target of {width} x {height} is larger than the device's largest \
+                 texture of {largest} pixels a side"
+            )));
+        }
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("mikui-graphics Offscreen Target"),
