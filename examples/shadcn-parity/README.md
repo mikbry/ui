@@ -758,7 +758,8 @@ Checkbox and Slider are measured. Button is measured, and only the DOM is drawn
 from its generated rules. [Badge](#badge) is measured too, and both the DOM and
 the canvas are drawn from its values. A viewer example that uses one needs no stand-in entry, and
 `src/viewer_stand_ins.rs` reports an example that mounts fewer switches than its
-reference does, or a native Select where its reference has a Select with a list. `Toggle` without `pressed` is the same control as `Switch`. Spinner is measured too, and nothing is drawn from it yet.
+reference does, or a native Select where its reference has a Select with a list. `Toggle` without `pressed` is the same control as `Switch`. [Spinner](#spinner) is measured too, and both the DOM and
+the canvas are drawn from its values.
 [`measured/`](measured) holds one folder per design system:
 `system.json` (reference page, themes, directions, colour and radius variables,
 pinned files), and for each component a hand-written `<component>.spec.json` and
@@ -1577,12 +1578,25 @@ maps to `Spinner::new()`, a passive 16 px status named “Loading”.
 Use `.label("Saving changes")` for a task-specific name. Hide the node
 or remove it when work finishes.
 
-DOM exposes a named status and uses the inherited foreground. Native WGPU
-uses the same one-second turn with Slug and bitmap. Reduced motion keeps
-the arc still. The opt-in AppKit adapter exposes the name as nonfocusable
-static text. Screen readers decide whether to announce it. Console displays
-the name and adds dots when space permits. The opt-in canvas shares the
-static WGPU drawing only.
+`.icon(...)` turns a glyph of your own in place of the arc; without `slug`, a
+canvas and a native window keep the arc. A loading Button's Spinner is 16 px in
+every size, except `inline` and a chosen icon size, which it follows. A Badge's
+is 12 px. On the canvas and in native windows `size-N` sets the size, and `w-*`
+or `h-*` wins over it.
+
+DOM exposes a named status and uses the inherited foreground. It, native WGPU
+(Slug and bitmap) and the canvas turn once a second, as measured. The opt-in
+canvas runs no clock: its host turns the Spinner with
+`CanvasHandle::set_animation_time`. Under reduced motion the reference keeps
+turning; ours stands still on purpose (on the canvas the host stops it). The
+opt-in AppKit adapter exposes the name as nonfocusable static text. Screen
+readers decide whether to announce it. Console displays the name and adds dots
+when space permits.
+
+`node measured/verify.mjs spinner`, from this folder, compares the DOM and the
+canvas with the reference: each instance's size, place, colour, angle and
+pivot, and in DOM the timing. The Field place is not compared; [Measured
+components](#measured-components-1367) gives the tolerances.
 
 Open **Feedback → Spinner** in the catalogue. The window checks exercise
 presentation, reduced motion and preview replacement. The [Chrome check](../web-showcase/README.md#spinner)
