@@ -59,7 +59,7 @@ pub(super) fn painted_cards(
         .collect()
 }
 
-fn array(rect: Rect) -> [f32; 4] {
+pub(super) fn array(rect: Rect) -> [f32; 4] {
     [
         rect.origin.x,
         rect.origin.y,
@@ -100,7 +100,7 @@ fn path_corners(contour: &[PathCommand]) -> Option<[f32; 4]> {
     Some(found)
 }
 
-fn shapes(primitives: &[Primitive], within: Rect) -> Vec<Value> {
+pub(super) fn shapes(primitives: &[Primitive], within: Rect) -> Vec<Value> {
     let reach = within.expand(PAINT_REACH);
     let mut transforms = vec![ActiveTransform::IDENTITY];
     let mut clips: Vec<(Rect, [f32; 4])> = Vec::new();

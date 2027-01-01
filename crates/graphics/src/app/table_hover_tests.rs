@@ -4,8 +4,10 @@ use std::rc::Rc;
 
 use mikui_core::components::context_menu::ContextEntry;
 use mikui_core::components::{
-    Button, Checkbox, Combobox, ContextMenu, DropdownMenu, MenuEntry, Select,
+    Button, Checkbox, Collapsible, CollapsibleContent, CollapsibleTrigger, Combobox, ContextMenu,
+    DropdownMenu, MenuEntry, Select,
 };
+use mikui_core::headless::ButtonVariant;
 use mikui_runtime::animation::set_reduced_motion;
 
 use super::*;
@@ -523,4 +525,33 @@ fn a_row_with_an_open_context_menu_has_the_open_ground() {
         settle(&mut app, &now);
         assert_eq!(grounds(&app, row_rect(&app, 0)), [], "{kind} closed");
     }
+}
+
+#[test]
+fn a_row_with_an_expanded_collapsible_has_the_open_ground_and_the_trigger_s_own_height() {
+    let fonts = Fonts::new();
+    let trigger = Button::new("Open")
+        .variant(ButtonVariant::Link)
+        .class("h-5 p-0");
+    let parts = View::new()
+        .child(CollapsibleTrigger::new(trigger))
+        .child(CollapsibleContent::new());
+    let open = Collapsible::composed(parts).default_open(true);
+    let table = Table::new()
+        .row(TableRow::new().cell(TableCell::new().child(open)))
+        .row(row(1));
+    let mut app = shown(&fonts, table);
+    redraw(&mut app, &fonts);
+
+    assert!(near(trigger_height(&app), 20.0), "the class h-5");
+    assert_eq!(grounded(&app), [0]);
+    assert_eq!(grounds(&app, row_rect(&app, 0)), [half_muted(&app)]);
+}
+
+fn trigger_height(app: &WgpuApp) -> f32 {
+    let triggers = nodes(
+        app,
+        |kind| matches!(kind, NodeKind::Custom { type_name, .. } if type_name == "disclosure_trigger"),
+    );
+    rect_of(app, triggers[0]).size.height
 }

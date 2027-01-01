@@ -2367,6 +2367,17 @@ mod canvas_demo {
         })
     }
 
+    /// Each Table's parts and the shapes painted for it.
+    #[wasm_bindgen]
+    pub fn debug_painted_tables() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref().map_or_else(
+                || "null".into(),
+                |canvas| serde_json::Value::Array(canvas.debug_painted_tables()).to_string(),
+            )
+        })
+    }
+
     /// Each Select list's state, as the canvas holds it.
     #[wasm_bindgen]
     pub fn debug_select_lists() -> String {

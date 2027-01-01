@@ -971,6 +971,10 @@ async function main(args) {
               for (const { part, dir, reason } of found.mirrored) {
                 console.log(`${component}: ${part} in ${dir} mirrored on purpose: ${reason}`);
               }
+              if (found.centred.length) {
+                console.log(`not compared in ${name}: the height of the box of ${component}'s ${found.centred.join(', ')}, `
+                  + 'which the canvas has no inline box for; the middle is compared');
+              }
               console.log(`${component}: compared the places of ${found.compared} of ${found.cases} cases in ${name}`);
             });
           }

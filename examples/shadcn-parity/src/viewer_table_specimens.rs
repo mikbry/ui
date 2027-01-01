@@ -6,6 +6,8 @@ use mikui_core::components::{
     CollapsibleTrigger, Component, LowerToTree, LoweringRegistry, Table, TableCaption, TableCell,
     TableRow, Text, View,
 };
+#[cfg(feature = "webgpu-canvas")]
+use mikui_core::components::{Separator, SeparatorOrientation};
 use mikui_core::headless::ButtonVariant;
 use mikui_core::layout::Direction;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, TableCellKind, TableSectionKind};
@@ -71,6 +73,7 @@ impl LowerToTree for Rows {
             let first: Box<dyn LowerToTree> = if measured && one.selected {
                 Box::new(
                     Checkbox::new()
+                        .nova()
                         .default_checked(true)
                         .select_table_row()
                         .accessible_name("One"),
@@ -127,7 +130,7 @@ fn directed(view: View) -> View {
 fn cell_table(checkbox: bool) -> Table {
     let content = |cell: TableCell, text: &str| {
         if checkbox {
-            cell.child(Checkbox::new().accessible_name(text))
+            cell.child(Checkbox::new().nova().accessible_name(text))
         } else {
             cell.child(Text::new(text))
         }
@@ -149,27 +152,50 @@ fn cell_table(checkbox: bool) -> Table {
         ))
 }
 
-/// What `mount` writes on a wrapper in the DOM pane, as classes for the canvas.
-fn wrapper(width: f32) -> View {
+/// What `mount` writes on a wrapper in the DOM pane, as classes for the canvas,
+/// around `child`.
+fn wrapper(width: f32, child: impl LowerToTree + 'static) -> View {
     #[cfg(feature = "webgpu-canvas")]
     {
-        // Tailwind's spacing step is 4px.
-        View::new().class(format!("flex flex-col w-{}", width / 4.0))
+        // Tailwind's spacing step is 4px: two Separators, 1px each, take the
+        // rest of a width such as 766.
+        let pixels = width as u32;
+        let column = View::new().class(format!("flex flex-col w-{}", pixels / 4));
+        if pixels % 4 == 0 {
+            return column.child(child);
+        }
+        let line = || Separator::new().orientation(SeparatorOrientation::Vertical);
+        View::new()
+            .class(format!("flex flex-row w-{}", pixels.div_ceil(4)))
+            .child(View::new().class("flex flex-col flex-1").child(child))
+            .child(line())
+            .child(line())
     }
     #[cfg(not(feature = "webgpu-canvas"))]
     {
         let _ = width;
-        View::new()
+        View::new().child(child)
     }
 }
 
 pub(super) fn examples() -> View {
+    let shown = query("show");
+    let is = |name: &str| shown.as_deref().is_none_or(|asked| asked == name);
     let mut grid = View::new();
     for one in row_specimens() {
-        grid = grid.child(wrapper(400.0).child(Rows(one)));
+        let name = match one.section {
+            TableSectionKind::Header => "header",
+            TableSectionKind::Footer => "footer",
+            _ => "body",
+        };
+        if is(name) {
+            grid = grid.child(wrapper(400.0, Rows(one)));
+        }
     }
     for (_, checkbox) in cell_specimens() {
-        grid = grid.child(wrapper(400.0).child(cell_table(checkbox)));
+        if is("cells") {
+            grid = grid.child(wrapper(400.0, cell_table(checkbox)));
+        }
     }
     #[cfg(feature = "webgpu-canvas")]
     let grid = grid.class("flex flex-wrap items-start gap-12 p-12");
@@ -382,7 +408,7 @@ fn placed_row(header: bool, cells: &[Cell], wrap: bool) -> TableRow {
         }
         cell = cell.class(class.trim()).col_span(one.span);
         if one.checkbox {
-            cell = cell.child(Checkbox::new().accessible_name("Select"));
+            cell = cell.child(Checkbox::new().nova().accessible_name("Select"));
         }
         if one.menu {
             cell = cell.child(menu());
@@ -411,7 +437,7 @@ pub(super) fn placed_example() -> View {
     let width = query("width")
         .and_then(|value| value.parse().ok())
         .unwrap_or(480.0);
-    let around = View::new().child(wrapper(width).child(table));
+    let around = View::new().child(wrapper(width, table));
     // Where the DOM pane's fixed box is.
     #[cfg(feature = "webgpu-canvas")]
     let around = around.class("p-10");

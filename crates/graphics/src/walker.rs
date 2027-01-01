@@ -2059,6 +2059,8 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 let mut measured = self.measure_button_node(&button, style, _max_width_px);
                 measured.size.width =
                     mikui_layout::explicit_width_px(style).unwrap_or(measured.size.width);
+                measured.size.height =
+                    mikui_layout::explicit_height_px(style).unwrap_or(measured.size.height);
                 if props["full_width"] == true {
                     measured.size.width = _max_width_px.unwrap_or(measured.size.width);
                 }
@@ -7194,8 +7196,15 @@ fn table_row_open(
         host == Some(child)
             || button_open(tree, popovers, child)
             || tree.get(child).is_some_and(list_open)
+            || tree.get(child).is_some_and(disclosure_open)
             || table_row_open(tree, popovers, host, child)
     })
+}
+
+/// Whether `node` is a Collapsible's or an Accordion's trigger, expanded.
+fn disclosure_open(node: &mikui_runtime::Node) -> bool {
+    matches!(&node.kind, NodeKind::Custom { type_name, props }
+        if type_name == "disclosure_trigger" && props["open"] == true)
 }
 
 /// Whether `node` is a Select or a Combobox with its list open.
@@ -7282,6 +7291,20 @@ fn table_row_ground(
     ground
 }
 
+/// `rect` with its top and bottom on whole device pixels, as a browser paints a
+/// ground: a line over a half pixel then lies on a ground.
+fn snapped_ground(rect: Rect, ratio: f32) -> Rect {
+    let snap = |y: f32| (y * ratio + 0.5).floor() / ratio;
+    let top = snap(rect.origin.y);
+    Rect::new(
+        Point::new(rect.origin.x, top),
+        Size::new(
+            rect.size.width,
+            snap(rect.origin.y + rect.size.height) - top,
+        ),
+    )
+}
+
 /// A footer's ground lies under all its rows.
 #[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
 fn render_table_section(
@@ -7297,7 +7320,7 @@ fn render_table_section(
     let saved_background = ctx.current_background;
     if let Some(fill) = table_footer_fill(node, ctx.theme) {
         ctx.scene.primitives.push(Primitive::Quad(Quad {
-            rect,
+            rect: snapped_ground(rect, ctx.registry.device_pixel_ratio),
             fill,
             corner_radii: CornerRadii::all(0.0),
             stroke: None,
@@ -7329,14 +7352,30 @@ fn render_table(
         let Some(row) = layout.geometry.get(line.row) else {
             continue;
         };
+        // A line is solved for what lies under the pixel it starts on: the row
+        // on that side of its edge's ground, or the table's own past the rows.
+        let on = |width: f32, edge: f32, before: Option<NodeId>, after: Option<NodeId>| {
+            if (edge - width / 2.0) * ratio + 0.5 < (edge * ratio + 0.5).floor() {
+                before
+            } else {
+                after
+            }
+        };
+        let previous = index.checked_sub(1).map(|i| lines[i].row);
+        let next = lines.get(index + 1).map(|next| next.row);
+        let bottom = row.origin.y + row.size.height;
         let edges = [
-            (line.above, row.origin.y, FOOTER_BORDER_COLOR, line.row),
+            (
+                line.above,
+                row.origin.y,
+                FOOTER_BORDER_COLOR,
+                on(line.above, row.origin.y, previous, Some(line.row)),
+            ),
             (
                 line.below,
-                row.origin.y + row.size.height,
+                bottom,
                 ROW_BORDER_COLOR,
-                // Most of the line lies on the row that follows.
-                lines.get(index + 1).map_or(line.row, |next| next.row),
+                on(line.below, bottom, Some(line.row), next),
             ),
         ];
         for (width, edge, paint, on) in edges {
@@ -7348,7 +7387,9 @@ fn render_table(
             let fill = crate::theme::stroke_for_blend_space(
                 preformatted::color(paint, ctx.theme),
                 Color::TRANSPARENT,
-                table_row_ground(tree, ctx, layout.popovers, on, ctx.current_background),
+                on.map_or(ctx.current_background, |row| {
+                    table_row_ground(tree, ctx, layout.popovers, row, ctx.current_background)
+                }),
                 ctx.blend_space,
             );
             ctx.scene.primitives.push(Primitive::Quad(Quad {
@@ -7384,7 +7425,7 @@ fn render_table_row(
     let fill = table_row_fill(tree, ctx, layout.popovers, node);
     if fill.a > 0.0 {
         ctx.scene.primitives.push(Primitive::Quad(Quad {
-            rect,
+            rect: snapped_ground(rect, ctx.registry.device_pixel_ratio),
             fill,
             corner_radii: CornerRadii::all(0.0),
             stroke: None,

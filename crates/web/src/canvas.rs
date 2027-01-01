@@ -191,6 +191,7 @@ mod scrim_backdrop;
 mod scroll_input;
 mod select_list;
 mod sliders;
+mod table_report;
 mod text_input;
 mod view_input;
 use mikui_graphics::dropdowns;
@@ -8357,6 +8358,18 @@ impl CanvasHandle {
                 return Vec::new();
             };
             card_report::painted_cards(app.core.tree(), &app.layouts, &scene.primitives)
+        })
+    }
+
+    /// Test/debug: for each Table, the boxes of its parts and every shape
+    /// painted for it, with the clips in effect.
+    #[doc(hidden)]
+    pub fn debug_painted_tables(&self) -> Vec<serde_json::Value> {
+        CanvasApp::update(&self.inner, |app| {
+            let Some((scene, _)) = app.rebuild_scene() else {
+                return Vec::new();
+            };
+            table_report::painted_tables(app.core.tree(), &app.layouts, &scene.primitives)
         })
     }
 

@@ -796,3 +796,106 @@ fn a_caption_is_painted_muted_and_a_class_on_it_wins() {
 
 #[path = "table_hover_tests.rs"]
 mod hover;
+
+/// The rows' boxes, and the grounds and lines as wide as a row, of `table` in
+/// the dark theme at `ratio` device pixels to a CSS pixel. With `half`, a table
+/// of 76.5 px over it puts its edges on half pixels.
+fn grounds_and_lines(table: Table, half: bool, ratio: f32) -> (Vec<Rect>, Vec<(Rect, Color)>) {
+    let fonts = Fonts::new();
+    let above = Table::new().header(header()).row(row(9));
+    let view = View::new().class("p-4");
+    let view = if half { view.child(above) } else { view };
+    let mut app = fonts.app(Mikui::new().child(view.child(table)));
+    app.set_surface_size((800.0 * ratio) as u32, (600.0 * ratio) as u32, ratio);
+    app.set_theme_mode(ThemeMode::Dark);
+    redraw(&mut app, &fonts);
+    let mut rows: Vec<_> = {
+        let core = app.core().expect("setup: a core").borrow();
+        app.layouts
+            .iter()
+            .filter(|layout| {
+                let node = core.tree().get(layout.node);
+                node.is_some_and(|node| matches!(node.kind, NodeKind::TableRow(_)))
+            })
+            .map(|layout| layout.rect)
+            .collect()
+    };
+    rows.sort_by(|a, b| a.origin.y.total_cmp(&b.origin.y));
+    let rows = rows.split_off(if half { 2 } else { 0 });
+    let width = rows[0].size.width;
+    let found = quads(&app)
+        .filter(|(quad, colour)| {
+            near(quad.size.width, width) && colour.a > 0.0 && quad.origin.y >= rows[0].origin.y
+        })
+        .collect();
+    (rows, found)
+}
+
+fn selected_row() -> TableRow {
+    let select = Checkbox::new().default_checked(true).select_table_row();
+    TableRow::new()
+        .cell(TableCell::new().child(select))
+        .cell(TableCell::text("a"))
+        .cell(TableCell::text("b"))
+        .cell(TableCell::text("c"))
+}
+
+#[test]
+fn a_ground_ends_on_whole_device_pixels_and_a_line_is_solved_for_what_it_covers() {
+    let table = || {
+        Table::new()
+            .header(header())
+            .row(row(0))
+            .row(selected_row())
+            .footer_row(footer())
+    };
+    let line_at = |found: &[(Rect, Color)], edge: f32, ratio: f32| {
+        let y = ((edge - 0.5) * ratio + 0.5).floor() / ratio;
+        let lines: Vec<_> = found
+            .iter()
+            .filter(|(quad, _)| {
+                (quad.size.height - 1.0).abs() < 0.01 && (quad.origin.y - y).abs() < 0.01
+            })
+            .collect();
+        assert_eq!(lines.len(), 1, "{ratio}x: lines at {y}");
+        lines[0].1
+    };
+    // At 1x on whole pixels the line under a row lies on the row that follows.
+    let (rows, found) = grounds_and_lines(table(), false, 1.0);
+    let on_page = line_at(&found, bottom(rows[0]), 1.0);
+    let on_selected = line_at(&found, bottom(rows[1]), 1.0);
+    assert_ne!(on_page, on_selected, "setup: lines solved for their ground");
+
+    for ratio in [1.0, 2.0] {
+        let snap = |y: f32| (y * ratio + 0.5).floor() / ratio;
+        // On half pixels it starts on its own row.
+        let (rows, found) = grounds_and_lines(table(), true, ratio);
+        let [_, first, selected, foot] = [0, 1, 2, 3].map(|i| rows[i]);
+        assert!(
+            (foot.origin.y.fract() - 0.5).abs() < 0.01,
+            "setup: {rows:?}"
+        );
+        let grounds: Vec<_> = found
+            .iter()
+            .filter(|(quad, _)| quad.size.height > 2.0)
+            .map(|(quad, _)| [quad.origin.y, bottom(*quad)])
+            .collect();
+        let of = |row: Rect| [snap(row.origin.y), snap(bottom(row))];
+        // The selected row and the footer's section.
+        assert_eq!(grounds, [of(selected), of(foot)], "{ratio}x");
+        assert_eq!(line_at(&found, bottom(first), ratio), on_page, "{ratio}x");
+        assert_eq!(
+            line_at(&found, foot.origin.y, ratio),
+            on_selected,
+            "{ratio}x"
+        );
+
+        // No row follows the header's line: on a whole edge it starts on the
+        // page at 1x, and half on the header row at 2x.
+        let header_only = Table::new().header(selected_row());
+        let (rows, found) = grounds_and_lines(header_only, true, ratio);
+        assert!(bottom(rows[0]).fract().abs() < 0.01, "setup: {rows:?}");
+        let want = if ratio == 1.0 { on_page } else { on_selected };
+        assert_eq!(line_at(&found, bottom(rows[0]), ratio), want, "{ratio}x");
+    }
+}

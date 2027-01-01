@@ -16,7 +16,8 @@
     "rest"
   ],
   "verify": {
-    "renderers": ["dom"],
+    "renderers": ["dom", "webgpu"],
+    "canvasCheck": "table-cells.mjs",
     "control": "{specimen} .table",
     "ours": [
       {"part": "table-cell/head", "when": {}, "property": "text-align", "value": "start", "reason": "the head's text starts on the reading side; the reference says left, which in right-to-left text is the far side of its column"},
@@ -31,6 +32,8 @@
     ],
     "positions": {
       "data": "table-positions",
+      "painted": "debug_painted_tables",
+      "centred": ["texts"],
       "ours": [
         {"dir": "rtl", "part": "texts", "startOf": "heads", "reason": "the head's text starts on the reading side; the reference says left, which in right-to-left text is the far side of its column"},
         {"dir": "rtl", "part": "controls", "when": {"kind": "check"}, "reason": "ours takes the padding off the reading end beside a checkbox; the reference takes it off the right, which in right-to-left text leaves the checkbox against the edge of its cell"}

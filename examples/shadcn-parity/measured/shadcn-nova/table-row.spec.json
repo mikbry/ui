@@ -30,7 +30,8 @@
     "focus": "{specimen} tr[data-measured]"
   },
   "verify": {
-    "renderers": ["dom"],
+    "renderers": ["dom", "webgpu"],
+    "canvasCheck": "table-cells.mjs",
     "control": "{specimen} tr[data-measured]"
   },
   "parts": {

@@ -1,7 +1,9 @@
 // A pane's parts against the positions measured on the reference: every case of
 // <data>.json, loaded at its size, relative to its first part. "parts" names the
 // DOM pane's elements; on the WebGPU pane they are the parts of the same names
-// that the canvas export named by "painted" reports.
+// that the canvas export named by "painted" reports. The canvas has no inline
+// box around a text: of the parts in "centred" it compares the start, the width
+// and the middle.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -40,19 +42,32 @@ function read(parts) {
 // Runs in the canvas page.
 async function readPainted(api, report, names) {
   const [found] = JSON.parse(api[report]());
-  const rect = ({ box: [x, y, width, height], shapes }, painted) => {
-    // What has a size is painted at its box.
-    const drawn = !painted || !width || !height || shapes.some(shape => shape.fill?.[3] > 0
+  // A text's node is as wide as its column: its box is that of its lines.
+  const lines = names.includes('texts') && api.debug_texts ? JSON.parse(api.debug_texts()) : [];
+  const inked = part => {
+    const [x, y, width, height] = part.box;
+    const text = lines.find(one => [[one.x, x], [one.y, y], [one.width, width], [one.height, height]]
+      .every(([a, b]) => Math.abs(a - b) <= 0.5));
+    if (!text?.lines.length) return part;
+    const left = Math.min(...text.lines.map(line => line[1]));
+    return { box: [left, y, Math.max(...text.lines.map(line => line[2])) - left, height] };
+  };
+  const rect = (part, painted) => {
+    if (!part) return null;
+    const { box: [x, y, width, height], shapes } = part;
+    // What has a size is painted at its box; a part reported without shapes
+    // paints nothing of its own.
+    const drawn = !painted || !shapes || !width || !height || shapes.some(shape => shape.fill?.[3] > 0
       && shape.rect.every((v, i) => Math.abs(v - [x, y, width, height][i]) <= 0.05));
     return drawn ? { x, y, width, height } : { x, y, width: 0, height: 0 };
   };
-  return Object.fromEntries(names.map(name => [name, name === 'thumbs'
-    ? found.thumbs.map(thumb => rect(thumb, true)) : rect(found[name], name !== 'control')]));
+  return Object.fromEntries(names.map(name => [name, Array.isArray(found[name])
+    ? found[name].map(part => rect(name === 'texts' ? inked(part) : part, true)) : rect(found[name], name !== 'control')]));
 }
 
 // Differences as lines, and the number of cases compared. Each browser is
 // opened under the caller's limit.
-export async function verifyPositions(system, folder, { data, parts, painted, exactly = {}, ours: mirrored = [] }, renderer, pooled) {
+export async function verifyPositions(system, folder, { data, parts, painted, centred = [], exactly = {}, ours: mirrored = [] }, renderer, pooled) {
   const used = new Set();
   const pane = renderer === 'dom' ? 'mikui.html' : 'webgpu.html';
   const json = file => JSON.parse(readFileSync(join(folder, file), 'utf8'));
@@ -107,7 +122,10 @@ export async function verifyPositions(system, folder, { data, parts, painted, ex
         for (const name of new Set([...theirs.keys(), ...ours.keys()])) {
           const want = theirs.get(name), found = ours.get(name);
           if (!want && !found) continue;
-          if (!want || !found || Object.keys(want).some(side => !(Math.abs(want[side] - found[side]) <= NEAR))) {
+          const halved = renderer === 'webgpu' && centred.includes(name.split(' ')[0]);
+          const compare = box => halved ? { x: box.x, width: box.width, middle: box.y + box.height / 2 } : box;
+          const [a, b] = [want && compare(want), found && compare(found)];
+          if (!want || !found || Object.keys(a).some(side => !(Math.abs(a[side] - b[side]) <= NEAR))) {
             differences.push(`${at} ${name}: expected ${JSON.stringify(want ?? null)}, found ${JSON.stringify(found ?? null)}`);
           }
         }
@@ -117,5 +135,5 @@ export async function verifyPositions(system, folder, { data, parts, painted, ex
   for (const entry of mirrored.filter(entry => !used.has(entry))) {
     differences.push(`ours mirrors no box of ${entry.part} in ${entry.dir}`);
   }
-  return { differences, compared, cases: cases.length, mirrored };
+  return { differences, compared, cases: cases.length, mirrored, centred: renderer === 'webgpu' ? centred : [] };
 }
