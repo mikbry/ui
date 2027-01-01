@@ -2,10 +2,39 @@
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use mikui_core::components::Mikui;
-    use mikui_graphics::types::{CornerRadii, Point, Quad, Rect, Size, Text, TextStyle};
+    use mikui_graphics::theme::{CardStyle, ShadowStyle};
+    use mikui_graphics::types::{
+        linear_alpha_for_srgb_blend, CornerRadii, Point, Quad, Rect, Size, Text, TextStyle,
+    };
     use mikui_graphics::{Color, WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuTheme};
     use mikui_web::canvas::{CanvasHandle, CanvasRenderMode};
     use wasm_bindgen::prelude::*;
+
+    /// The probe's own two shadow layers: black on a light surface, a faint
+    /// white overlay on a dark one.
+    fn shadowed_card(theme: &WgpuTheme) -> CardStyle {
+        let surface = theme.tokens.surface;
+        let luma = 0.2126 * surface.r + 0.7152 * surface.g + 0.0722 * surface.b;
+        let color = if luma < 0.5 {
+            let white = Color::rgb(1.0, 1.0, 1.0);
+            let alpha = linear_alpha_for_srgb_blend(white, surface, 0.02 * (0.1 / 0.35));
+            white.with_alpha(alpha / 0.6)
+        } else {
+            Color::rgba(0.0, 0.0, 0.0, 0.1 / 0.6)
+        };
+        let layer = |blur_radius, spread| ShadowStyle {
+            color,
+            blur_radius,
+            spread,
+            offset_x: 0.0,
+            offset_y: 1.0,
+        };
+        CardStyle {
+            corner_radius: 14.0,
+            shadow: Some([layer(3.0, 0.0), layer(2.0, -1.0)]),
+            ..theme.card()
+        }
+    }
 
     struct Probe {
         shadow: bool,
@@ -26,7 +55,7 @@ mod browser {
         ) -> Result<WgpuRenderOutcome, mikui_core::error::MikuiError> {
             let rect = |x, y, w, h| Rect::new(Point::new(x, y), Size::new(w, h));
             let style = if self.shadow {
-                ctx.theme.card_elevated()
+                shadowed_card(ctx.theme)
             } else {
                 ctx.theme.card()
             };

@@ -137,7 +137,7 @@
       // keeps pointer-events enabled on disabled buttons so the painted
       // surface still blocks controls beneath it (crates/web/styles.css).
       assert(getComputedStyle(disabled).pointerEvents === 'auto', 'disabled button still blocks pointer hits');
-      assert(getComputedStyle(card).borderTopWidth === '1px', 'card border is present');
+      assert(getComputedStyle(card).borderTopWidth === '0px', 'card has a ring and no border');
 
       const disabledInput = document.querySelector('.parity-input-disabled');
       const invalidInput = invalidFocusTarget;

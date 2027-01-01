@@ -45,7 +45,7 @@
   .parity-scroll-item:last-child { border-bottom: none; }
 </style>
 <body>
-  <div data-slot="card" class="parity-card flex flex-col gap-6 rounded-xl border bg-card py-6 text-card-foreground shadow-sm">
+  <div data-slot="card" class="parity-card flex flex-col gap-6 rounded-xl bg-card py-6 text-card-foreground ring-1 ring-foreground/10">
     <div data-slot="card-header" class="@container/card-header grid auto-rows-min grid-rows-[auto_auto] items-start gap-2 px-6">
       <div data-slot="card-title" class="leading-none font-semibold">Team members</div>
       <div data-slot="card-description" class="text-sm text-muted-foreground">Invite teammates to collaborate.</div>
@@ -357,7 +357,7 @@
       assert(disabled.disabled, 'disabled button has the native disabled attribute');
       assert(getComputedStyle(disabled).opacity === '0.5', 'disabled opacity');
       assert(getComputedStyle(disabled).pointerEvents === 'none', 'disabled:pointer-events-none lets clicks pass through');
-      assert(getComputedStyle(card).borderTopWidth === '1px', 'card border is present');
+      assert(getComputedStyle(card).borderTopWidth === '0px', 'card has a ring and no border');
 
       const disabledInput = document.querySelector('.parity-input-disabled');
       const invalidInput = invalidFocusTarget;

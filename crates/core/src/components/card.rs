@@ -23,6 +23,15 @@ fn pads(class: &str, prefixes: &[&str]) -> bool {
     })
 }
 
+/// Whether the caller says anything about this padding, under any variant.
+fn names(class: &str, prefixes: &[&str]) -> bool {
+    class.split_whitespace().any(|token| {
+        let utility = token.rsplit(':').next().unwrap_or(token);
+        let utility = utility.trim_start_matches('!');
+        prefixes.iter().any(|prefix| utility.starts_with(prefix))
+    })
+}
+
 /// Inset and gap defaults for a composed card.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CardSize {
@@ -319,6 +328,13 @@ impl LowerToTree for Card {
         let has_cover = matches!(self.children.front(), Some(Part::Cover(_)));
         let mut class = std::mem::take(&mut self.class);
         let caller = self.caller_class.as_str();
+        // Only the picker needs it: the stylesheet and the class give every other
+        // card its padding, and an application's own rule must win over those.
+        let picked = picker.is_some();
+        let block_inset = mikui_style::element::SectionBlockInset {
+            top: picked && !has_cover && !names(caller, &["p-", "py-", "pt-"]),
+            bottom: picked && !has_footer && !names(caller, &["p-", "py-", "pb-"]),
+        };
         if self.has_header && pads(caller, &["p-"]) {
             if let Some(at) = class.rfind(HEADER_PADDING) {
                 class.replace_range(at..at + HEADER_PADDING.len(), "");
@@ -349,13 +365,29 @@ impl LowerToTree for Card {
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
-            class = format!("card-composed flex flex-col gap-{spacing} {top} {bottom} {cover_class} {footer_class} {own}");
+            // The reference's text size for the card's plain texts. It goes after
+            // the tokens the picker rewrites by place, and is left out for a
+            // caller's size: CSS would order the two by stylesheet.
+            let sized = StyleClass::from_str(caller).parse()?.text_size.is_some();
+            let text = if sized { "" } else { "text-sm" };
+            class = format!("card-composed flex flex-col gap-{spacing} {top} {bottom} {cover_class} {footer_class} {text} {own}");
         }
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let id = tree.push_card_unchecked(parent, style);
         if composed {
-            slot(tree, id, "card");
+            let size = match self.size {
+                CardSize::Default => "default",
+                CardSize::Sm => "sm",
+            };
+            tree.set_presentation(
+                id,
+                mikui_runtime::view_geometry::ElementAttributes(vec![
+                    ("data-slot", "card".into()),
+                    ("data-size", size.into()),
+                ]),
+            );
+            tree.set_presentation(id, block_inset);
             tree.set_presentation(
                 id,
                 mikui_style::element::SectionSpacing(u32::from(spacing) * 4),
@@ -371,6 +403,8 @@ impl LowerToTree for Card {
             props["card_spacing_options"] = serde_json::json!(self.spacing_options);
             tree.set_custom_props(group, &props);
             tree.set_facts(group, &PICKER);
+            // `w-fit`, as the DOM's group is: at the start, not across the column.
+            tree.set_presentation(group, mikui_runtime::view_geometry::ContentWidth);
         }
         if let Some(direction) = self.direction {
             tree.set_direction(id, Some(direction));
@@ -384,8 +418,11 @@ impl LowerToTree for Card {
                     registry.lower(child.as_mut(), tree, id)?;
                 }
                 Part::Header(header) => {
-                    let header_id =
-                        tree.push_view(id, format!("card-heading flex gap-1 px-{spacing}"))?;
+                    // `items-start` comes last: the picker rewrites the padding by place.
+                    let header_id = tree.push_view(
+                        id,
+                        format!("card-heading flex gap-1 px-{spacing} items-start"),
+                    )?;
                     let width = if header.action.is_some() {
                         "w-0 flex-1"
                     } else {
@@ -398,23 +435,33 @@ impl LowerToTree for Card {
                     };
                     slot(tree, header_id, "card-header");
                     tree.set_presentation(header_id, mikui_style::element::SectionInset::Inline);
-                    let copy =
+                    // The reference's action also spans the description's row,
+                    // whose gap stays when that row is empty.
+                    let row = if header.action.is_some() && header.description.is_empty() {
+                        " pb-1"
+                    } else {
+                        ""
+                    };
+                    let mut copy =
                         View::new()
-                            .class(format!("{width} flex flex-col gap-1"))
+                            .class(format!("{width} flex flex-col gap-1{row}"))
                             .child(Text::new(&header.title).class(format!(
                                 "card-title {title_class} leading-snug font-medium"
-                            )))
-                            .child(
-                                Text::new(&header.description)
-                                    .class("card-description text-sm text-muted-foreground"),
-                            )
-                            .lower_to_tree(tree, header_id, registry)?;
-                    if let Some([title, description]) =
-                        tree.get(copy).map(|node| node.children.as_slice())
+                            )));
+                    if !header.description.is_empty() {
+                        copy = copy.child(
+                            Text::new(&header.description)
+                                .class("card-description text-sm text-muted-foreground"),
+                        );
+                    }
+                    let copy = copy.lower_to_tree(tree, header_id, registry)?;
+                    let lines = tree.get(copy).map(|node| node.children.clone());
+                    for (line, name) in lines
+                        .into_iter()
+                        .flatten()
+                        .zip(["card-title", "card-description"])
                     {
-                        let (title, description) = (*title, *description);
-                        slot(tree, title, "card-title");
-                        slot(tree, description, "card-description");
+                        slot(tree, line, name);
                     }
                     if let Some(action) = header.action.as_mut() {
                         let action_id = tree.push_view(header_id, "card-action shrink-0")?;
@@ -593,6 +640,8 @@ fn lower_footer(
 mod tests {
     use super::*;
     use crate::components::{Button, Mikui, Text};
+    use crate::layout::Direction;
+    use mikui_runtime::style::{Leading, TextSize};
     use mikui_runtime::NodeKind;
 
     #[test]
@@ -701,6 +750,25 @@ mod tests {
         match footer {
             Some(class) => composed.footer(CardFooter::new().class(class)),
             None => composed,
+        }
+    }
+
+    #[test]
+    fn a_title_alone_beside_an_action_keeps_the_descriptions_row_gap() {
+        for size in [CardSize::Default, CardSize::Sm] {
+            for (action, description) in [(false, ""), (false, "b"), (true, ""), (true, "b")] {
+                let mut header = CardHeader::new("a", description);
+                if action {
+                    header = header.action(Text::new("act"));
+                }
+                let app = Mikui::new().child(Card::new().size(size).heading(header));
+                let tree = app.tree();
+                let title = tree.get(part(tree, "card-title")).unwrap();
+                let copy = tree.get(title.parent.unwrap()).unwrap();
+                let style = copy.class.parse().unwrap();
+                let expected = (action && description.is_empty()).then_some(1);
+                assert_eq!(style.padding_bottom, expected, "{action} {description:?}");
+            }
         }
     }
 
@@ -859,6 +927,89 @@ mod tests {
         assert_eq!(card.size.height, 80. + 16. + footer.size.height);
     }
 
+    /// The text size and line of the plain or titled text `content`.
+    fn typed(app: &Mikui, content: &str) -> (Option<TextSize>, Option<Leading>) {
+        let node = app
+            .tree()
+            .nodes()
+            .find(|node| matches!(&node.kind, NodeKind::Text(text) if text.content == content))
+            .unwrap();
+        (node.resolved.text_size, node.resolved.leading_variant())
+    }
+
+    fn texts(card: Card) -> Mikui {
+        Mikui::new().child(
+            card.heading(CardHeader::new("Title", "About").action(Text::new("action")))
+                .content(
+                    CardContent::new()
+                        .child(Text::new("plain"))
+                        .child(Text::new("own").class("text-xs")),
+                ),
+        )
+    }
+
+    #[test]
+    fn a_composed_card_gives_its_plain_texts_the_small_size() {
+        // `text-sm` carries its paired line of 20 px.
+        let small = (Some(TextSize::Sm), None);
+        for (card, title) in [
+            (Card::new(), TextSize::Base),
+            (Card::new().size(CardSize::Sm), TextSize::Sm),
+        ] {
+            let app = texts(card);
+            assert_eq!(typed(&app, "plain"), small);
+            assert_eq!(typed(&app, "action"), small);
+            assert_eq!(typed(&app, "own").0, Some(TextSize::Xs));
+            assert_eq!(typed(&app, "Title").0, Some(title));
+        }
+    }
+
+    #[test]
+    fn a_callers_text_size_replaces_the_cards() {
+        for (class, expected, small) in [
+            ("text-lg", TextSize::Lg, false),
+            ("text-xs p-2", TextSize::Xs, false),
+            ("text-center", TextSize::Sm, true),
+            ("md:text-lg", TextSize::Sm, true),
+        ] {
+            let app = texts(Card::new().class(class));
+            assert_eq!(typed(&app, "plain").0, Some(expected), "{class}");
+            let card = app.tree().get(part(app.tree(), "card")).unwrap();
+            // The DOM orders the two by its stylesheet, so only one is named.
+            let named = card.class.raw().split_whitespace().any(|t| t == "text-sm");
+            assert_eq!(named, small, "{class}");
+        }
+    }
+
+    #[test]
+    fn the_spacing_picker_keeps_the_text_size() {
+        let mut app = texts(Card::new().spacing_picker([4, 8]));
+        let tree = app.tree_mut();
+        let card = part(tree, "card");
+        let toggle = tree
+            .nodes()
+            .find(|node| {
+                matches!(&node.kind, NodeKind::Custom { props, .. } if props["label"] == "32px")
+            })
+            .unwrap()
+            .id;
+        assert_eq!(
+            super::super::toggle_group::activate(tree, toggle),
+            Some(None)
+        );
+        let raw = tree.get(card).unwrap().class.raw().to_string();
+        let tokens: Vec<_> = raw.split_whitespace().collect();
+        assert_eq!(tokens[3..6], ["gap-8", "pt-8", "pb-8"], "{raw}");
+        assert!(tokens.contains(&"text-sm"), "{raw}");
+        assert_eq!(typed(&app, "plain").0, Some(TextSize::Sm));
+    }
+
+    #[test]
+    fn a_bare_card_passes_no_text_size_on() {
+        let app = Mikui::new().child(Card::new().child(Text::new("plain")));
+        assert_eq!(typed(&app, "plain"), (None, None));
+    }
+
     #[test]
     fn a_callers_background_replaces_the_footers_fill() {
         for (class, fills) in [
@@ -892,6 +1043,108 @@ mod tests {
             let child = tree.get(footer).unwrap().children[0];
             let at = |id| layout.get(id).unwrap().origin.x;
             assert_eq!(at(child) - at(footer), expected, "{class}");
+        }
+    }
+
+    /// Lines of 20 px and custom leaves of 40 x 36 px.
+    struct Sized;
+    impl LeafMeasure for Sized {
+        fn measure_text(
+            &self,
+            _: &str,
+            _: TextVariant,
+            _: &ResolvedStyle,
+            _: Option<f32>,
+        ) -> Measured {
+            Measured::new(100., 20.)
+        }
+        fn measure_button(
+            &self,
+            _: &str,
+            _: ButtonVariant,
+            _: &ResolvedStyle,
+            _: Option<f32>,
+        ) -> Measured {
+            Measured::new(0., 0.)
+        }
+        fn measure_text_field(
+            &self,
+            _: &str,
+            _: &str,
+            _: &ResolvedStyle,
+            _: Option<f32>,
+        ) -> Measured {
+            Measured::new(0., 0.)
+        }
+        fn measure_custom(
+            &self,
+            _: &str,
+            _: &serde_json::Value,
+            _: &ResolvedStyle,
+            _: Option<f32>,
+        ) -> Measured {
+            Measured::new(40., 36.)
+        }
+        // The toggle group holds its items; the items are leaves.
+        fn custom_container_insets(
+            &self,
+            node: &mikui_runtime::Node,
+        ) -> Option<mikui_layout::Insets> {
+            matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "toggle_group")
+                .then(Default::default)
+        }
+    }
+
+    #[test]
+    fn a_card_headers_action_is_as_high_as_its_content() {
+        for direction in [Direction::Ltr, Direction::Rtl] {
+            let app = Mikui::new().child(Card::new().direction(direction).heading(
+                CardHeader::new("Title", "Description").action(View::new().class("w-10 h-5")),
+            ));
+            let tree = app.tree();
+            let layout = compute_layout(tree, Size::new(400., 400.), &Sized);
+            let rect = |name| layout.get(part(tree, name)).unwrap();
+            let (header, action) = (rect("card-header"), rect("card-action"));
+            assert_eq!(header.size.height, 20. + 4. + 20.);
+            assert_eq!(action.size.height, 20., "{direction:?}");
+            assert_eq!(action.origin.y, header.origin.y);
+        }
+    }
+
+    #[test]
+    fn a_cards_spacing_picker_stands_at_the_start() {
+        for direction in [Direction::Ltr, Direction::Rtl] {
+            let app = Mikui::new().child(
+                View::new()
+                    .direction(direction)
+                    .child(Card::new().spacing_picker([4, 8])),
+            );
+            let tree = app.tree();
+            let layout = compute_layout(tree, Size::new(384., 400.), &Sized);
+            let group = tree
+                .nodes()
+                .find(|node| {
+                    matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "toggle_group")
+                })
+                .unwrap();
+            let rect = layout.get(group.id).unwrap();
+            let start = match direction {
+                Direction::Ltr => 0.,
+                Direction::Rtl => 384. - 80.,
+            };
+            assert_eq!(
+                [rect.origin.x, rect.size.width],
+                [start, 80.],
+                "{direction:?}"
+            );
+            // The two items fill the group, in whichever order.
+            let mut items: Vec<_> = group
+                .children
+                .iter()
+                .map(|&id| layout.get(id).unwrap().origin.x)
+                .collect();
+            items.sort_by(f32::total_cmp);
+            assert_eq!(items, [start, start + 40.], "{direction:?}");
         }
     }
 }

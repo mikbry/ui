@@ -92,7 +92,6 @@ try {
       // colors still resolve through `getComputedStyle` as `rgb(...)` on
       // this Chrome version — same expectation as before #550.
       page = page
-        .replace('__BORDER_COLOR__', 'rgb(228, 228, 231)')
         .replace('__CARD_FILL__', 'rgb(255, 255, 255)')
         .replace('__CARD_FOREGROUND__', 'rgb(24, 24, 27)');
     } else {
@@ -102,10 +101,9 @@ try {
       // resolved color in the notation it was specified in rather than
       // down-converting it to `rgb(...)`, confirmed against this exact
       // `styles.css` in a real headless Chrome. `regressed` mode never
-      // reaches this assertion (it fails earlier, at the border-survives-
-      // reset check), so its substituted value here is inert either way.
+      // reaches a pass (the base reset undoes the
+      // disabled Button's dimming), so its substituted value here is inert either way.
       page = page
-        .replace('__BORDER_COLOR__', 'oklch(0.922 0 0)')
         .replace('__CARD_FILL__', 'oklch(1 0 0)')
         .replace('__CARD_FOREGROUND__', 'oklch(0.145 0 0)');
     }
@@ -119,7 +117,7 @@ try {
         pathToFileURL(join(fixture, `${mode}.html`)).href]);
       const expected = mode === 'regressed' ? 'fail' : 'pass';
       if (!dom.includes(`data-smoke="${expected}"`) ||
-          (mode === 'regressed' && !dom.includes('FAIL: Error: Card border survives base reset'))) {
+          (mode === 'regressed' && !dom.includes('FAIL: Error: disabled dimming survives base reset'))) {
         throw new Error(`${mode}: unexpected browser result\n${dom}`);
       }
       console.log(`PASS: ${mode}${mode === 'regressed' ? ' (old ordering rejected)' : ''}`);

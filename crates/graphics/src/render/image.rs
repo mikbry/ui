@@ -36,7 +36,8 @@ pub(crate) struct ImageVertex {
     uv: [f32; 2],
     local_pos: [f32; 2],
     rect_size: [f32; 2],
-    corner_radius: f32,
+    /// Top-left, top-right, bottom-right, bottom-left.
+    corner_radii: [f32; 4],
     /// Per-node opacity (#267), `1.0` for an untransformed node — multiplied
     /// into the sampled texture's alpha in `image.wgsl`'s fragment stage.
     /// Rotation/scale need no *vertex* change: `position` is rotated/scaled
@@ -57,7 +58,7 @@ impl ImageVertex {
         1 => Float32x2,
         2 => Float32x2,
         3 => Float32x2,
-        4 => Float32,
+        4 => Float32x4,
         5 => Float32,
     ];
 
@@ -123,20 +124,21 @@ pub(crate) fn image_vertices(
         (0.0, r.size.height),
         (r.size.width, r.size.height),
     ];
-    // A single uniform radius — `PlacedImage::corner_radii` is a
-    // `CornerRadii` only for type-symmetry with `Quad`; #196 never
-    // constructs one with differing per-corner values (see
-    // `components::image::image`). Clamped to half the shorter side,
-    // mirroring `components::button::rounded_rect_path`'s own
+    // Each radius is clamped to half the shorter side, mirroring
+    // `components::button::rounded_rect_path`'s own
     // `radius.max(0.0).min(w.min(h) * 0.5)` convention (#331) — otherwise a
     // theme radius larger than a small image's own box overshoots the SDF's
     // valid range in `image.wgsl` and renders a distorted, partially
     // transparent shape instead of a clamped rounded square.
-    let corner_radius = placed
-        .corner_radii
-        .top_left
-        .max(0.0)
-        .min(r.size.width.min(r.size.height) * 0.5);
+    let radii = placed.corner_radii;
+    let limit = r.size.width.min(r.size.height) * 0.5;
+    let corner_radii = [
+        radii.top_left,
+        radii.top_right,
+        radii.bottom_right,
+        radii.bottom_left,
+    ]
+    .map(|radius| radius.max(0.0).min(limit));
     let rect_size = [r.size.width, r.size.height];
 
     let vertex = |i: usize| ImageVertex {
@@ -148,7 +150,7 @@ pub(crate) fn image_vertices(
         uv: [uv[i].0, uv[i].1],
         local_pos: [local[i].0, local[i].1],
         rect_size,
-        corner_radius,
+        corner_radii,
         alpha,
     };
 
@@ -1000,7 +1002,26 @@ mod tests {
         );
         for v in &verts {
             assert_eq!(v.rect_size, [64.0, 32.0]);
-            assert_eq!(v.corner_radius, 8.0);
+            assert_eq!(v.corner_radii, [8.0; 4]);
+        }
+    }
+
+    #[test]
+    fn image_vertices_carry_each_corners_own_radius() {
+        let mut image = placed(
+            Rect::new(Point::new(0.0, 0.0), Size::new(40.0, 20.0)),
+            [0.0, 0.0],
+            [1.0, 1.0],
+            0.0,
+        );
+        image.corner_radii = CornerRadii {
+            top_left: 14.0,
+            top_right: 6.0,
+            bottom_right: -1.0,
+            bottom_left: 2.0,
+        };
+        for v in image_vertices(&image, 100.0, 100.0, None) {
+            assert_eq!(v.corner_radii, [10.0, 6.0, 0.0, 2.0]);
         }
     }
 
@@ -1017,7 +1038,7 @@ mod tests {
             None,
         );
         for v in &verts {
-            assert_eq!(v.corner_radius, 4.0);
+            assert_eq!(v.corner_radii, [4.0; 4]);
         }
     }
 

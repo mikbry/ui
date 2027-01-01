@@ -807,12 +807,18 @@ mod card_vector_gpu;
 
 /// Pixel-level regression test for `NodeKind::Card`'s elevation shadow
 /// (#430): renders the real `components::card` entry point with
-/// `WgpuTheme::default().card_elevated()` and reads back pixels, proving
+/// the two-layer card of `card_shadow_fixture` and reads back pixels, proving
 /// the shadow halo is a genuinely measurable multi-pixel band, not merely
 /// present-but-imperceptible in the scene. Same dual gate as
 /// [`shadow_vector_gpu`].
 #[cfg(all(test, feature = "gpu-tests", feature = "slug"))]
 mod card_shadow_vector_gpu;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod card_ring_cull_tests;
+/// The shadowed card that the tests of the shadow renderer paint.
+#[cfg(all(test, feature = "gpu-tests"))]
+mod card_shadow_fixture;
 
 /// Pixel regression tests for `VectorPath` fill-rule and local-transform
 /// semantics (#304): same-winding nested contours punch a hole under

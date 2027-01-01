@@ -83,11 +83,12 @@ fn the_default_padding() {
             "16px 16px 16px 16px"
         ]
     );
-    // The card keeps its `pt-4`: the DOM's picker changes only the variable.
+    // The top follows the variable over the card's `pt-4`, as the reference's
+    // follows its spacing.
     assert_eq!(
         after,
         [
-            "16px 0px 0px 0px",
+            "32px 0px 0px 0px",
             "0px 32px 0px 32px",
             "32px 32px 32px 32px"
         ]

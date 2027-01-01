@@ -91,6 +91,8 @@ pub(super) fn content(id: &str) -> View {
         "sidebar" => return super::viewer_sidebar::examples(),
         "skeleton" => return super::viewer_skeleton::examples(),
         "slider" => return super::viewer_slider::examples(),
+        "card-specimens" => return super::viewer_card_specimens::examples(),
+        "card-placed" => return super::viewer_card_specimens::placed_example(),
         "slider-specimens" => return super::viewer_slider_specimens::examples(),
         "slider-placed" => return super::viewer_slider_specimens::placed_example(),
         "switch" => return super::viewer_switch::examples(),
