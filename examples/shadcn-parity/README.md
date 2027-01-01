@@ -751,8 +751,8 @@ reference takes half the text colour: no public API sets it.
 A measured component takes its style values from the pinned reference instead
 of from hand. Skeleton, Switch, Select, the choice card of a Switch or
 Checkbox and Slider are measured. Button is measured, and only the DOM is drawn
-from its generated rules. [Badge](#badge) is drawn from its values; the canvas
-has yet to draw the invalid look and the inherited ghost text. A viewer example that uses one needs no stand-in entry, and
+from its generated rules. [Badge](#badge) is measured too, and both the DOM and
+the canvas are drawn from its values. A viewer example that uses one needs no stand-in entry, and
 `src/viewer_stand_ins.rs` reports an example that mounts fewer switches than its
 reference does, or a native Select where its reference has a Select with a list. `Toggle` without `pressed` is the same control as `Switch`.
 [`measured/`](measured) holds one folder per design system:
