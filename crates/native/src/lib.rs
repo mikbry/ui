@@ -127,6 +127,10 @@ pub mod appkit {
     };
 }
 
+/// The window and the loop of an application on iPhone and iPad.
+#[cfg(target_os = "ios")]
+pub mod uikit;
+
 /// Test-only AppKit introspection seam — not part of this crate's real
 /// public contract (hence `#[doc(hidden)]`). `macos` is a private
 /// module, so without this re-export these would be unreachable from
