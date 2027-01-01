@@ -2539,6 +2539,8 @@ impl AppTree {
         let resolved = self.resolve_style(node.parent, &node.kind, &next)?;
         let passed_on = |style: &ResolvedStyle| (style.text_size, style.leading_variant());
         let passes_other = passed_on(&node.resolved) != passed_on(&resolved);
+        let repaints_cells =
+            handed_down(&node.kind, &node.resolved) != handed_down(&node.kind, &resolved);
         if let Some(node) = self.node_mut(id) {
             node.class = next;
             node.resolved = resolved;
@@ -2547,7 +2549,28 @@ impl AppTree {
         if passes_other {
             self.refresh_inherited_text(id);
         }
+        if repaints_cells {
+            self.repaint_cells(id);
+        }
         Ok(true)
+    }
+
+    /// A Table's texts take from above what [`handed_down`] names, so what is
+    /// kept of their painting goes when a node above them changes it.
+    pub(crate) fn repaint_cells(&mut self, id: NodeId) {
+        let in_table = std::iter::successors(Some(id), |&at| self.get(at)?.parent)
+            .any(|at| matches!(self.get(at).map(|n| &n.kind), Some(NodeKind::Table(_))));
+        if !in_table {
+            return;
+        }
+        let mut pending = Vec::new();
+        let mut below = Vec::new();
+        self.push_text_children(id, (None, None), &mut pending);
+        while let Some((child, above)) = pending.pop() {
+            below.push(child);
+            self.push_text_children(child, above, &mut pending);
+        }
+        self.touch_all(&below);
     }
 
     /// Wholesale replace a `Text` node's content *and* variant in one
@@ -3497,6 +3520,32 @@ fn passes_text(kind: &NodeKind) -> bool {
             | NodeKind::TableRow(_)
             | NodeKind::TableCell(_)
     )
+}
+
+type HandedDown = (
+    Option<TableSectionKind>,
+    Option<TableCellKind>,
+    [bool; 5],
+    Option<crate::style::TextSide>,
+    Option<crate::style::ColorRole>,
+);
+
+/// What of a node in a Table reaches the painting of the texts below it: its
+/// cell or section kind and its weight, side and colour classes.
+pub(crate) fn handed_down(kind: &NodeKind, style: &ResolvedStyle) -> HandedDown {
+    let (section, cell) = match kind {
+        NodeKind::TableSection(props) => (Some(props.kind), None),
+        NodeKind::TableCell(props) => (None, Some(props.kind)),
+        _ => (None, None),
+    };
+    let classes = [
+        style.font_normal,
+        style.font_medium,
+        style.font_semibold,
+        style.font_bold,
+        style.text_center,
+    ];
+    (section, cell, classes, style.text_side, style.foreground)
 }
 
 /// What the children of `node` inherit, when `node` itself inherits `above`.

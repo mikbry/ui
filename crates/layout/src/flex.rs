@@ -123,6 +123,8 @@ use mikui_runtime::conversation::{
 };
 use mikui_runtime::{AppTree, ImageProps, Node, NodeId, NodeKind, ResolvedStyle};
 
+use mikui_runtime::view_geometry::ElementAttributes;
+
 use crate::geometry::{Insets, Point, Rect, Size};
 use crate::measure::LeafMeasure;
 use crate::table_box::{self, CellPadding, PassGuard};
@@ -198,6 +200,7 @@ pub struct LayoutResult {
     text_content_widths: HashMap<NodeId, f32>,
     text_wrap_widths: HashMap<NodeId, f32>,
     text_aligns: HashMap<NodeId, HeaderAlign>,
+    table_texts: HashMap<NodeId, table_box::TextFill>,
     custom_content_offsets: HashMap<NodeId, Point>,
 }
 
@@ -240,6 +243,20 @@ impl LayoutResult {
     /// leaf's own classes.
     pub fn text_align(&self, id: NodeId) -> Option<HeaderAlign> {
         self.text_aligns.get(&id).copied()
+    }
+
+    /// The style the text `id` was measured with, to paint it with: `style`,
+    /// and in a Table what the text inherits there.
+    pub fn text_style<'a>(
+        &self,
+        id: NodeId,
+        style: &'a ResolvedStyle,
+    ) -> std::borrow::Cow<'a, ResolvedStyle> {
+        self.table_texts
+            .get(&id)
+            .map_or(std::borrow::Cow::Borrowed(style), |fill| {
+                std::borrow::Cow::Owned(fill.apply(style))
+            })
     }
 
     /// The resolved content origin of an opted-in custom container.
@@ -301,6 +318,7 @@ impl LayoutResult {
         id: NodeId,
         bounds: Rect,
     ) {
+        let _pass = PassGuard::new();
         self.insert_fixed_subtree(
             LayoutTree::Read(tree),
             measure,
@@ -322,6 +340,7 @@ impl LayoutResult {
         id: NodeId,
         bounds: Rect,
     ) {
+        let _pass = PassGuard::new();
         let parent = tree.get(id).and_then(|node| node.parent);
         if !is_out_of_flow(tree, id)
             || parent.is_some_and(|parent| tree.is_hidden_at_viewport(parent, viewport_width))
@@ -353,6 +372,7 @@ impl LayoutResult {
         id: NodeId,
         bounds: Rect,
     ) -> Result<(), mikui_runtime::ClassParseError> {
+        let _pass = PassGuard::new();
         self.insert_fixed_subtree(
             LayoutTree::Write(tree, offsets),
             measure,
@@ -449,6 +469,7 @@ impl LayoutResult {
         width: f32,
         place: impl FnOnce(Size) -> Rect,
     ) {
+        let _pass = PassGuard::new();
         let Some(index) = self.order.iter().position(|&id| id == trigger) else {
             return;
         };
@@ -486,6 +507,7 @@ impl LayoutResult {
         panel: NodeId,
         visible: Rect,
     ) -> Option<(Rect, f32)> {
+        let _pass = PassGuard::new();
         let panel_node = tree.get(panel)?;
         let [title, description, cancel, action, extra @ ..] = panel_node.children.as_slice()
         else {
@@ -604,6 +626,7 @@ impl LayoutResult {
         panel: NodeId,
         visible: Rect,
     ) -> Option<(Rect, Option<f32>)> {
+        let _pass = PassGuard::new();
         let node = tree.get(panel)?;
         let [title, description, body, footer, tail @ ..] = node.children.as_slice() else {
             return None;
@@ -1006,6 +1029,9 @@ fn flatten(
     }
     out.order.push(id);
     out.rects.insert(id, Rect::new(origin, computed.size));
+    if let Some(fill) = table_box::text_fill(tree, id) {
+        out.table_texts.insert(id, fill);
+    }
     if let Some(w) = computed.text_content_width {
         out.text_content_widths.insert(id, w);
     }
@@ -1518,6 +1544,7 @@ fn measure_node_text(
     style: &ResolvedStyle,
     width: Option<f32>,
 ) -> crate::Measured {
+    let style = &*table_box::text_style(tree, id, style);
     match tree.rich_text(id) {
         Some(rich) => measure.measure_rich_text_leaf(tree, id, rich, text.variant, style, width),
         None => measure.measure_text_leaf(tree, id, text, style, width),
@@ -1988,6 +2015,7 @@ fn min_content_width(
         // padding on top, same as a container's min-content floor does.
         NodeKind::Text(t) => {
             let pad_x = padding_x_px(&node.resolved);
+            let style = &*table_box::text_style(tree, id, &node.resolved);
             if table_box::unwrapped(tree, id) {
                 return measure_node_text(tree, id, measure, t, &node.resolved, None)
                     .size
@@ -1995,14 +2023,13 @@ fn min_content_width(
                     + pad_x * 2.0;
             }
             if let Some(text) = tree.rich_text(id) {
-                return measure.min_content_rich_text_width(text, t.variant, &node.resolved)
-                    + pad_x * 2.0;
+                return measure.min_content_rich_text_width(text, t.variant, style) + pad_x * 2.0;
             }
             t.content
                 .split_whitespace()
                 .map(|word| {
                     measure
-                        .measure_text(word, t.variant, &node.resolved, None)
+                        .measure_text(word, t.variant, style, None)
                         .size
                         .width
                 })
@@ -2345,6 +2372,7 @@ fn layout_subtree_inner(
             }
             let mut computed = ComputedNode::text_leaf(size, inner_avail_width);
             if !one_line {
+                let style = &table_box::text_style(tree, id, style);
                 computed.text_wrap_width =
                     measure.balanced_wrap_width(tree, id, t, style, inner_avail_width);
             }
@@ -3355,7 +3383,8 @@ fn table_column_plan(
             let nowrap = follows_browser
                 || inherited_nowrap(tree, viewport_width, [row.id, section, node.id]) == Some(true);
             for &cell in &row.cells {
-                table_box::note_cell(tree, measure, viewport_width, cell, nowrap);
+                let above = Some([row.id, section, node.id]);
+                table_box::note_cell(tree, measure, viewport_width, cell, nowrap, above);
             }
         }
     }
@@ -3789,7 +3818,7 @@ fn note_lone_cell(tree: &AppTree, measure: &dyn LeafMeasure, viewport_width: f32
     });
     let nowrap = follows_browser
         || above.and_then(|above| inherited_nowrap(tree, viewport_width, above)) == Some(true);
-    table_box::note_cell(tree, measure, viewport_width, cell, nowrap);
+    table_box::note_cell(tree, measure, viewport_width, cell, nowrap, above);
 }
 
 /// Resolves the `Table` at `table_id`'s own outer box width — the step
@@ -4101,6 +4130,9 @@ fn layout_table(
                         height,
                         (line_above, line_below),
                     );
+                    let rtl = tree.direction(*cell_id) == mikui_runtime::Direction::Rtl;
+                    let align = table_box::cell_align(tree, *cell_id);
+                    align_controls(tree, viewport_width, *cell_id, computed, align, rtl);
                 }
             }
             row_children.push((
@@ -4155,6 +4187,74 @@ fn layout_table(
         text_wrap_width: None,
         custom_content_offset: None,
     }
+}
+
+/// Move a cell's inline controls to the side its text is aligned to, as a
+/// browser places inline content. A flex row keeps its own arrangement.
+fn align_controls(
+    tree: &AppTree,
+    viewport_width: f32,
+    id: NodeId,
+    computed: &mut ComputedNode,
+    align: Option<table_box::Align>,
+    rtl: bool,
+) {
+    let Some(node) = tree.get(id) else {
+        return;
+    };
+    let style = node.resolved.at_viewport(viewport_width);
+    let menu = is_trigger_wrapper(tree, node);
+    if style.flex && !menu && !matches!(node.kind, NodeKind::TableCell(_)) {
+        return;
+    }
+    let arranged = style.flex && !menu;
+    // Offsets are logical here; the sides are physical.
+    let share = match align {
+        Some(table_box::Align::Center) => 0.5,
+        Some(table_box::Align::Right) if !rtl => 1.0,
+        Some(table_box::Align::Left) if rtl => 1.0,
+        _ => 0.0,
+    };
+    let padding = own_padding(tree, node, &style, 0.0, f32::INFINITY);
+    let inner = computed.size.width - padding.start - padding.end;
+    for (child_id, at, child) in &mut computed.children {
+        let Some(child_node) = tree.get(*child_id) else {
+            continue;
+        };
+        let inline = match &child_node.kind {
+            NodeKind::Button(_) => true,
+            NodeKind::Custom { type_name, .. } => matches!(
+                type_name.as_str(),
+                "badge" | "checkbox" | "switch" | "toggle" | "toggle_button" | "kbd" | "kbd_group"
+            ),
+            NodeKind::View(_) => {
+                let align =
+                    table_box::align_of(&child_node.resolved.at_viewport(viewport_width)).or(align);
+                align_controls(tree, viewport_width, *child_id, child, align, rtl);
+                false
+            }
+            _ => false,
+        };
+        // A menu centres its trigger, which a browser places as inline content.
+        if inline && !arranged && (share > 0.0 || menu) && inner > child.size.width {
+            at.x = padding.start + (inner - child.size.width) * share;
+        }
+    }
+}
+
+/// The box a menu or a popover puts around its trigger.
+fn is_trigger_wrapper(tree: &AppTree, node: &Node) -> bool {
+    node.resolved.flex_column
+        && node.resolved.items_center
+        && node.children.first().is_some_and(|&first| {
+            tree.presentation::<ElementAttributes>(first)
+                .is_some_and(|attributes| {
+                    attributes
+                        .0
+                        .iter()
+                        .any(|(name, value)| *name == "data-slot" && value.ends_with("-trigger"))
+                })
+        })
 }
 
 /// Make a cell as high as its row and stand its content in the middle, inside

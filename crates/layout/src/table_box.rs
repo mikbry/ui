@@ -1,14 +1,23 @@
-//! What a Table's cells have before any class: padding, and text that does not
-//! wrap. Nothing here applies to a character grid.
+//! What a Table's cells have before any class, padding and text that does not
+//! wrap, and what their texts inherit. Nothing here applies to a character grid.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use mikui_runtime::{AppTree, NodeId, NodeKind, ResolvedStyle, TableCellKind, TableSectionKind};
-use mikui_style::measured::shadcn_nova::table_cell::{cell_padding, head_padding, HEAD_HEIGHT};
-use mikui_style::measured::shadcn_nova::table_row::{
-    row_border_width, Section, FOOTER_BORDER_WIDTH,
+use mikui_runtime::style::TextSide;
+use mikui_runtime::{
+    AppTree, ColorRole, NodeId, NodeKind, ResolvedStyle, TableCellKind, TableSectionKind,
+    TextVariant,
 };
+use mikui_style::element::{Foreground, Paint};
+use mikui_style::measured::shadcn_nova::table_cell::{
+    cell_padding, head_padding, HEAD_FONT_WEIGHT, HEAD_HEIGHT, HEAD_TEXT_COLOR,
+};
+use mikui_style::measured::shadcn_nova::table_row::{
+    row_border_width, Section, FOOTER_BORDER_WIDTH, FOOTER_FONT_WEIGHT,
+};
+use mikui_style::recipe::{Color, Token};
 
 use crate::measure::LeafMeasure;
 
@@ -21,6 +30,121 @@ pub(crate) struct CellPadding {
     pub bottom: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+/// The four weight classes, of which the nearest node with any decides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Weight {
+    normal: bool,
+    medium: bool,
+    semibold: bool,
+    bold: bool,
+}
+
+impl Weight {
+    fn of(style: &ResolvedStyle) -> Option<Self> {
+        let weight = Self {
+            normal: style.font_normal,
+            medium: style.font_medium,
+            semibold: style.font_semibold,
+            bold: style.font_bold,
+        };
+        (weight.normal || weight.medium || weight.semibold || weight.bold).then_some(weight)
+    }
+
+    fn from_value(value: f32) -> Self {
+        Self {
+            normal: value < 500.0,
+            medium: value == 500.0,
+            semibold: value == 600.0,
+            bold: value > 600.0,
+        }
+    }
+}
+
+pub(crate) fn align_of(style: &ResolvedStyle) -> Option<Align> {
+    if style.text_center {
+        return Some(Align::Center);
+    }
+    style.text_side.map(|side| match side {
+        TextSide::Left => Align::Left,
+        TextSide::Right => Align::Right,
+    })
+}
+
+/// The classes in effect at a node, the nearest of each.
+#[derive(Clone, Copy, Default)]
+struct Chain {
+    weight: Option<Weight>,
+    align: Option<Align>,
+    coloured: bool,
+}
+
+impl Chain {
+    fn under(self, style: &ResolvedStyle) -> Self {
+        Self {
+            weight: Weight::of(style).or(self.weight),
+            align: align_of(style).or(self.align),
+            coloured: self.coloured || style.foreground.is_some(),
+        }
+    }
+}
+
+/// What a cell's kind and section give where no class says otherwise.
+#[derive(Clone, Copy, Default)]
+struct Defaults {
+    weight: Option<Weight>,
+    colour: Option<ColorRole>,
+}
+
+/// What a Table adds to one text's own style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TextFill {
+    weight: Option<Weight>,
+    align: Option<Align>,
+    colour: Option<ColorRole>,
+}
+
+impl TextFill {
+    pub(crate) fn apply(self, style: &ResolvedStyle) -> ResolvedStyle {
+        let mut style = style.clone();
+        if let Some(weight) = self.weight {
+            style.font_normal = weight.normal;
+            style.font_medium = weight.medium;
+            style.font_semibold = weight.semibold;
+            style.font_bold = weight.bold;
+        }
+        if let Some(align) = self.align {
+            style.text_center = align == Align::Center;
+            style.text_side = match align {
+                Align::Left => Some(TextSide::Left),
+                Align::Right => Some(TextSide::Right),
+                Align::Center => None,
+            };
+        }
+        if self.colour.is_some() {
+            style.foreground = self.colour;
+        }
+        style
+    }
+}
+
+/// The measured head colour as a class names it.
+fn head_colour() -> Option<ColorRole> {
+    match HEAD_TEXT_COLOR {
+        Paint::Themed {
+            light: Color::Token(Token::Foreground),
+            ..
+        } => Some(ColorRole::Foreground),
+        _ => None,
+    }
+}
+
 /// The tree's address keeps the ids of two trees apart.
 type Key = (usize, NodeId);
 
@@ -29,6 +153,9 @@ struct Pass {
     depth: usize,
     cells: HashMap<Key, CellPadding>,
     unwrapped: HashSet<Key>,
+    texts: HashMap<Key, TextFill>,
+    /// The alignment a cell passes to its inline content.
+    aligns: HashMap<Key, Align>,
 }
 
 thread_local! {
@@ -53,6 +180,8 @@ impl Drop for PassGuard {
             if pass.depth == 0 {
                 pass.cells.clear();
                 pass.unwrapped.clear();
+                pass.texts.clear();
+                pass.aligns.clear();
             }
         });
     }
@@ -63,43 +192,112 @@ fn key(tree: &AppTree, id: NodeId) -> Key {
 }
 
 /// Walk one cell, once in a pass. `nowrap` is what its text inherits where no
-/// class inside the cell, or on it, says otherwise.
+/// class inside the cell, or on it, says otherwise. `above` is its row, section
+/// and table.
 pub(crate) fn note_cell(
     tree: &AppTree,
     measure: &dyn LeafMeasure,
     viewport_width: f32,
     cell: NodeId,
     nowrap: bool,
+    above: Option<[NodeId; 3]>,
 ) {
     let seen = PASS.with(|pass| pass.borrow().cells.contains_key(&key(tree, cell)));
     if measure.is_character_grid() || seen {
         return;
     }
+    let kind = match tree.get(cell).map(|node| &node.kind) {
+        Some(NodeKind::TableCell(props)) => props.kind,
+        _ => TableCellKind::Data,
+    };
+    let footer = above.is_some_and(|[_, section, _]| {
+        matches!(
+            tree.get(section).map(|node| &node.kind),
+            Some(NodeKind::TableSection(props)) if props.kind == TableSectionKind::Footer
+        )
+    });
+    // A row header in the body is weighted like a plain cell.
+    let column_head = kind == TableCellKind::ColumnHeader;
+    let defaults = Defaults {
+        weight: if column_head {
+            Some(Weight::from_value(HEAD_FONT_WEIGHT))
+        } else {
+            footer.then(|| Weight::from_value(FOOTER_FONT_WEIGHT))
+        },
+        colour: column_head.then(head_colour).flatten(),
+    };
+    let chain = above.map_or_else(Chain::default, |[row, section, table]| {
+        [table, section, row]
+            .into_iter()
+            .filter_map(|id| tree.get(id))
+            .fold(Chain::default(), |chain, node| {
+                chain.under(&node.resolved.at_viewport(viewport_width))
+            })
+    });
     let mut checkbox = false;
     let mut unwrapped = Vec::new();
-    let mut pending = vec![(cell, nowrap)];
-    while let Some((id, inherited)) = pending.pop() {
+    let mut texts = Vec::new();
+    let mut align = None;
+    let mut pending = vec![(cell, nowrap, Some(chain))];
+    while let Some((id, inherited, chain)) = pending.pop() {
         let Some(node) = tree.get(id) else {
             continue;
         };
-        let nowrap = node
-            .resolved
-            .at_viewport(viewport_width)
-            .whitespace_nowrap
-            .unwrap_or(inherited);
+        let style = node.resolved.at_viewport(viewport_width);
+        let nowrap = style.whitespace_nowrap.unwrap_or(inherited);
+        let mut chain = chain.map(|chain| chain.under(&style));
+        if id == cell {
+            align = chain.and_then(|chain| chain.align);
+        }
+        // A Card, a painted colour and an invalid Field colour their own text.
+        if matches!(node.kind, NodeKind::Card(_))
+            || tree.presentation::<Foreground>(id).is_some()
+            || matches!(
+                tree.field_slot(id),
+                Some(mikui_runtime::FieldSlot::Field { invalid: true, .. })
+            )
+        {
+            if let Some(chain) = &mut chain {
+                chain.coloured = true;
+            }
+        }
         match &node.kind {
-            NodeKind::Text(_) if nowrap => unwrapped.push(key(tree, id)),
+            NodeKind::Text(text) => {
+                if nowrap {
+                    unwrapped.push(key(tree, id));
+                }
+                if let Some(chain) = chain {
+                    // A heading and a label have weights of their own.
+                    let weighted = text.variant.heading_level().is_none()
+                        && text.variant != TextVariant::Label;
+                    let fill = TextFill {
+                        weight: chain.weight.or(defaults.weight).filter(|_| weighted),
+                        align: chain.align,
+                        colour: defaults.colour.filter(|_| !chain.coloured),
+                    };
+                    if fill != TextFill::default() {
+                        texts.push((key(tree, id), fill));
+                    }
+                }
+            }
             NodeKind::Custom { type_name, .. } if type_name == "checkbox" => checkbox = true,
             // Its cells are walked for themselves.
             NodeKind::Table(_) => continue,
             _ => {}
         }
-        pending.extend(node.children.iter().map(|&child| (child, nowrap)));
+        // A control keeps its own type.
+        let chain = chain.filter(|_| {
+            matches!(
+                node.kind,
+                NodeKind::View(_)
+                    | NodeKind::Card(_)
+                    | NodeKind::ScrollArea(_)
+                    | NodeKind::TableCell(_)
+            )
+        });
+        pending.extend(node.children.iter().map(|&child| (child, nowrap, chain)));
     }
-    let head = matches!(
-        tree.get(cell).map(|node| &node.kind),
-        Some(NodeKind::TableCell(props)) if props.kind != TableCellKind::Data
-    );
+    let head = kind != TableCellKind::Data;
     let edges = if head {
         head_padding(checkbox)
     } else {
@@ -120,6 +318,10 @@ pub(crate) fn note_cell(
         let mut pass = pass.borrow_mut();
         pass.cells.insert(key(tree, cell), padding);
         pass.unwrapped.extend(unwrapped);
+        pass.texts.extend(texts);
+        if let Some(align) = align {
+            pass.aligns.insert(key(tree, cell), align);
+        }
     });
 }
 
@@ -134,6 +336,31 @@ pub(crate) fn unwrapped(tree: &AppTree, id: NodeId) -> bool {
         let pass = pass.borrow();
         !pass.unwrapped.is_empty() && pass.unwrapped.contains(&key(tree, id))
     })
+}
+
+/// What the Table adds to the text `id`.
+pub(crate) fn text_fill(tree: &AppTree, id: NodeId) -> Option<TextFill> {
+    PASS.with(|pass| {
+        let pass = pass.borrow();
+        if pass.texts.is_empty() {
+            return None;
+        }
+        pass.texts.get(&key(tree, id)).copied()
+    })
+}
+
+/// The style a text is measured with.
+pub(crate) fn text_style<'a>(
+    tree: &AppTree,
+    id: NodeId,
+    style: &'a ResolvedStyle,
+) -> Cow<'a, ResolvedStyle> {
+    text_fill(tree, id).map_or(Cow::Borrowed(style), |fill| Cow::Owned(fill.apply(style)))
+}
+
+/// The alignment of the cell `id`, its own class included.
+pub(crate) fn cell_align(tree: &AppTree, id: NodeId) -> Option<Align> {
+    PASS.with(|pass| pass.borrow().aligns.get(&key(tree, id)).copied())
 }
 
 /// The least height of a cell, its share of the lines included.

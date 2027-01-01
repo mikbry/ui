@@ -442,6 +442,10 @@ pub struct ResolvedStyle {
     pub font_semibold: bool,
     pub font_bold: bool,
     pub text_center: bool,
+    /// `text-left` or `text-right`: physical sides. Never set together with
+    /// `text_center`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_side: Option<TextSide>,
     /// `whitespace-nowrap` (`true`) or `whitespace-normal`; unset inherits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub whitespace_nowrap: Option<bool>,
@@ -592,6 +596,20 @@ impl ResolvedStyle {
         }
         Cow::Owned(effective)
     }
+}
+
+/// A physical side, which right-to-left does not change.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextSide {
+    Left,
+    Right,
+}
+
+/// The last `text-*` alignment wins.
+fn set_text_align(out: &mut ResolvedStyle, center: bool, side: Option<TextSide>) {
+    out.text_center = center;
+    out.text_side = side;
 }
 
 /// Subset of Tailwind text-size scale used in the showcase.
@@ -773,7 +791,9 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "font-normal" => out.font_normal = true,
         "font-semibold" => out.font_semibold = true,
         "font-bold" => out.font_bold = true,
-        "text-center" => out.text_center = true,
+        "text-center" => set_text_align(out, true, None),
+        "text-left" => set_text_align(out, false, Some(TextSide::Left)),
+        "text-right" => set_text_align(out, false, Some(TextSide::Right)),
         "whitespace-nowrap" => out.whitespace_nowrap = Some(true),
         "whitespace-normal" => out.whitespace_nowrap = Some(false),
         "tracking-tight" => out.tracking_tight = true,

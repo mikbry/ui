@@ -38,7 +38,8 @@ use crate::actions::ActionId;
 use crate::contain;
 use crate::style::StyleClass;
 use crate::tree::{
-    clamp_to_char_boundary, AppTree, Attachment, ButtonProps, Node, NodeId, NodeKind, Retired,
+    clamp_to_char_boundary, handed_down, AppTree, Attachment, ButtonProps, Node, NodeId, NodeKind,
+    Retired,
 };
 
 /// Identifies a node among its siblings across runs.
@@ -1307,6 +1308,7 @@ fn write_values(
         live.count_text_change(id);
     }
     let old = live.get_mut(id).expect("a node of the plan");
+    let repaints_cells = handed_down(&old.kind, &old.resolved) != handed_down(&kind, &resolved);
     if old.kind != kind {
         old.kind = kind;
         changed = true;
@@ -1318,6 +1320,9 @@ fn write_values(
     if old.resolved != resolved {
         old.resolved = resolved;
         changed = true;
+    }
+    if repaints_cells && !inserted {
+        live.repaint_cells(id);
     }
 
     let slot = &mut live.nodes[index];

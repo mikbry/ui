@@ -140,8 +140,9 @@ struct Built {
     /// Every row's cells, the head's first.
     rows: Vec<Vec<NodeId>>,
     row_ids: Vec<NodeId>,
-    /// Each text and control with the area it was measured at.
-    texts: Vec<(NodeId, Area)>,
+    /// Each text and control with the area it was measured at, and a text's
+    /// width on one line.
+    texts: Vec<(NodeId, Area, f32)>,
     controls: Vec<(NodeId, Area)>,
 }
 
@@ -161,7 +162,14 @@ fn build(case: &Value) -> Built {
     let mut tree = AppTree::new();
     let mut measure = Exact::default();
     let class = |names: &str| StyleClass::from_str(names.to_string());
-    let table = tree.push_table_unchecked(tree.root(), class(""));
+    let around = if case["dir"] == "rtl" {
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.set_direction(view, Some(Direction::Rtl));
+        view
+    } else {
+        tree.root()
+    };
+    let table = tree.push_table_unchecked(around, class(""));
     let mut sections = Vec::new();
     let mut rows = Vec::new();
     let mut row_ids = Vec::new();
@@ -193,7 +201,10 @@ fn build(case: &Value) -> Built {
             } else {
                 ""
             };
-            let names = if kind == "wrap" && index > 0 {
+            // The last column of these two is `text-right` in every row.
+            let names = if matches!(kind, "demo" | "actions") && column + 1 == heads.len() {
+                "text-right"
+            } else if kind == "wrap" && index > 0 {
                 "whitespace-normal"
             } else {
                 written
@@ -237,7 +248,7 @@ fn build(case: &Value) -> Built {
                 let height = texts[i].height + LINE - 17.0;
                 measure.wrapped.insert(whole.clone(), height);
                 let id = tree.push_text(cell, whole, TextVariant::Body, "").unwrap();
-                placed_texts.push((id, texts[i]));
+                placed_texts.push((id, texts[i], widest));
             }
             row_cells.push(cell);
         }
@@ -327,7 +338,16 @@ fn compare(case: &Value) -> (Vec<String>, f32) {
     }
     assert_eq!(built.texts.len(), areas(&case["texts"]).len(), "every text");
     assert_eq!(built.controls.len(), areas(&case["controls"]).len());
-    for (i, &(id, measured)) in built.texts.iter().enumerate() {
+    let left = rect(built.table).origin.x;
+    for (i, &(id, measured, widest)) in built.texts.iter().enumerate() {
+        // A text's box spans its cell, and its line stands on one side of it.
+        let node = built.tree.get(id).expect("a text");
+        let spare = (rect(id).size.width - widest).max(0.0);
+        let x = match layout.text_style(id, &node.resolved).text_side {
+            Some(mikui_runtime::style::TextSide::Right) => rect(id).origin.x + spare,
+            _ => rect(id).origin.x,
+        };
+        downward.push((format!("text {i} x"), x - left, measured.x - table.x));
         downward.push((
             format!("text {i} y"),
             rect(id).origin.y - top + GLYPH_TOP,
@@ -335,6 +355,11 @@ fn compare(case: &Value) -> (Vec<String>, f32) {
         ));
     }
     for (i, &(id, measured)) in built.controls.iter().enumerate() {
+        downward.push((
+            format!("control {i} x"),
+            rect(id).origin.x - left,
+            measured.x - table.x,
+        ));
         downward.push((
             format!("control {i} y"),
             rect(id).origin.y - top,
@@ -347,10 +372,10 @@ fn compare(case: &Value) -> (Vec<String>, f32) {
     let mut worst: HashMap<&str, f32> = HashMap::new();
     for (name, ours, theirs) in &downward {
         let off = (ours - theirs).abs();
-        let measure = if name.ends_with(" y") {
-            name.split(' ').next().unwrap_or_default()
-        } else {
-            "height"
+        let measure = match name.rsplit(' ').next() {
+            Some("x") => "x",
+            Some("y") => name.split(' ').next().unwrap_or_default(),
+            _ => "height",
         };
         let entry = worst.entry(measure).or_default();
         *entry = entry.max(off);
@@ -358,7 +383,7 @@ fn compare(case: &Value) -> (Vec<String>, f32) {
             wrong.push(format!("{name}: {ours}, measured {theirs}"));
         }
     }
-    println!("down the page: {worst:?}");
+    println!("down the page, and x: {worst:?}");
     for (name, ours, theirs) in got {
         let off = (ours - theirs).abs();
         largest = largest.max(off);
@@ -426,6 +451,56 @@ fn the_columns_of_wrap_are_the_measured_ones() {
 #[test]
 fn the_columns_of_actions_are_the_measured_ones() {
     columns_of("actions");
+}
+
+/// Right to left, the texts and controls of the two cases with a side class.
+/// A head without a class is left out: ours starts at the inline start, which
+/// is not where the data has it.
+#[test]
+fn the_sides_do_not_change_right_to_left() {
+    let mut wrong = Vec::new();
+    let mut largest = 0.0_f32;
+    let mut seen = 0;
+    for case in cases() {
+        let sided = case["kind"] == "demo" || case["kind"] == "actions";
+        if !sided || case["dir"] != "rtl" {
+            continue;
+        }
+        seen += 1;
+        let built = build(&case);
+        let container = area(&case["container"]);
+        let table = area(&case["table"]);
+        let heads = areas(&case["heads"]);
+        let viewport = Size::new(container.width, 10_000.0);
+        let layout = compute_layout(&built.tree, viewport, &built.measure);
+        let rect = |id: NodeId| layout.get(id).expect("a rect");
+        let left = rect(built.table).origin.x;
+        let last = heads[heads.len() - 1];
+        let mut check = |name: String, ours: f32, theirs: f32| {
+            let off = (ours - theirs).abs();
+            largest = largest.max(off);
+            if off > TOLERANCE {
+                wrong.push(format!("{name}: {ours}, measured {theirs}"));
+            }
+        };
+        for (i, &(id, measured, widest)) in built.texts.iter().enumerate() {
+            if measured.y < heads[0].y + heads[0].height && !last.holds(measured) {
+                continue;
+            }
+            let style = layout.text_style(id, &built.tree.get(id).expect("a text").resolved);
+            let right = style.text_side != Some(mikui_runtime::style::TextSide::Left);
+            let spare = (rect(id).size.width - widest).max(0.0);
+            let x = rect(id).origin.x + if right { spare } else { 0.0 };
+            check(format!("text {i} x"), x - left, measured.x - table.x);
+        }
+        for (i, &(id, measured)) in built.controls.iter().enumerate() {
+            let x = rect(id).origin.x - left;
+            check(format!("control {i} x"), x, measured.x - table.x);
+        }
+    }
+    assert_eq!(seen, 8, "two cases at every width");
+    println!("right to left: largest difference in x {largest} px");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// How often one pass over the columns measures a text: every cell holds one

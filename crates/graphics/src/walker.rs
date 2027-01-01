@@ -115,6 +115,7 @@ use std::sync::Arc;
 
 use mikui_core::error::MikuiError;
 use mikui_layout::{LeafMeasure, Measured};
+use mikui_runtime::style::TextSide;
 use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ColorRole, ImageFormat, ImageSource as RuntimeImageSource,
     NodeId, NodeKind, ResolvedStyle, TextVariant,
@@ -1153,6 +1154,8 @@ impl WgpuLeafMeasure<'_> {
         let line_height = resolved_line_height_px(font_size, style, paragraph);
         let align = if style.text_center {
             TextAlign::Center
+        } else if style.text_side == Some(TextSide::Right) {
+            TextAlign::End
         } else {
             TextAlign::Start
         };
@@ -3903,7 +3906,7 @@ fn paint_alert_dialog_link(
         return;
     };
     // The same lines and alignment as the painted description.
-    let align = text_leaf_align(layout, description);
+    let align = text_leaf_align(layout, description.id, &description.resolved);
     let (offset, width) = wrap_box(layout, description.id, align, width);
     let font_size = text_font_size_px(text.variant, &description.resolved);
     let line_height = resolved_line_height_px(
@@ -8152,18 +8155,22 @@ pub fn debug_text_lines(
 
 /// A text leaf's alignment: a modal header's when its layout set one, else the
 /// leaf's classes and direction.
-fn text_leaf_align(layout: &mikui_layout::LayoutResult, node: &mikui_runtime::Node) -> TextAlign {
+fn text_leaf_align(
+    layout: &mikui_layout::LayoutResult,
+    id: NodeId,
+    style: &ResolvedStyle,
+) -> TextAlign {
     use mikui_style::modal::HeaderAlign;
-    let center = match layout.text_align(node.id) {
-        Some(align) => align == HeaderAlign::Center,
-        None => node.resolved.text_center,
+    let (center, side) = match layout.text_align(id) {
+        Some(align) => (align == HeaderAlign::Center, None),
+        None => (style.text_center, style.text_side),
     };
-    if center {
-        TextAlign::Center
-    } else if layout.is_rtl(node.id) {
-        TextAlign::End
-    } else {
-        TextAlign::Start
+    match side {
+        _ if center => TextAlign::Center,
+        Some(TextSide::Left) => TextAlign::Start,
+        Some(TextSide::Right) => TextAlign::End,
+        None if layout.is_rtl(id) => TextAlign::End,
+        None => TextAlign::Start,
     }
 }
 
@@ -8211,7 +8218,7 @@ fn render_text(
         });
         return;
     }
-    let style = &node.resolved;
+    let style = &*layout.geometry.text_style(node.id, &node.resolved);
     let font_size = text_font_size_px(text.variant, style);
     let paragraph = ctx.tree.presentation::<Paragraph>(node.id);
     let line_height = resolved_line_height_px(font_size, style, paragraph);
@@ -8237,7 +8244,7 @@ fn render_text(
         ctx.scene.push_clip(rect);
     }
 
-    let align = text_leaf_align(layout.geometry, node);
+    let align = text_leaf_align(layout.geometry, node.id, style);
 
     // The one-time code shows its value as texts in slots.
     let in_slot = input_group::in_code_slot(ctx.tree, node);
