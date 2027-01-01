@@ -441,6 +441,9 @@ mod platform_tests;
 #[cfg(all(test, winit_shell))]
 #[path = "shell_preview_tests.rs"]
 mod preview_tests;
+#[cfg(all(test, feature = "slug", winit_shell))]
+#[path = "table_tests.rs"]
+mod table_tests;
 #[cfg(all(test, winit_shell))]
 #[path = "shell_views_tests.rs"]
 mod views_tests;

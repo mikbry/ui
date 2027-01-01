@@ -1,0 +1,528 @@
+//! How the table of the `live_table` example is drawn: the spacing, sizes,
+//! weights, lines and grounds of its rows, and what a pointer over it costs.
+
+use std::cell::Cell;
+use std::time::Duration;
+
+use mikui_core::application::Window;
+use mikui_core::components::{Mikui, ScrollArea, Table, TableCell, TableRow, TextField, View};
+use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_text::{LayoutSpec, TextSystem};
+
+use super::super::layout_store_tests::{draw, edit, redraw, Fonts};
+use super::*;
+use crate::types::{Color, FontWeight, Primitive, Rect, Text};
+
+/// The padding of a cell.
+const PAD: f32 = 8.0;
+const HEAD_HEIGHT: f32 = 40.0;
+const ROWS: usize = 4;
+const HEADINGS: [&str; 4] = ["Name", "Price", "Updates", "Id"];
+/// Far later than anything the host sets.
+const END: TimerToken = TimerToken::new(100);
+
+fn header() -> TableRow {
+    HEADINGS.into_iter().fold(TableRow::new(), |row, heading| {
+        row.cell(TableCell::header_text(heading))
+    })
+}
+
+fn row(id: usize) -> TableRow {
+    TableRow::new()
+        .cell(TableCell::text(format!("Item {id:03}")))
+        .cell(TableCell::text((100 + id).to_string()))
+        .cell(TableCell::text("0"))
+        .cell(TableCell::text(id.to_string()))
+}
+
+fn footer() -> TableRow {
+    ["Total", "406", "0", "4"]
+        .into_iter()
+        .fold(TableRow::new(), |row, text| row.cell(TableCell::text(text)))
+}
+
+/// The View, field and ScrollArea that `live_table` puts around its table.
+fn page(table: Table) -> View {
+    View::new()
+        .class("flex-1 gap-4 p-4")
+        .child(TextField::new("").accessible_name("Filter"))
+        .child(ScrollArea::new().class("flex-1 h-0").child(table))
+}
+
+fn table(rows: usize) -> Table {
+    (0..rows).fold(Table::new().header(header()), |table, id| {
+        table.row(row(id))
+    })
+}
+
+fn shown(fonts: &Fonts, table: Table) -> WgpuApp {
+    let mut app = fonts.app(Mikui::new().child(page(table)));
+    app.set_surface_size(800, 600, 1.0);
+    redraw(&mut app, fonts);
+    app
+}
+
+struct Cell_ {
+    rect: Rect,
+    text: Text,
+}
+
+struct Row {
+    rect: Rect,
+    cells: Vec<Cell_>,
+}
+
+fn rect_of(app: &WgpuApp, node: NodeId) -> Rect {
+    let found = app.layouts.iter().find(|layout| layout.node == node);
+    found.expect("setup: a node without a layout").rect
+}
+
+fn node_of(tree: &AppTree, what: fn(&NodeKind) -> bool) -> NodeId {
+    let found = tree.nodes().find(|node| what(&node.kind));
+    found.expect("setup: no such node").id
+}
+
+fn children(tree: &AppTree, node: NodeId) -> Vec<NodeId> {
+    tree.get(node).expect("setup: a node").children.clone()
+}
+
+/// The rows of the table in order, header and footer included, each cell with
+/// the text that is painted for it.
+fn rows(app: &WgpuApp) -> Vec<Row> {
+    let core = app.core().expect("setup: a core").borrow();
+    let tree = core.tree();
+    let table = node_of(tree, |kind| matches!(kind, NodeKind::Table(_)));
+    let cell = |node: NodeId| {
+        let rect = rect_of(app, node);
+        let NodeKind::Text(text) = &tree.get(children(tree, node)[0]).unwrap().kind else {
+            panic!("setup: a cell without a text");
+        };
+        let painted = app.scene.primitives.iter().find_map(|p| match p {
+            Primitive::Text(painted)
+                if painted.content == text.content
+                    && (rect.origin.x..rect.origin.x + rect.size.width)
+                        .contains(&painted.rect.origin.x)
+                    && (rect.origin.y..rect.origin.y + rect.size.height)
+                        .contains(&painted.rect.origin.y) =>
+            {
+                Some(painted.clone())
+            }
+            _ => None,
+        });
+        let text = painted.unwrap_or_else(|| panic!("setup: {:?} not painted", text.content));
+        Cell_ { rect, text }
+    };
+    children(tree, table)
+        .into_iter()
+        .flat_map(|section| children(tree, section))
+        .map(|row| Row {
+            rect: rect_of(app, row),
+            cells: children(tree, row).into_iter().map(cell).collect(),
+        })
+        .collect()
+}
+
+/// The width of the one line of `text`.
+fn width(fonts: &Fonts, text: &Text) -> f32 {
+    let [regular, bold, medium] = fonts.ids;
+    let spec = LayoutSpec {
+        font_id: match text.style.weight {
+            FontWeight::Regular => regular,
+            FontWeight::Bold => bold,
+            FontWeight::Medium => medium,
+        },
+        font_size_px: text.style.font_size_px,
+        line_height_px: text.style.line_height_px,
+        ..LayoutSpec::default()
+    };
+    let runs = fonts.system.layout(&text.content, &spec, None);
+    let ends = runs.iter().flat_map(|run| {
+        let end = |g: &mikui_text::LayoutGlyph| run.origin_x_px + g.x_px + g.x_advance_px;
+        run.glyphs.iter().map(end)
+    });
+    ends.fold(0.0, f32::max)
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() <= 0.5
+}
+
+fn right(rect: Rect) -> f32 {
+    rect.origin.x + rect.size.width
+}
+
+fn bottom(rect: Rect) -> f32 {
+    rect.origin.y + rect.size.height
+}
+
+fn none_of(wrong: Vec<String>) {
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn cell_text_starts_8_px_inside_its_cell_and_16_px_from_its_neighbour() {
+    let fonts = Fonts::new();
+    let rows = rows(&shown(&fonts, table(ROWS)));
+    let mut wrong = Vec::new();
+    for row in &rows {
+        for cell in &row.cells {
+            let inset = cell.text.rect.origin.x - cell.rect.origin.x;
+            if !near(inset, PAD) {
+                let text = &cell.text.content;
+                wrong.push(format!(
+                    "{text:?} starts {inset} px inside its cell, want {PAD}"
+                ));
+            }
+        }
+        for pair in row.cells.windows(2) {
+            let [a, b] = [&pair[0].text, &pair[1].text];
+            let apart = b.rect.origin.x - a.rect.origin.x - width(&fonts, a);
+            if apart < 2.0 * PAD - 0.5 {
+                wrong.push(format!(
+                    "{:?} and {:?} are {apart} px apart, want at least {}",
+                    a.content,
+                    b.content,
+                    2.0 * PAD
+                ));
+            }
+        }
+    }
+    none_of(wrong);
+}
+
+#[test]
+fn the_header_row_is_40_px_high_and_its_texts_are_medium() {
+    let fonts = Fonts::new();
+    let header = rows(&shown(&fonts, table(ROWS))).remove(0);
+    let mut wrong = Vec::new();
+    let height = header.rect.size.height;
+    if !near(height, HEAD_HEIGHT) {
+        wrong.push(format!(
+            "the header row is {height} px high, want {HEAD_HEIGHT}"
+        ));
+    }
+    for cell in &header.cells {
+        let (text, weight) = (&cell.text.content, cell.text.style.weight);
+        if weight != FontWeight::Medium {
+            wrong.push(format!("{text:?} is {weight:?}, want Medium"));
+        }
+    }
+    none_of(wrong);
+}
+
+#[test]
+fn a_body_row_is_as_high_as_its_text_two_paddings_and_its_line() {
+    let fonts = Fonts::new();
+    let app = shown(&fonts, table(ROWS));
+    let rows = rows(&app);
+    let hairline = app.theme().tokens.spacing.stroke_width_hairline;
+    let mut wrong = Vec::new();
+    // The last row has no line.
+    for row in &rows[1..ROWS] {
+        let line = row.cells[0].text.style.line_height_px;
+        let want = line + 2.0 * PAD + hairline;
+        let height = row.rect.size.height;
+        if !near(height, want) {
+            wrong.push(format!(
+                "a body row is {height} px high, want {want} ({line} + 2 x {PAD} + {hairline})"
+            ));
+        }
+    }
+    none_of(wrong);
+}
+
+#[test]
+fn the_table_is_as_wide_as_its_parent_and_every_column_takes_a_share() {
+    let fonts = Fonts::new();
+    let app = shown(&fonts, table(ROWS));
+    let rows = rows(&app);
+    let [area, table] = {
+        let core = app.core().unwrap().borrow();
+        let tree = core.tree();
+        let area = node_of(tree, |kind| matches!(kind, NodeKind::ScrollArea(_)));
+        let table = node_of(tree, |kind| matches!(kind, NodeKind::Table(_)));
+        [rect_of(&app, area), rect_of(&app, table)]
+    };
+    // The parent's room is inside its border.
+    let border = app.theme().scroll_area_container().stroke_width;
+    let room = area.size.width - 2.0 * border;
+    let mut wrong = Vec::new();
+    if !near(table.size.width, room) {
+        wrong.push(format!(
+            "the table is {} px wide, its parent has {room}",
+            table.size.width
+        ));
+    }
+    let [end, want] = [right(rows[0].cells[3].rect), right(area) - border];
+    if !near(end, want) {
+        wrong.push(format!(
+            "the last cell ends at x {end}, the parent at {want}"
+        ));
+    }
+    for (column, heading) in HEADINGS.iter().enumerate() {
+        let content = rows
+            .iter()
+            .map(|row| width(&fonts, &row.cells[column].text))
+            .fold(0.0, f32::max);
+        let wide = rows[0].cells[column].rect.size.width;
+        if wide <= content + 2.0 * PAD + 0.5 {
+            wrong.push(format!(
+                "column {heading:?} is {wide} px wide, want more than its content and padding, {}",
+                content + 2.0 * PAD
+            ));
+        }
+    }
+    none_of(wrong);
+}
+
+fn quads(app: &WgpuApp) -> impl Iterator<Item = (Rect, Color)> + '_ {
+    app.scene.primitives.iter().filter_map(|p| match p {
+        Primitive::Quad(quad) => Some((quad.rect, quad.fill)),
+        _ => None,
+    })
+}
+
+fn spans(quad: Rect, row: Rect) -> bool {
+    quad.origin.x <= row.origin.x + 0.5 && right(quad) >= right(row) - 0.5
+}
+
+#[test]
+fn every_body_row_but_the_last_has_a_line_under_it() {
+    let fonts = Fonts::new();
+    let app = shown(&fonts, table(ROWS));
+    let rows = rows(&app);
+    let hairline = app.theme().tokens.spacing.stroke_width_hairline;
+    let mut wrong = Vec::new();
+    for (i, row) in rows[1..].iter().enumerate() {
+        let lines = quads(&app)
+            .filter(|&(quad, _)| {
+                near(quad.size.height, hairline)
+                    && spans(quad, row.rect)
+                    && (bottom(row.rect) - hairline - 0.5..=bottom(row.rect) + 0.5)
+                        .contains(&quad.origin.y)
+            })
+            .count();
+        let want = usize::from(i + 1 < ROWS);
+        if lines != want {
+            wrong.push(format!(
+                "body row {i} of {ROWS} has {lines} lines under it, want {want}"
+            ));
+        }
+    }
+    none_of(wrong);
+}
+
+/// Whether a quad of `fill` covers `row`, its line aside.
+fn has_ground(app: &WgpuApp, row: Rect, fill: Color) -> bool {
+    quads(app).any(|(quad, colour)| {
+        colour == fill
+            && spans(quad, row)
+            && quad.origin.y <= row.origin.y + 1.5
+            && bottom(quad) >= bottom(row) - 1.5
+    })
+}
+
+/// `bg-muted/50`, the ground of a footer and of a row under the pointer.
+fn half_muted(app: &WgpuApp) -> Color {
+    app.theme().tokens.muted.with_alpha(0.5)
+}
+
+#[test]
+fn the_footer_row_has_a_ground_and_medium_texts() {
+    let fonts = Fonts::new();
+    let app = shown(&fonts, table(ROWS).footer_row(footer()));
+    let footer = rows(&app).pop().expect("setup: a footer");
+    let want = half_muted(&app);
+    let mut wrong = Vec::new();
+    if !has_ground(&app, footer.rect, want) {
+        let found: Vec<Color> = quads(&app)
+            .filter(|&(quad, _)| {
+                spans(quad, footer.rect) && near(quad.origin.y, footer.rect.origin.y)
+            })
+            .map(|(_, colour)| colour)
+            .collect();
+        wrong.push(format!(
+            "the footer row has the grounds {found:?}, want {want:?}"
+        ));
+    }
+    for cell in &footer.cells {
+        let (text, weight) = (&cell.text.content, cell.text.style.weight);
+        if weight != FontWeight::Medium {
+            wrong.push(format!("{text:?} is {weight:?}, want Medium"));
+        }
+    }
+    none_of(wrong);
+}
+
+/// Move the pointer into `row`, or out of the window, and draw the frame the
+/// host would draw.
+fn point_at(app: &mut WgpuApp, row: Option<Rect>) {
+    match row {
+        Some(row) => {
+            let scale = app.cursor_scale_factor();
+            app.pointer.update_cursor_raw(
+                f64::from(row.origin.x + row.size.width / 2.0) * scale,
+                f64::from(row.origin.y + row.size.height / 2.0) * scale,
+            );
+        }
+        None => {
+            app.pointer.on_cursor_left();
+        }
+    }
+    app.update_hovered_node();
+    app.update_frame();
+}
+
+#[test]
+fn the_row_under_the_pointer_alone_has_a_ground_until_it_leaves() {
+    let fonts = Fonts::new();
+    let mut app = shown(&fonts, table(ROWS));
+    let now = Rc::new(Cell::new(Instant::now()));
+    let read = Rc::clone(&now);
+    app.clock = Clock(Some(Rc::new(move || read.get())));
+    // Draws, then lets any transition of the ground end.
+    let settle = |app: &mut WgpuApp| {
+        now.set(now.get() + Duration::from_secs(1));
+        app.update_frame();
+    };
+    let mut wrong = Vec::new();
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        app.set_theme_mode(mode);
+        redraw(&mut app, &fonts);
+        let rects: Vec<Rect> = rows(&app).iter().map(|row| row.rect).collect();
+        let want = half_muted(&app);
+        let grounds = |app: &WgpuApp| -> Vec<usize> {
+            (0..rects.len())
+                .filter(|&i| has_ground(app, rects[i], want))
+                .collect()
+        };
+        for (over, &rect) in rects.iter().enumerate().skip(1) {
+            point_at(&mut app, Some(rect));
+            settle(&mut app);
+            let found = grounds(&app);
+            if found != [over] {
+                wrong.push(format!(
+                    "{mode:?}, pointer over row {over}: rows with {want:?} are {found:?}, want [{over}]"
+                ));
+            }
+        }
+        point_at(&mut app, None);
+        settle(&mut app);
+        let found = grounds(&app);
+        if !found.is_empty() {
+            wrong.push(format!(
+                "{mode:?}, pointer gone: rows with {want:?} are {found:?}, want none"
+            ));
+        }
+    }
+    none_of(wrong);
+}
+
+const MANY: usize = 300;
+
+/// The body rows the window shows whole.
+fn in_view(app: &WgpuApp) -> Vec<Rect> {
+    let area = {
+        let core = app.core().unwrap().borrow();
+        let area = node_of(core.tree(), |kind| matches!(kind, NodeKind::ScrollArea(_)));
+        rect_of(app, area)
+    };
+    let shown: Vec<Rect> = rows(app)
+        .into_iter()
+        .skip(1)
+        .map(|row| row.rect)
+        .take_while(|&row| bottom(row) <= bottom(area))
+        .collect();
+    assert!(shown.len() > 5, "setup: {} rows in view", shown.len());
+    shown
+}
+
+/// Runs of the view and of its rows while the pointer goes down a table of a
+/// view: before it moves, and after.
+fn runs_of_a_view() -> [(u32, u32); 2] {
+    let application = Application::new();
+    let records = application.state((0..MANY).collect::<Vec<usize>>());
+    let runs = Rc::new(Cell::new((0, 0)));
+    let counted = Rc::clone(&runs);
+    let window = Window::new().view(move |cx| {
+        let (view, rows) = counted.get();
+        counted.set((view + 1, rows));
+        let counted = Rc::clone(&counted);
+        page(records.read(|records| {
+            Table::new().header(header()).rows(
+                cx,
+                records.iter(),
+                |&&id| id as u64,
+                move |_, &id| {
+                    let (view, rows) = counted.get();
+                    counted.set((view, rows + 1));
+                    row(id)
+                },
+            )
+        }))
+    });
+    let mut shell = Shell::new().expect("a host");
+    let cell = RefCell::new(Shared::default());
+    let before = Rc::new(Cell::new(None));
+    let noted = Rc::clone(&before);
+    let seen = Rc::clone(&runs);
+    let mut step = 0;
+    application
+        .window(window)
+        .run_on(&mut TestPlatform::new(), move |mut context| {
+            let id = context.shared.window_ids()[0];
+            let window = context.windows.get_mut(id).expect("open");
+            if *context.event == PlatformEvent::Timer(END) {
+                step += 1;
+                if step == 1 {
+                    noted.set(Some(seen.get()));
+                    shell.lend_app(window, |app| {
+                        app.set_surface_size(800, 600, 1.0);
+                        app.rebuild_scene_from_tree();
+                        for row in in_view(app) {
+                            point_at(app, Some(row));
+                        }
+                    });
+                }
+            }
+            if step < 2
+                && matches!(
+                    context.event,
+                    PlatformEvent::Started | PlatformEvent::Timer(END)
+                )
+            {
+                context.platform.set_timer(Duration::from_secs(1), END);
+            }
+            shell.handle(&mut context, &cell);
+        })
+        .expect("run");
+    [before.get().expect("setup: no step ran"), runs.get()]
+}
+
+// There is no counter of table layouts, so this cannot say that the columns
+// are not computed again.
+#[test]
+fn the_pointer_going_down_300_rows_runs_no_view_and_lays_out_no_text() {
+    let [before, after] = runs_of_a_view();
+    assert!(
+        before.0 >= 1 && before.1 >= MANY as u32,
+        "setup: runs {before:?}"
+    );
+    assert_eq!(after, before, "runs of the view and of its rows");
+
+    let fonts = Fonts::new();
+    let mut app = shown(&fonts, table(MANY));
+    let rects = in_view(&app);
+    let revision = |app: &WgpuApp| edit(app, |tree| tree.subtree_revision(tree.root()));
+    let unchanged = revision(&app);
+    let counted = fonts.counted(|| {
+        for &row in &rects {
+            // A frame even where the hover asks for none.
+            app.tree_repaint = true;
+            point_at(&mut app, Some(row));
+            draw(&mut app, &fonts);
+        }
+    });
+    assert_eq!(counted, (0, 0), "text layouts, and texts laid out");
+    assert_eq!(revision(&app), unchanged, "revision of the tree");
+}
