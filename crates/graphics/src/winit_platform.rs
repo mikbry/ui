@@ -30,6 +30,7 @@ use winit::event::{
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{CursorIcon, ImePurpose, Window, WindowId as NativeId, WindowLevel};
 
+use crate::host_clipboard::{read_from, write_to};
 #[doc(hidden)]
 pub use crate::measure::{DebugInput, Delivered};
 use crate::measure::{Measure, Timed};
@@ -192,39 +193,6 @@ impl State {
         if let Some(window) = window {
             window.request_redraw();
         }
-    }
-}
-
-fn no_clipboard() -> PlatformError {
-    PlatformError::Unsupported("clipboard")
-}
-
-fn failed(error: MikuiError) -> PlatformError {
-    PlatformError::Failed(error.to_string())
-}
-
-fn read_from(
-    host: Option<&dyn PlatformHost>,
-    done: Box<dyn FnOnce(Result<String, PlatformError>)>,
-) {
-    match host {
-        Some(host) => {
-            host.paste_from_clipboard(Box::new(move |result| done(result.map_err(failed))));
-        }
-        None => done(Err(no_clipboard())),
-    }
-}
-
-fn write_to(
-    host: Option<&dyn PlatformHost>,
-    text: &str,
-    done: Box<dyn FnOnce(Result<(), PlatformError>)>,
-) {
-    match host {
-        Some(host) => {
-            host.copy_to_clipboard_then(text, Box::new(move |result| done(result.map_err(failed))))
-        }
-        None => done(Err(no_clipboard())),
     }
 }
 
@@ -677,6 +645,7 @@ mod tests {
     use mikui_core::platform::NoopPlatformHost;
 
     use super::*;
+    use crate::host_clipboard::no_clipboard;
 
     type Seen<T> = Rc<RefCell<Option<Result<T, PlatformError>>>>;
     type Done<T> = Box<dyn FnOnce(Result<T, PlatformError>)>;

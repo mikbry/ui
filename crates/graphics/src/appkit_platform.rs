@@ -33,6 +33,7 @@ use mikui_native::appkit::{
 use mikui_native::{install_menu_bar, poll_actions, KeyEquivalent, MenuBar, MenuItem, Modifiers};
 
 use crate::appkit_host::{AppKitHostOptions, PasteboardHost};
+use crate::host_clipboard::{read_from, write_to};
 use crate::measure::{DebugInput, Measure, Timed};
 use crate::turns::{Step, Turns};
 
@@ -202,13 +203,11 @@ impl State {
     }
 
     fn clipboard_read(&self, done: Box<dyn FnOnce(Result<String, PlatformError>)>) {
-        self.host
-            .paste_from_clipboard(Box::new(move |result| done(result.map_err(failed))));
+        read_from(Some(&*self.host), done);
     }
 
     fn clipboard_write(&self, text: &str, done: Box<dyn FnOnce(Result<(), PlatformError>)>) {
-        self.host
-            .copy_to_clipboard_then(text, Box::new(move |result| done(result.map_err(failed))));
+        write_to(Some(&*self.host), text, done);
     }
 
     fn set_cursor(&self, id: WindowId, cursor: CursorKind) {
@@ -233,10 +232,6 @@ impl State {
             }
         }
     }
-}
-
-fn failed(error: MikuiError) -> PlatformError {
-    PlatformError::Failed(error.to_string())
 }
 
 /// One window and the event loop of AppKit.

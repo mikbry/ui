@@ -167,6 +167,8 @@ mod focus_paint_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod frame_probe;
 #[cfg(native_shell)]
+mod host_clipboard;
+#[cfg(native_shell)]
 mod measure;
 #[cfg(all(test, feature = "slug"))]
 mod modal_panel_tests;
