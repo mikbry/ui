@@ -1953,6 +1953,9 @@ pub mod builtins {
 
             // A line without a length, as in a column, draws nothing.
             if width > 0.0 && height > 0.0 {
+                // A browser paints a box on whole device pixels.
+                let ratio = ctx.registry.device_pixel_ratio;
+                let rect = crate::tessellation::snap_box(rect, ratio, ratio).unwrap_or(rect);
                 ctx.scene.quad(crate::types::Quad {
                     rect,
                     // #1240: the translucent `--border`, solved for this target.

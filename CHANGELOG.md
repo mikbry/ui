@@ -232,6 +232,7 @@ breaking changes can land on minor bumps).
 
 ### Fixed
 - **`sm:gap-*` and `md:gap-*` apply on the canvas and in native windows (#1369),** as they do in the browser.
+- **A `Separator` that lies between two pixels is drawn on the one a browser chooses (#1369),** on the canvas and in native windows. It stood 1 px too high there.
 - **A control that gets the focus in the browser canvas comes into view, through the page too (#1430).** Tab, the arrow keys, an assistive technology and `focus()` scroll the canvas's scroll areas, the page, its scrolling elements and a frame as far as the control and its ring need, and typing keeps the line of the caret in view; a click and a control already in view move nothing, and with reduced motion the page jumps instead of gliding.
 - **An action in an Input Group is the reference's in the DOM (#1369):** it moves in 150 ms with its easing, border and label included, and a ghost one shows the focus on its one-pixel border. An `xs` one in a `nova` group has the reference's padding and corners.
 - **An `xs` action in a `nova` Input Group has the reference's width and corners on the canvas and in native windows (#1369),** 2 px narrower, with its label at 14 px where it was 12 px. An icon beside the label is 14 px and is now counted in the width. An action of another size has room for its icon too.
