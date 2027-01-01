@@ -55,6 +55,32 @@ fn the_focus_of_a_pressed_native_element_is_the_pointers() {
 }
 
 #[wasm_bindgen_test]
+fn focus_handed_on_for_the_pointer_is_the_pointers() {
+    let mut tree = mikui_runtime::AppTree::new();
+    let node = tree.root();
+    let other = tree.push_view_unchecked(node, Default::default());
+    let mut reveal = PageReveal::default();
+    reveal.press(other);
+    reveal.hand(node);
+    reveal.native_focus(node);
+    reveal.request(node);
+    assert_eq!(reveal.pending, None);
+    // The press on the other element is still noted.
+    reveal.native_focus(other);
+    reveal.request(other);
+    assert_eq!(reveal.pending, None);
+    // Only that focus, and none once it is taken back.
+    reveal.native_focus(node);
+    reveal.request(node);
+    assert_eq!(reveal.pending.take(), Some(Target::Focus(node)));
+    reveal.hand(node);
+    reveal.take_back();
+    reveal.native_focus(node);
+    reveal.request(node);
+    assert_eq!(reveal.pending, Some(Target::Focus(node)));
+}
+
+#[wasm_bindgen_test]
 fn a_tab_reveals_only_where_it_ends() {
     let node = mikui_runtime::AppTree::new().root();
     let mut reveal = PageReveal::default();

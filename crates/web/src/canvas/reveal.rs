@@ -32,6 +32,8 @@ pub(super) struct PageReveal {
     by_pointer: bool,
     /// The native element of a control that was pressed, whose focus follows.
     pressed: Option<NodeId>,
+    /// The native element that is getting the focus because of the pointer.
+    handed: Option<NodeId>,
     /// A button other than the primary is down on the canvas. The focus that
     /// it gives the canvas looks like any other that no primary press gave.
     holding: bool,
@@ -77,6 +79,17 @@ impl PageReveal {
         self.pressed = self.pressed.filter(|&pressed| pressed != node);
     }
 
+    /// The canvas is about to focus the native element of `node`, for the
+    /// pointer.
+    pub(super) fn hand(&mut self, node: NodeId) {
+        self.handed = Some(node);
+    }
+
+    /// That focus has been given, or never will be.
+    pub(super) fn take_back(&mut self) {
+        self.handed = None;
+    }
+
     /// A key, or focus that no press gave.
     pub(super) fn keyboard(&mut self) {
         self.by_pointer = false;
@@ -86,7 +99,8 @@ impl PageReveal {
     pub(super) fn native_focus(&mut self, node: NodeId) {
         // A press let go outside the canvas leaves no other sign.
         self.holding = false;
-        self.by_pointer = self.pressed.take() == Some(node);
+        // A press on another element still waits for its own focus.
+        self.by_pointer = self.handed.take() == Some(node) || self.pressed.take() == Some(node);
     }
 
     /// A key is a Tab, which is now to find its control.
