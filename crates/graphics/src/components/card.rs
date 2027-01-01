@@ -1,14 +1,9 @@
 //! `card` — rounded-rect surface chrome.
 //!
 //! The shadcn "Card" primitive (minus the typography slot): a rounded rect
-//! with fill + stroke, and — as of #415 — an optional elevation shadow.
-//! [`CardStyle::shadow`] is `None` by default (unchanged "no shadow" chrome
-//! for inline list rows and inspector row backgrounds); [`WgpuTheme::
-//! card_elevated`](crate::theme::WgpuTheme::card_elevated) sets it for the
-//! semantic shadcn `Card` node, which always paints a `shadow-sm`-equivalent
-//! shadow via [`super::shadow::emit_shadow`] — the same helper
-//! `panel`/`glass_panel` already use. The style resolves through
-//! [`CardStyle`].
+//! with fill, an optional stroke (`stroke_width` 0 paints none) and an
+//! optional shadow ([`CardStyle::shadow`], painted through
+//! [`super::shadow::emit_shadow`]). The style resolves through [`CardStyle`].
 //!
 //! Sprint 8 Wave 2 (#141): under the `slug` feature, the rounded rect + border
 //! draws as a single [`crate::types::PlacedVectorPath`] (fill + stroke) on the
@@ -43,14 +38,11 @@ use mikui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 /// backgrounds (pass a `shadow: None` style) or for a floating card-shaped
 /// surface that needs real elevation (pass `Some`).
 pub fn card(scene: &mut Scene, rect: Rect, style: CardStyle) {
-    // #415: `CardStyle::shadow` is `None` for every pre-existing caller
-    // (list rows, inspector rows) — only `WgpuTheme::card_elevated`'s
-    // shadcn-equivalent "real card" sets it, so this is additive and never
-    // changes those callers' output.
+    // #415: `None` for list rows and inspector rows, and for a `Card` whose
+    // theme's `card_shadow` shows nothing.
     //
-    // #516: `Some` now carries two layers, matching shadcn's real two-layer
-    // `shadow-sm` (one `Shadow` push per element, front-to-back order
-    // doesn't matter here — both layers share the same derived RGB hue,
+    // #516: `Some` carries two layers (one `Shadow` push per element,
+    // front-to-back order doesn't matter here — both layers share the same derived RGB hue,
     // only alpha differs, and same-color `src-over` alpha blending
     // composites to the same result regardless of which is drawn first).
     if let Some(layers) = style.shadow {
@@ -86,6 +78,23 @@ pub fn card(scene: &mut Scene, rect: Rect, style: CardStyle) {
     }
 }
 
+/// The border of [`card`] alone, a band inside `rect`'s outline: `style.fill`
+/// and `style.shadow` are not painted, and no invisible fill is pushed.
+pub(crate) fn card_border(scene: &mut Scene, rect: Rect, style: CardStyle) {
+    #[cfg(feature = "slug")]
+    border_vector(scene, rect, &style);
+    // One `Quad` holds both: its fill must show nothing.
+    #[cfg(not(feature = "slug"))]
+    card_triangulated(
+        scene,
+        rect,
+        &CardStyle {
+            fill: crate::types::Color::TRANSPARENT,
+            ..style
+        },
+    );
+}
+
 /// Pre-#141 triangulated path: a plain `Quad` push, unchanged. Compiled
 /// whenever `slug` is off (production use via [`card`]) *or* under
 /// `cfg(test)` (the `slug`-feature cross-consumer test below calls it
@@ -98,7 +107,8 @@ fn card_triangulated(scene: &mut Scene, rect: Rect, style: &CardStyle) {
         rect,
         fill: style.fill,
         corner_radii: CornerRadii::all(style.corner_radius),
-        stroke: Some(Stroke {
+        // The tessellator widens any stroke to at least 1 px.
+        stroke: (style.stroke_width > 0.0).then_some(Stroke {
             color: style.stroke,
             width: style.stroke_width,
         }),
@@ -134,6 +144,11 @@ fn card_vector(scene: &mut Scene, rect: Rect, style: &CardStyle) {
         scale_px_per_unit: 1.0,
     });
 
+    border_vector(scene, rect, style);
+}
+
+#[cfg(feature = "slug")]
+fn border_vector(scene: &mut Scene, rect: Rect, style: &CardStyle) {
     if style.stroke_width <= 0.0 {
         return;
     }
@@ -586,19 +601,21 @@ mod tests {
         );
     }
 
-    /// #415: `theme.card_elevated()` — the semantic shadcn `Card` resolver
-    /// — must push its shadow chrome ahead of its own fill/border, the same
+    /// #415: an elevated `Card` (a theme whose `card_shadow` shows
+    /// something) must push its shadow chrome ahead of its own fill, the same
     /// paint order `panel` already uses. #481 round 8 collapsed the old
     /// `slug`-forked pair of tests this replaces (a `Primitive::Shadow` off
     /// `slug`, a stack of `VectorPath` layers on it) into this one.
     ///
-    /// #516: `card_elevated()` now carries two `ShadowStyle` layers
-    /// (shadcn's real two-layer `shadow-sm`), so this asserts exactly two
-    /// `Primitive::Shadow`s, both ahead of the fill/border — not one.
+    /// #516: `card_elevated()` carries two `ShadowStyle` layers, so this
+    /// asserts exactly two `Primitive::Shadow`s, both ahead of the fill.
     #[test]
     fn card_with_shadow_style_emits_two_shadow_primitives_before_the_fill() {
         let mut scene = Scene::new(Size::new(200.0, 80.0));
-        let theme = WgpuTheme::default();
+        let mut theme = WgpuTheme::default();
+        for layer in &mut theme.tokens.card_shadow {
+            layer.color.a = 0.1;
+        }
         card(
             &mut scene,
             Rect::new(Point::new(0.0, 0.0), Size::new(120.0, 40.0)),
@@ -618,6 +635,22 @@ mod tests {
                 .all(|p| !matches!(p, Primitive::Shadow(_))),
             "an elevated card must push exactly two Shadow primitives (#516)"
         );
+    }
+
+    /// The tessellator widens any stroke to 1 px, so no stroke must be none.
+    #[cfg(not(feature = "slug"))]
+    #[test]
+    fn a_stroke_width_of_zero_paints_no_stroke() {
+        let mut scene = Scene::new(Size::new(200.0, 80.0));
+        card(
+            &mut scene,
+            Rect::new(Point::new(0.0, 0.0), Size::new(120.0, 40.0)),
+            WgpuTheme::default().card_elevated(),
+        );
+        assert!(matches!(
+            scene.primitives.as_slice(),
+            [Primitive::Quad(quad)] if quad.stroke.is_none()
+        ));
     }
 
     /// Paint-data parity between the two lane builders: fill color, stroke

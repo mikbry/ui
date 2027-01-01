@@ -20,7 +20,7 @@
 //!   DOM palette, drift-tested against that recipe. Backends retain their
 //!   own component-state alpha and compositing.
 //! - [`CardRecipe`] / [`card`] — the first per-component recipe (#1270): the
-//!   Card's radius and `shadow-sm` layers as plain spec data, read by a
+//!   Card's radius as plain spec data, read by a
 //!   renderer's own resolve step (no blend-space or blur correction here).
 //! - [`SurfaceMaterial`] — a reserved, currently-unused extensibility slot
 //!   for future platform-adaptive surface work (not wired to anything yet).
@@ -73,6 +73,7 @@ pub mod measured {
         pub mod button_link;
         pub mod button_link_size;
         pub mod button_size;
+        pub mod card;
         pub mod choice_card;
         pub mod select_list;
         pub mod select_motion;

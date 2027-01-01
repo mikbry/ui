@@ -1,0 +1,208 @@
+{
+  "page": "card-specimens",
+  "panels": true,
+  "specimen": "[data-specimen-size={size}][data-specimen-footer={footer}][data-specimen-cover={cover}][data-specimen-action={action}][data-specimen-description={description}]",
+  "axes": {
+    "size": [
+      "default",
+      "sm"
+    ],
+    "footer": [
+      "false",
+      "true"
+    ],
+    "cover": [
+      "false",
+      "true"
+    ],
+    "action": [
+      "false",
+      "true"
+    ],
+    "description": [
+      "false",
+      "true"
+    ]
+  },
+  "states": [
+    "rest"
+  ],
+  "verify": {
+    "renderers": ["dom", "webgpu"],
+    "canvasCheck": "card-cells.mjs",
+    "control": "{specimen} .card[data-slot=card]",
+    "positions": {
+      "data": "card-positions",
+      "parts": {
+        "card/root": "[data-placed] [data-slot=card]",
+        "card/header": "[data-placed] [data-slot=card-header]",
+        "card/title": "[data-placed] [data-slot=card-title]",
+        "card/description": "[data-placed] [data-slot=card-description]",
+        "card/action": "[data-placed] [data-slot=card-action]",
+        "card/content": "[data-placed] [data-slot=card-content]",
+        "card/footer": "[data-placed] [data-slot=card-footer]"
+      }
+    }
+  },
+  "parts": {
+    "card/root": {
+      "selector": "{specimen} [data-slot=card]",
+      "web": ".card[data-slot=card]",
+      "target": {
+        "tag": "div"
+      },
+      "keep": {
+        "color": "the Card's own text colour, which the reference's page happens to have too",
+        "font-size": "the Card's own text size, which the reference's page happens to have too"
+      }
+    },
+    "card/cover": {
+      "selector": "{specimen} [data-slot=card] > img:first-child",
+      "web": ":is(.card[data-slot=card].card-has-cover > :first-child, .card[data-slot=card].card-has-cover > [data-radix-aspect-ratio-wrapper]:first-child > img)",
+      "target": {
+        "tag": "img"
+      },
+      "when": {
+        "cover": "true"
+      },
+      "instance": {
+        "width": "written inline by the specimen: the size and fit of its image are the caller's",
+        "height": "written inline by the specimen: the size and fit of its image are the caller's",
+        "inline-size": "written inline by the specimen: the size and fit of its image are the caller's",
+        "block-size": "written inline by the specimen: the size and fit of its image are the caller's",
+        "object-fit": "written inline by the specimen: the size and fit of its image are the caller's",
+        "aspect-ratio": "our renderer writes an image's size as width and height attributes, which give it this ratio; the specimen sizes both sides"
+      },
+      "keep": {
+        "border-top-left-radius": "the Card rounds its first image, which reaches a bare one in its place too",
+        "border-top-right-radius": "the Card rounds its first image, which reaches a bare one in its place too",
+        "border-bottom-left-radius": "square, as a bare image is in the reference; our own image recipe rounds it",
+        "border-bottom-right-radius": "square, as a bare image is in the reference; our own image recipe rounds it"
+      }
+    },
+    "card/header": {
+      "selector": "{specimen} [data-slot=card-header]",
+      "web": ".card[data-slot=card] [data-slot=card-header]",
+      "target": {
+        "tag": "div"
+      },
+      "instance": {
+        "display": "the header is a flex row that our own classes lay out, not the reference's grid",
+        "grid-auto-rows": "the header is a flex row that our own classes lay out, not the reference's grid",
+        "align-items": "the header is a flex row that our own classes lay out, not the reference's grid",
+        "container-name": "the header is a flex row that our own classes lay out, not the reference's grid",
+        "container-type": "the header is a flex row that our own classes lay out, not the reference's grid"
+      }
+    },
+    "card/title": {
+      "selector": "{specimen} [data-slot=card-title]",
+      "web": ".card[data-slot=card] [data-slot=card-title]",
+      "target": {
+        "tag": "p"
+      }
+    },
+    "card/description": {
+      "selector": "{specimen} [data-slot=card-description]",
+      "web": ".card[data-slot=card] [data-slot=card-description]",
+      "target": {
+        "tag": "p"
+      },
+      "when": {
+        "description": "true"
+      },
+      "keep": {
+        "font-size": "the Card's own text size, which the description also inherits from the root",
+        "line-height": "the Card's own text size, which the description also inherits from the root"
+      }
+    },
+    "card/action": {
+      "selector": "{specimen} [data-slot=card-action]",
+      "web": ".card[data-slot=card] [data-slot=card-action]",
+      "target": {
+        "tag": "div"
+      },
+      "instance": {
+        "align-self": "the action is an item of the header's flex row, which our own classes place",
+        "justify-self": "the action is an item of the header's flex row, which our own classes place",
+        "grid-column-start": "the action is an item of the header's flex row, which our own classes place",
+        "grid-row-start": "the action is an item of the header's flex row, which our own classes place",
+        "grid-row-end": "the action is an item of the header's flex row, which our own classes place",
+        "flex-shrink": "our own classes keep the action at its content's width; the same place wherever the action fits, which the measured positions hold"
+      },
+      "when": {
+        "action": "true"
+      }
+    },
+    "card/content": {
+      "selector": "{specimen} [data-slot=card-content]",
+      "web": ".card[data-slot=card] [data-slot=card-content]",
+      "target": {
+        "tag": "div"
+      },
+      "instance": {
+        "display": "the content is a flex column of our own classes, so that a caller's gap spaces its children",
+        "flex-direction": "the content is a flex column of our own classes, so that a caller's gap spaces its children"
+      }
+    },
+    "card/footer": {
+      "selector": "{specimen} [data-slot=card-footer]",
+      "web": ".card[data-slot=card] [data-slot=card-footer]",
+      "target": {
+        "tag": "div"
+      },
+      "when": {
+        "footer": "true"
+      },
+      "keep": {
+        "border-top-color": "the footer's own rule, which a page without the reference's base style does not have"
+      }
+    }
+  },
+  "lengths": {
+    "--card-spacing": {
+      "part": "card/root",
+      "web": "--mikui-card-spacing"
+    }
+  },
+  "on": {
+    "size": {
+      "sm": ":is([data-size=sm], .card[data-size=sm] :not(.card))"
+    },
+    "footer": {
+      "true": ".card-has-footer"
+    },
+    "cover": {
+      "true": ".card-has-cover"
+    }
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing",
+  "webOnly": {
+    "overflow-x": "clipping, which each renderer does for what it draws",
+    "overflow-y": "clipping, which each renderer does for what it draws",
+    "overflow-inline": "clipping, which each renderer does for what it draws",
+    "overflow-block": "clipping, which each renderer does for what it draws",
+    "display": "box type in the document, which the other renderers have no use for",
+    "flex-direction": "layout inside the part, which each renderer builds itself",
+    "align-items": "layout inside the part, which each renderer builds itself",
+    "grid-auto-rows": "the header's own grid, which each renderer builds itself; the measured positions hold it",
+    "container-name": "a name for container queries of the document, which the other renderers do not have",
+    "container-type": "makes the header a query container of the document; the other renderers lay it out themselves",
+    "align-self": "places the action in the header's grid; the measured positions hold its place",
+    "justify-self": "places the action in the header's grid; the measured positions hold its place",
+    "grid-column-start": "places the action in the header's grid; the measured positions hold its place",
+    "grid-row-start": "places the action in the header's grid; the measured positions hold its place",
+    "grid-row-end": "places the action in the header's grid; the measured positions hold its place"
+  },
+  "excluded": {
+    "grid-template-columns": "the header's own grid, which each renderer builds itself; the measured positions hold the action's column",
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
+    "grid-template-rows": "the header's own grid, which each renderer builds itself; the measured positions hold its rows",
+    "caret-color": "follows the text colour, as currentColor",
+    "-webkit-text-fill-color": "follows the text colour, as currentColor",
+    "-webkit-text-stroke-color": "follows the text colour, as currentColor",
+    "column-rule-color": "follows the text colour, as currentColor",
+    "row-rule-color": "follows the text colour, as currentColor",
+    "text-decoration-color": "follows the text colour, as currentColor",
+    "text-emphasis-color": "follows the text colour, as currentColor"
+  }
+}

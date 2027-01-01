@@ -1,0 +1,16 @@
+{
+  "axes": { "size": ["big", "small"] },
+  "states": ["rest"],
+  "parts": {
+    "tray/root": { "selector": "[data-tray={size}] .tray", "web": ".tray", "target": { "tag": "div" } },
+    "tray/head": { "selector": "[data-tray={size}] .tray-head", "web": ".tray-head", "target": { "tag": "div" } },
+    "tray/foot": { "selector": "[data-tray={size}] .tray-foot", "web": ".tray-foot", "target": { "tag": "div" } }
+  },
+  "on": { "size": { "small": ":is([data-tray=small] *)" } },
+  "lengths": { "--gutter": { "part": "tray/root", "web": "--mikui-tray-gutter" } },
+  "webOnly": {
+    "display": "box type in the document, which the other renderers have no use for",
+    "flex-direction": "the other renderers lay the parts out themselves"
+  },
+  "excluded": {}
+}

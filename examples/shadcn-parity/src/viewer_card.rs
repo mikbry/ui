@@ -1,11 +1,20 @@
 use mikui_core::components::{
     AspectRatio, Badge, BadgeVariant, Button, ButtonSize, Card, CardContent, CardFooter,
-    CardHeader, CardSize, Icon, IconLabel, Image, Label, ScrollArea, Text, TextField,
-    TextFieldKind, View,
+    CardHeader, Image, Label, TextField, TextFieldKind, View,
 };
 use mikui_core::headless::ButtonVariant;
 
-use super::{viewer_icons::document, viewer_rows::Rows, viewer_rtl::localized};
+use super::{viewer_rows::Rows, viewer_rtl::localized};
+
+mod demo;
+mod edge_to_edge;
+mod small;
+mod spacing;
+
+use demo::demo;
+use edge_to_edge::edge_to_edge;
+use small::small;
+use spacing::spacing;
 
 pub(super) fn examples() -> View {
     Rows::new(include_str!("../viewer-card-rows.json"))
@@ -83,7 +92,7 @@ fn login(copy: &Copy, email: &str, password: &str) -> Card {
                 .child(
                     View::new()
                         .class("flex flex-col gap-2")
-                        .child(Label::new(copy.email).for_id(email).class("leading-none"))
+                        .child(Label::new(copy.email).for_id(email).standalone())
                         .child(
                             TextField::new("")
                                 .kind(TextFieldKind::Email)
@@ -99,15 +108,11 @@ fn login(copy: &Copy, email: &str, password: &str) -> Card {
                         .child(
                             View::new()
                                 .class("flex items-center justify-between gap-2")
-                                .child(
-                                    Label::new(copy.password)
-                                        .for_id(password)
-                                        .class("leading-none"),
-                                )
+                                .child(Label::new(copy.password).for_id(password).standalone())
                                 .child(
                                     Button::new(copy.forgot_password)
                                         .variant(ButtonVariant::Link)
-                                        .size(ButtonSize::Sm)
+                                        .size(ButtonSize::Inline)
                                         .link("#"),
                                 ),
                         )
@@ -130,95 +135,6 @@ fn login(copy: &Copy, email: &str, password: &str) -> Card {
                     action(copy.google, ButtonVariant::Outline, ButtonSize::Default)
                         .class("w-full"),
                 ),
-        )
-}
-
-fn demo() -> Card {
-    login(&ENGLISH, "email", "password")
-}
-
-fn small() -> Card {
-    const CHEVRON_RIGHT: &str = r#"<path d="m9 18 6-6-6-6"/>"#;
-    let bullets = [
-        "Choose a schedule (daily, or weekly).",
-        "Send to channels or specific teammates.",
-        "Include charts, tables, and key metrics.",
-    ]
-    .into_iter()
-    .fold(CardContent::new().class("gap-2 py-2"), |content, label| {
-        content.child(
-            View::new()
-                .class("flex gap-2")
-                .child(
-                    Icon::from_document(document(CHEVRON_RIGHT), IconLabel::Decorative)
-                        .class("shrink-0 text-muted-foreground"),
-                )
-                .child(Text::new(label).class("text-sm")),
-        )
-    });
-    Card::new()
-        .class("w-full max-w-80")
-        .size(CardSize::Sm)
-        .heading(CardHeader::new(
-            "Scheduled reports",
-            "Weekly snapshots. No more manual exports.",
-        ))
-        .content(bullets)
-        .footer(
-            CardFooter::new()
-                .class("flex-col gap-2")
-                .child(
-                    action(
-                        "Set up scheduled reports",
-                        ButtonVariant::Primary,
-                        ButtonSize::Sm,
-                    )
-                    .class("w-full"),
-                )
-                .child(
-                    action("See what's new", ButtonVariant::Outline, ButtonSize::Sm)
-                        .class("w-full"),
-                ),
-        )
-}
-
-fn spacing() -> Card {
-    login(&ENGLISH, "email-spacing", "password-spacing").spacing_picker([4, 5, 6, 8])
-}
-
-fn edge_to_edge() -> Card {
-    let scroll = [
-        "These terms govern your use of the workspace, including access to shared documents, project files, and collaboration tools.",
-        "You are responsible for the content you upload and for ensuring that your team has the appropriate permissions to view or edit it.",
-        "We may update features or limits as the service evolves. When those changes materially affect your workflow, we will notify your workspace administrators.",
-        "By continuing, you agree to keep your account credentials secure and to follow your organization's acceptable use policies.",
-    ]
-    .into_iter()
-    .fold(
-        ScrollArea::new().class("w-full h-48 flex flex-col gap-4 px-4 py-4 border-t bg-muted"),
-        |body, paragraph| body.child(Text::new(paragraph).class("text-sm leading-relaxed")),
-    );
-
-    Card::new()
-        .class("w-full max-w-96")
-        .heading(CardHeader::new(
-            "Terms of Service",
-            "Review the terms before accepting the agreement.",
-        ))
-        .content(CardContent::new().edge_to_edge(true).child(scroll))
-        .footer(
-            CardFooter::new()
-                .class("justify-end gap-2")
-                .child(action(
-                    "Decline",
-                    ButtonVariant::Outline,
-                    ButtonSize::Default,
-                ))
-                .child(action(
-                    "Accept",
-                    ButtonVariant::Primary,
-                    ButtonSize::Default,
-                )),
         )
 }
 

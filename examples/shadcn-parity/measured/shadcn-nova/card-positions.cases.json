@@ -1,0 +1,47 @@
+{
+  "page": "card-placed",
+  "theme": "light",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "query": [
+    "width",
+    "size",
+    "action",
+    "description",
+    "footer"
+  ],
+  "inputs": {
+    "size": [
+      "default",
+      "sm"
+    ],
+    "action": [
+      "false",
+      "true"
+    ],
+    "description": [
+      "none",
+      "short",
+      "long"
+    ],
+    "footer": [
+      "false",
+      "true"
+    ],
+    "width": [
+      "384",
+      "240"
+    ]
+  },
+  "parts": {
+    "card/root": "[data-placed] [data-slot=card]",
+    "card/header": "[data-placed] [data-slot=card-header]",
+    "card/title": "[data-placed] [data-slot=card-title]",
+    "card/description": "[data-placed] [data-slot=card-description]",
+    "card/action": "[data-placed] [data-slot=card-action]",
+    "card/content": "[data-placed] [data-slot=card-content]",
+    "card/footer": "[data-placed] [data-slot=card-footer]"
+  }
+}

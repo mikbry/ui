@@ -48,6 +48,18 @@
       .tag:focus-visible { outline: 1px solid var(--ink); box-shadow: 0 0 0 2px var(--ink); }
       .tag[aria-disabled] { pointer-events: none; }
       .tag[aria-disabled]:focus-visible { box-shadow: 0 0 0 3px var(--ink); }
+      [data-tray] * { border: 0 solid var(--ink); }
+      [data-tray] .tray { --gutter: 16px; display: flex; flex-direction: column; gap: var(--gutter); padding: var(--gutter) 0;
+        background: var(--paper); border-radius: 12px; box-shadow: 0 0 0 1px color-mix(in oklab, var(--ink) 10%, transparent); }
+      [data-tray=small] .tray { --gutter: 12px; }
+      [data-tray] .tray-head { padding: 0 var(--gutter); border-radius: 12px 12px 0 0; font-weight: 500; }
+      [data-tray] .tray-foot { padding: calc(var(--gutter) * 0.5) var(--gutter) var(--gutter); background: var(--wash);
+        border-top: 1px solid var(--wash); border-radius: 0 0 12px 12px; }
+      [data-tray=small] .tray-foot { padding-bottom: 0; }
+      /* What the tool or the generator must refuse. */
+      [data-tray] .tray-odd { padding-top: calc(var(--gutter) + 2px); }
+      [data-tray] .tray-torn { margin-top: calc(var(--gutter) + var(--corner)); }
+      [data-tray] .tray-aside { margin-left: var(--gutter); }
       .stack { display: flex; flex-direction: column; }
       .tile { color: inherit; height: 20px; border: 1px solid var(--ink); border-radius: min(calc(var(--corner) * 0.5), 6px); }
       .tile[data-tone=loud] { color: var(--wash); background: color-mix(in oklch, var(--wash), var(--ink) 20%);
@@ -151,6 +163,8 @@
       <button class="tag" id="tag-true-false" data-loose>Tag</button>
       <button class="tag" id="tag-true-true" data-loose aria-disabled="true">Tag</button>
     </div>
+    <div data-tray="big" style="width: 240px"><div class="tray"><div class="tray-head">Title</div><div class="tray-foot">x</div><div class="tray-odd"></div><div class="tray-torn"></div><div class="tray-aside"></div></div></div>
+    <div data-tray="small" style="width: 240px"><div class="tray"><div class="tray-head">Title</div><div class="tray-foot">x</div><div class="tray-odd"></div><div class="tray-torn"></div><div class="tray-aside"></div></div></div>
     <div class="stack"><div class="tile" data-tone="plain" data-place="upper"><b class="mark"></b></div><div class="tile" data-tone="plain" data-place="lower"><b class="mark"></b></div></div>
     <div class="stack"><div class="tile" data-tone="loud" data-place="upper"><b class="mark"></b></div><div class="tile" data-tone="loud" data-place="lower"><b class="mark"></b></div></div>
   </body>

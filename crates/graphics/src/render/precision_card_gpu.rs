@@ -10,7 +10,7 @@ const INTERIOR: (u32, u32) = (96, 80);
 
 fn style(css: Option<f32>) -> crate::theme::CardStyle {
     let theme = crate::WgpuTheme::dark();
-    let mut style = theme.card_elevated();
+    let mut style = crate::render::card_shadow_fixture::shadowed_card(&theme);
     if let Some(css) = css {
         // Consumer override on the resolved style. Preserve both layers'
         // geometry and the 92%-opaque fill; undo the analytic lane's 0.6.

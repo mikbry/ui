@@ -21,7 +21,7 @@ fn scene(theme: &crate::WgpuTheme, image: u64) -> Scene {
     crate::components::card(
         &mut scene,
         rect(16.0, 16.0, 112.0, 72.0),
-        theme.card_elevated(),
+        crate::render::card_shadow_fixture::shadowed_card(theme),
     );
     scene.text(Text {
         rect: rect(28.0, 32.0, 88.0, 24.0),

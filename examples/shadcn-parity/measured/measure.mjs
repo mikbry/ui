@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { partition } from '../checks.mjs';
+import { checkFollowed, checkLengths, lengthProbes, multiple, ownLengths, readLengths } from './lengths.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const root = resolve(here, '..');
@@ -360,7 +361,7 @@ function tokenColor(value, recolored, colors) {
 }
 
 // Says where one computed value comes from, or throws.
-function explain(property, [value, declared], recolored, resized, laidOut, { colors, radius, base, instance, inherited, follows, mix }) {
+function explain(property, [value, declared], recolored, resized, laidOut, { colors, radius, base, instance, inherited, follows, mix }, lengths = []) {
   const unexplained = reason => new Error(`unexplained property ${property}: ${value} (${reason}). List it in "excluded" with a reason`);
   const colorMoves = recolored !== value;
   const radiusMoves = resized.some(other => other !== value);
@@ -371,6 +372,18 @@ function explain(property, [value, declared], recolored, resized, laidOut, { col
   // An inset left at `auto` is also a style: that side is not held.
   const left = result => ({ result, ...(declared === 'auto' && INSETS.test(property) && { auto: true }) });
   if (laidOut.some(other => other !== value)) return left(round(value));
+  // A computed value that still holds a percentage is relative to the part
+  // itself and is style. One that layout resolved to a length follows the
+  // container or the content.
+  const byLayout = /\d(px)/.test(value) && !value.includes('%') && /auto|%|-content/.test(declared);
+  const moved = lengths.filter(({ probed }) => probed.some(other => other !== value));
+  if (moved.length) {
+    if (declared === 'auto' && property.startsWith('min-')) return declared;
+    if (byLayout) return left(round(value));
+    if (moved.length > 1 || colorMoves || radiusMoves) throw unexplained('follows two sources');
+    const [{ name, probed, own }] = moved;
+    return multiple(name, round(value), probed, own, unexplained);
+  }
   if (colorMoves && radiusMoves) throw unexplained('follows a colour and the radius');
   if (property === 'box-shadow') {
     if (radiusMoves) throw unexplained('follows the radius');
@@ -405,10 +418,7 @@ function explain(property, [value, declared], recolored, resized, laidOut, { col
   if (pixels(value) > FULL) return 'full';
   // No minimum is declared: that some elements resolve it to 0px says nothing.
   if (declared === 'auto' && property.startsWith('min-')) return declared;
-  // A computed value that still holds a percentage is relative to the part
-  // itself and is style. One that layout resolved to a length follows the
-  // container or the content.
-  if (/\d(px)/.test(value) && !value.includes('%') && /auto|%|-content/.test(declared)) return left(round(value));
+  if (byLayout) return left(round(value));
   // Layout snaps a declared length to its own grid.
   if (Math.abs(pixels(declared) - pixels(value)) < 0.02) return round(declared);
   return round(value);
@@ -462,7 +472,7 @@ export function expand(part, cells = part.cells) {
       target: list('target'),
       animations: cell.animations ?? base.animations,
       box: cell.box ?? base.box,
-      ...(['highlighted', 'enter', 'leave'].reduce((all, name) => name in base
+      ...(['lengths', 'highlighted', 'enter', 'leave'].reduce((all, name) => name in base
         ? { ...all, [name]: cell[name] ?? base[name] } : all, {})),
     }];
   });
@@ -801,6 +811,13 @@ async function measurePage(tools, page, system, spec, address, targets, instance
       for (const probe of spec.layout ? layoutProbes : []) {
         laidOut.push(await read(list, Object.fromEntries(spec.layout.map(name => [name, probe])), false, holds));
       }
+      const variables = Object.keys(spec.lengths ?? {});
+      const own = variables.length && await evaluate(cdp, inPage(readLengths, list, variables));
+      const probed = {};
+      for (const name of variables) {
+        probed[name] = [];
+        for (const probe of lengthProbes) probed[name].push(await read(list, { [name]: `${probe}px` }, false, holds));
+      }
       const marks = spec.highlighted && await evaluate(cdp, inPage((list, mark) =>
         list.map(({ selector }) => find(selector).closest(mark) !== null), list, spec.highlighted));
       const follows = spec.inheritable && await evaluate(cdp, inPage(readFollowers, list, spec.inheritable));
@@ -829,6 +846,7 @@ async function measurePage(tools, page, system, spec, address, targets, instance
       return list.map((target, i) => ({
         target, plain: plain[i], declared: declared[i], recolored: recolored[i], resized: resized.map(r => r[i]),
         laidOut: laidOut.map(r => r[i]), animations: animations[i], rect: rects[i],
+        ...(own && { own: own[i], probed: Object.fromEntries(variables.map(name => [name, probed[name].map(r => r[i])])) }),
         follows: follows?.[i], mixes: mixes[i],
         ...(marks && { highlighted: marks[i] }),
       }));
@@ -984,7 +1002,9 @@ async function measurePage(tools, page, system, spec, address, targets, instance
           explained[property] = explain(property, [value, read.declared[property] ?? ''], read.recolored[property],
             read.resized.map(r => r[property]), read.laidOut.map(r => r[property]),
             { colors, radius: system.radius, base, instance: own, inherited,
-              follows: read.follows, mix: read.mixes[property] });
+              follows: read.follows, mix: read.mixes[property] },
+            Object.entries(read.probed ?? {}).map(([name, probed]) =>
+              ({ name, probed: probed.map(r => r[property]), own: read.own[name] })));
           if (value !== bare.get(cell.axis)[i][property]) differs.add(property);
           const unstyledState = ['left', 'pressed-away'].includes(cell.state) ? 'rest'
             : claimed(spec, cell.state) ? LOOKS_LIKE[cell.state] : cell.state;
@@ -1015,6 +1035,7 @@ async function measurePage(tools, page, system, spec, address, targets, instance
           ...(n >= 0 && { target: [...unsaid].filter(property => !differs.has(property)).sort() }),
           animations: read.animations.map(animation),
           box: relative(read.rect, roots.get(target.name)),
+          ...ownLengths(spec, target, explained, reads),
           ...(read.highlighted !== undefined && { highlighted: read.highlighted }),
           ...(phases && { enter: phases.enter.map(animation), leave: phases.leave.map(animation) }),
         });
@@ -1031,7 +1052,7 @@ function difference(cell, first) {
     ...(Object.keys(style).length && { style }),
     ...Object.fromEntries(['differs', 'target'].filter(name => !isDeepStrictEqual(cell[name], first[name]))
       .map(name => [name, changed(cell[name], first[name])])),
-    ...Object.fromEntries(['animations', 'box', 'highlighted', 'enter', 'leave']
+    ...Object.fromEntries(['animations', 'box', 'lengths', 'highlighted', 'enter', 'leave']
       .filter(name => !isDeepStrictEqual(cell[name], first[name])).map(name => [name, cell[name]])),
   };
 }
@@ -1042,6 +1063,7 @@ async function measure(systemName, component, directory = here) {
   const spec = read(`${component}.spec.json`);
   const unknown = spec.states.filter(state => !(state in STATES));
   if (unknown.length) throw new Error(`unknown state ${unknown.join(', ')}: it cannot be driven`);
+  checkLengths(spec);
 
   const { closeServer, evaluate, port, served, withPage } = await import('../measure-input-text.mjs');
   // A part's pseudo element on the reference, and on its DOM target.
@@ -1086,6 +1108,7 @@ async function measure(systemName, component, directory = here) {
   const idle = Object.keys(spec.webOnly ?? {}).filter(property => !apart.has(property));
   if (idle.length) throw new Error(`in "webOnly" but never apart from a bare element: ${idle.join(', ')}`);
 
+  checkFollowed(spec, measured);
   // What is said to look like another state must.
   for (const [id, cells] of measured) {
     for (const [key, cell] of cells) {
@@ -1133,6 +1156,7 @@ async function measure(systemName, component, directory = here) {
     excluded: spec.excluded,
     ...(spec.webOnly && { webOnly: spec.webOnly }),
     ...(spec.on && { on: spec.on }),
+    ...(spec.lengths && { lengths: spec.lengths }),
     ...(spec.highlighted && { highlighted: spec.highlighted }),
     ...(spec.impossible && { impossible: spec.impossible }),
     ...(pressed && { pressed: 'the same as hover' }),

@@ -669,10 +669,17 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
         card_theme.fill.expect("card has idle fill"),
         shadcn_rgba_button("card", "backgroundColor"),
     ));
+    // Not the captured page's 1 px border: the measured surface
+    // (`measured::shadcn_nova::card`) has a ring outside the box and none.
     cases.push(color_case(
         id("card/border"),
         card_theme.border.expect("card has idle border"),
-        shadcn_rgba_button("card", "borderTopColor"),
+        Rgba {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 0,
+        },
     ));
 
     cases.push(color_case(

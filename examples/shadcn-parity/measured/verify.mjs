@@ -31,7 +31,9 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
-import { boxes, cellValues, drive, easing, expand, fill, layers, lost, pageName, pageParts, pages, round, verifiedPages } from './measure.mjs';
+import {
+  boxes, cellValues, drive, easing, expand, fill, layers, lost, matches as present, pageName, pageParts, pages, round, verifiedPages,
+} from './measure.mjs';
 
 import { PLACE, contentOf, targets } from './content.mjs';
 import { canvasPage } from './verify-canvas.mjs';
@@ -709,7 +711,7 @@ async function verifyCells(system, spec, data, page) {
     const made = !!pseudo && !part.pseudo;
     const cells = new Map(expand(data.parts[id]));
     const said = new Set([...cells.values()].flatMap(cell => [...cell.differs, ...cell.target]));
-    return { id, selector, pseudo: pseudo ? `::${pseudo}` : null, made, cells, said, when: part.when ?? {} };
+    return { id, selector, pseudo: pseudo ? `::${pseudo}` : null, made, cells, said, when: part.when };
   });
   const visited = new Set();
   // The pointers a state is reached with: once over each thing it can be on.
@@ -730,14 +732,20 @@ async function verifyCells(system, spec, data, page) {
         differ({ ...at, cell: `${at.cell},${Object.values(axis).join(' ')}` }, 'dom', 'specimens', 1, count);
         continue;
       }
+      // A part with a "when" is only on the specimens that have those values.
+      const here = parts.filter(part => present(part.when, axis));
+      for (const part of parts.filter(part => !here.includes(part))) {
+        const drawn = await evaluate(cdp, `document.querySelectorAll(${JSON.stringify(`${specimen} ${part.selector}`)}).length`);
+        if (drawn) differ({ component: data.component, part: part.id, cell: `${at.cell},${Object.values(axis).join(' ')}` }, 'dom', 'elements', 0, drawn);
+      }
       instances.push({
-        axis, specimen,
+        axis, specimen, kinds: here,
         // The keyboard's target can be an element inside the pointer's.
         focus: fill(spec.verify.focus ?? control, { specimen }),
         release: spec.release,
         away: spec.away?.find(({ when }) => Object.entries(when).every(([name, value]) => axis[name] === value))?.by,
         pointers: pointers.map(pointer => fill(pointer.web, { specimen })),
-        parts: parts.map(part => ({ selector: `${specimen} ${part.selector}`, pseudo: part.pseudo })),
+        parts: here.map(part => ({ selector: `${specimen} ${part.selector}`, pseudo: part.pseudo })),
       });
     }
     for (const instance of instances) {
@@ -760,25 +768,29 @@ async function verifyCells(system, spec, data, page) {
           compareContent({ component: data.component, cell: key }, spec,
             theirs.get(`${state} ${instance.pass} ${instance.specimen}`), ours);
         }
-        const present = parts.map((part, i) => !part.pseudo || !['none', 'normal'].includes(styles[i].style.content));
+        const drawn = instance.kinds.map((part, i) => !part.pseudo || !['none', 'normal'].includes(styles[i].style.content));
         const rects = [];
         for (const [i, target] of instance.parts.entries()) {
-          rects.push(present[i] ? (await boxes(cdp, [{ selector: target.selector, pseudo: target.pseudo }]))[0] : null);
+          rects.push(drawn[i] ? (await boxes(cdp, [{ selector: target.selector, pseudo: target.pseudo }]))[0] : null);
         }
-        parts.forEach((part, i) => {
-          // A part with "when" has cells for those instances only.
-          if (!Object.entries(part.when).every(([name, value]) => instance.axis[name] === value)) return;
+        instance.kinds.forEach((part, i) => {
           const here = { component: data.component, part: part.id, cell: key };
           // A ring ours has in this state: the part is compared, whole, with
           // the state whose ring it takes.
           const ringed = state === 'focus' && spec.ring?.part === part.id;
           const cell = part.cells.get(ringed ? stored.replace('state=focus', `state=${spec.ring.as}`) : stored);
           if (!cell) return differ(here, 'data', 'cell', 'one', 'none');
-          if (!present[i]) return differ(here, 'dom', 'part', 'drawn', 'missing');
+          if (!drawn[i]) return differ(here, 'dom', 'part', 'drawn', 'missing');
           visited.add(`${part.id} ${key}`);
           count(states, data.component);
           const { content, ...rest } = cell.style;
-          const style = { ...(part.made ? rest : cell.style) };
+          // As measured: a border without a width has no colour or style to see.
+          const style = Object.fromEntries(Object.entries(part.made ? rest : cell.style).map(([property, value]) => {
+            const border = spec.unpainted && /^(border-.+)-(color|style)$/.exec(property);
+            const width = border && `${border[1]}-width`;
+            const unseen = width && cell.style[width] === '0px' && styles[i].style[width] === '0px';
+            return [property, unseen ? { result: value } : value];
+          }));
           for (const { property, value } of kept(spec, part.id, key)) {
             delete style[property];
             const found = styles[i].style[property];
@@ -948,6 +960,10 @@ async function main(args) {
         if (positions && mine(pages(system, spec)[0])) {
           for (const [renderer, name] of [['dom', 'DOM'], ['webgpu', 'WebGPU']]) {
             if (!spec.verify.renderers.includes(renderer)) continue;
+            if (renderer === 'webgpu' && !positions.painted) {
+              console.log(`not verified: ${component} positions in WebGPU`);
+              continue;
+            }
             specimens.push(async () => {
               const found = await verifyPositions(system, folder, positions, renderer, pooled);
               found.differences.forEach(line => differences.add(`${component} ${renderer} position ${line}`));

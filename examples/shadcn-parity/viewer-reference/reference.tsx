@@ -123,6 +123,7 @@ import { datePickerExamples } from "./date-picker-examples"
 import datePickerRows from "../viewer-date-picker-rows.json"
 import calendarRows from "../viewer-calendar-rows.json"
 import { cardExamples } from "./card-examples"
+import { CardPlaced, CardSpecimens } from "./card-specimens"
 import cardRows from "../viewer-card-rows.json"
 import carouselRows from "../viewer-carousel-rows.json"
 import CarouselDemo from "./examples/carousel-demo"
@@ -368,6 +369,8 @@ const previews: ReadonlyMap<string, ReactNode> = new Map([
   // Measured by ../measured, and listed nowhere.
   ["button-specimens", <ButtonSpecimens />],
   ["switch-specimens", <SwitchSpecimens />],
+  ["card-specimens", <CardSpecimens />],
+  ["card-placed", <CardPlaced />],
   ["select-specimens", <SelectSpecimens />],
   ["select-placed", <SelectPlaced />],
   ["slider-specimens", <SliderSpecimens />],
