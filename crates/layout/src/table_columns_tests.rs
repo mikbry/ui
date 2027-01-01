@@ -4,9 +4,13 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use mikui_runtime::style::TextSize;
 use mikui_runtime::{
-    AppTree, ButtonVariant, Direction, NodeId, ResolvedStyle, StyleClass, TableCellKind,
+    AppTree, ButtonVariant, ColorRole, Direction, NodeId, ResolvedStyle, StyleClass, TableCellKind,
     TableSectionKind, TextVariant,
+};
+use mikui_style::measured::shadcn_nova::table_cell::{
+    CAPTION_FONT_SIZE, CAPTION_LINE_HEIGHT, CAPTION_MARGIN, TABLE_FONT_SIZE, TABLE_LINE_HEIGHT,
 };
 use serde_json::Value;
 
@@ -136,6 +140,7 @@ struct Built {
     tree: AppTree,
     measure: Exact,
     table: NodeId,
+    caption: Option<NodeId>,
     sections: Vec<NodeId>,
     /// Every row's cells, the head's first.
     rows: Vec<Vec<NodeId>>,
@@ -172,6 +177,14 @@ fn build(case: &Value) -> Built {
         tree.root()
     };
     let table = tree.push_table_unchecked(around, class(""));
+    // The data has its box, not its words.
+    let caption = (!areas(&case["caption"]).is_empty()).then(|| {
+        let caption = tree.push_table_caption_unchecked(table, class(""));
+        measure.widths.insert("caption".into(), 120.0);
+        let text = tree.push_text(caption, "caption", TextVariant::Body, "");
+        text.expect("a text");
+        caption
+    });
     let mut sections = Vec::new();
     let mut rows = Vec::new();
     let mut places = Vec::new();
@@ -270,6 +283,7 @@ fn build(case: &Value) -> Built {
         tree,
         measure,
         table,
+        caption,
         sections,
         rows,
         places,
@@ -317,8 +331,7 @@ fn compare(case: &Value) -> (Vec<String>, f32) {
         }
     }
 
-    // Heights and positions down the page, from the table's top. The caption
-    // is not built here.
+    // Heights and positions down the page, from the table's top.
     let rect = |id: NodeId| layout.get(id).expect("a rect");
     let top = rect(built.table).origin.y;
     let sections = areas(&case["sections"]);
@@ -326,8 +339,29 @@ fn compare(case: &Value) -> (Vec<String>, f32) {
     let mut downward: Vec<(String, f32, f32)> = vec![(
         "table height".into(),
         rect(built.table).size.height,
-        sections.iter().map(|s| s.height).sum(),
+        table.height,
     )];
+    let captions = areas(&case["caption"]);
+    assert_eq!(built.caption.is_some(), !captions.is_empty());
+    assert_eq!(!captions.is_empty(), case["kind"] == "demo");
+    if let Some((id, measured)) = built.caption.zip(captions.first()) {
+        let at = rect(id);
+        let from = rect(built.table).origin;
+        downward.extend([
+            (
+                "caption x".into(),
+                at.origin.x - from.x,
+                measured.x - table.x,
+            ),
+            (
+                "caption y".into(),
+                at.origin.y - from.y,
+                measured.y - table.y,
+            ),
+            ("caption height".into(), at.size.height, measured.height),
+        ]);
+        got.push(("caption width".into(), at.size.width, measured.width));
+    }
     for (i, &section) in built.sections.iter().enumerate() {
         downward.push((
             format!("section {i} height"),
@@ -847,4 +881,135 @@ fn a_span_asks_for_nothing_beside_flex_1_columns() {
     let layout = compute_layout(&tree, Size::new(300.0, 600.0), &measure);
     let spanning = layout.get(cells[2]).expect("a cell");
     assert_eq!(spanning.size.width, 300.0);
+}
+
+const LONG: &str = "a caption too long for one line";
+
+/// A table of one row with a caption, in a column with a button after it.
+fn captioned(
+    dir: Direction,
+    table_class: &str,
+    caption_class: &str,
+    row: bool,
+) -> (AppTree, Exact, [NodeId; 4]) {
+    let mut tree = AppTree::new();
+    let mut measure = Exact::default();
+    measure.widths.insert("cell".into(), 40.0);
+    measure.widths.insert(LONG.into(), 300.0);
+    measure.wrapped.insert(LONG.into(), 2.0 * LINE);
+    let view = tree.push_view(tree.root(), "").unwrap();
+    tree.set_direction(view, Some(dir));
+    let table = tree.push_table(view, table_class).unwrap();
+    let caption = tree.push_table_caption(table, caption_class).unwrap();
+    let text = tree
+        .push_text(caption, LONG, TextVariant::Body, "")
+        .unwrap();
+    let button = tree
+        .push_button(caption, "...", ButtonVariant::Ghost, "", None)
+        .unwrap();
+    if row {
+        let body = tree
+            .push_table_section(table, TableSectionKind::Body, "")
+            .unwrap();
+        let row = tree.push_table_row(body, "").unwrap();
+        let cell = tree.push_table_cell(row, TableCellKind::Data, "").unwrap();
+        tree.push_text(cell, "cell", TextVariant::Body, "").unwrap();
+    }
+    (tree, measure, [table, caption, text, button])
+}
+
+fn laid_out(tree: &AppTree, measure: &Exact) -> LayoutResult {
+    compute_layout(tree, Size::new(200.0, 1_000.0), measure)
+}
+
+#[test]
+fn a_caption_is_under_the_rows_and_centres_its_lines_and_controls() {
+    for dir in [Direction::Ltr, Direction::Rtl] {
+        let (tree, measure, [table, caption, text, button]) = captioned(dir, "", "", true);
+        let layout = laid_out(&tree, &measure);
+        let rect = |id| layout.get(id).expect("a rect");
+        let [table_box, caption_box, text_box, button_box] =
+            [table, caption, text, button].map(rect);
+        assert_eq!(caption_box.size.width, table_box.size.width);
+        assert_eq!(caption_box.origin.x, table_box.origin.x);
+        // A wrapped text may be offered a rounding's worth more.
+        let over = text_box.size.width - table_box.size.width;
+        assert!(
+            (0.0..WIDTH_RECOVERY_EPSILON_PX + 0.001).contains(&over),
+            "{over}"
+        );
+        assert_eq!(text_box.size.height, 2.0 * LINE, "two lines");
+        let body = rect(tree.get(table).unwrap().children[1]);
+        let above = body.origin.y + body.size.height + CAPTION_MARGIN.top;
+        assert_eq!(caption_box.origin.y, above);
+        let end = caption_box.origin.y + caption_box.size.height;
+        assert_eq!(end, table_box.origin.y + table_box.size.height);
+        let middle = button_box.origin.x + button_box.size.width / 2.0;
+        assert_eq!(middle, table_box.origin.x + table_box.size.width / 2.0);
+        let style = layout.text_style(text, &tree.get(text).unwrap().resolved);
+        assert!(style.text_center && style.text_side.is_none());
+    }
+}
+
+#[test]
+fn a_hidden_caption_takes_no_room() {
+    let (tree, measure, [table, caption, ..]) = captioned(Direction::Ltr, "", "hidden", true);
+    let layout = laid_out(&tree, &measure);
+    assert!(layout.get(caption).is_none());
+    let body = tree.get(table).unwrap().children[1];
+    let height = |id| layout.get(id).expect("a rect").size.height;
+    assert_eq!(height(table), height(body));
+}
+
+#[test]
+fn a_table_with_a_caption_and_no_rows_has_the_height_of_the_caption() {
+    let (tree, measure, [table, caption, ..]) = captioned(Direction::Ltr, "", "", false);
+    let layout = laid_out(&tree, &measure);
+    let rect = |id| layout.get(id).expect("a rect");
+    let above = rect(caption).origin.y - rect(table).origin.y;
+    assert_eq!(above, CAPTION_MARGIN.top);
+    assert_eq!(rect(table).size.height, above + rect(caption).size.height);
+    assert_eq!(rect(caption).size.width, 200.0);
+}
+
+#[test]
+fn a_caption_takes_the_weight_and_whitespace_of_its_table_alone() {
+    let class = "text-lg leading-loose font-bold whitespace-nowrap text-right text-destructive";
+    let (tree, measure, [_, _, text, _]) = captioned(Direction::Ltr, class, "", true);
+    let layout = laid_out(&tree, &measure);
+    let style = layout.text_style(text, &tree.get(text).unwrap().resolved);
+    assert!(style.font_bold);
+    assert_eq!(layout.get(text).unwrap().size.height, LINE, "one line");
+    assert_eq!(style.foreground, Some(ColorRole::MutedForeground));
+    assert_eq!(style.text_size, Some(TextSize::Sm));
+    assert_eq!(style.leading_variant(), None);
+    assert!(style.text_center && style.text_side.is_none());
+    // The runtime gives the Table's text size, which is the caption's too.
+    assert_eq!(
+        (CAPTION_FONT_SIZE, CAPTION_LINE_HEIGHT),
+        (TABLE_FONT_SIZE, TABLE_LINE_HEIGHT)
+    );
+}
+
+#[test]
+fn a_class_on_a_caption_wins() {
+    let class = "mt-2 text-lg font-bold text-left text-destructive whitespace-normal";
+    let (tree, measure, [table, caption, text, button]) =
+        captioned(Direction::Ltr, "whitespace-nowrap", class, true);
+    let layout = laid_out(&tree, &measure);
+    let rect = |id| layout.get(id).expect("a rect");
+    let body = rect(tree.get(table).unwrap().children[1]);
+    assert_eq!(
+        rect(caption).origin.y,
+        body.origin.y + body.size.height + 8.0
+    );
+    assert_eq!(rect(text).size.height, 2.0 * LINE);
+    assert_eq!(rect(button).origin.x, rect(caption).origin.x);
+    let style = layout.text_style(text, &tree.get(text).unwrap().resolved);
+    assert!(style.font_bold && !style.text_center);
+    assert_eq!(style.text_size, Some(TextSize::Lg));
+    // The text has the caption's colour, not the default one.
+    assert_eq!(style.foreground, None);
+    let own = &tree.get(caption).unwrap().resolved;
+    assert_eq!(own.foreground, Some(ColorRole::Destructive));
 }

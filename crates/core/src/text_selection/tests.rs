@@ -322,6 +322,25 @@ fn cells_of_one_row_are_separated_by_tabs() {
 }
 
 #[test]
+fn a_tables_caption_is_copied_first_as_in_the_tree() {
+    let mut app = Mikui::new().child(
+        View::new().selectable(true).child(
+            Table::new()
+                .row(
+                    TableRow::new()
+                        .cell(TableCell::text("a"))
+                        .cell(TableCell::text("b")),
+                )
+                .caption("Invoices"),
+        ),
+    );
+    let tree = app.tree_mut();
+    let container = first_child(tree);
+    let state = all(tree, container);
+    assert_eq!(state.copied_text(tree).as_deref(), Some("Invoices\na\tb"));
+}
+
+#[test]
 fn hidden_rows_and_cells_are_not_copied() {
     let cell = |content: &str| TableCell::new().child(Text::new(content));
     let mut app = Mikui::new().child(

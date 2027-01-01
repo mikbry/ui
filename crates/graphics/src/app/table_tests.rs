@@ -5,7 +5,9 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use mikui_core::application::Window;
-use mikui_core::components::{Mikui, ScrollArea, Table, TableCell, TableRow, TextField, View};
+use mikui_core::components::{
+    Mikui, ScrollArea, Table, TableCaption, TableCell, TableRow, TextField, View,
+};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{LayoutSpec, TextSystem};
 
@@ -525,4 +527,26 @@ fn the_pointer_going_down_300_rows_runs_no_view_and_lays_out_no_text() {
     });
     assert_eq!(counted, (0, 0), "text layouts, and texts laid out");
     assert_eq!(revision(&app), unchanged, "revision of the tree");
+}
+
+#[test]
+fn a_caption_is_painted_muted_and_a_class_on_it_wins() {
+    let fonts = Fonts::new();
+    let painted = |class: &str| {
+        let table = table(1)
+            .class("text-destructive")
+            .caption(TableCaption::text("Invoices").class(class));
+        let app = shown(&fonts, table);
+        let colour = app.scene.primitives.iter().find_map(|p| match p {
+            Primitive::Text(text) if text.content == "Invoices" => Some(text.style.color),
+            _ => None,
+        });
+        let tokens = &app.theme().tokens;
+        let colour = colour.expect("the caption, painted");
+        (colour, tokens.muted_foreground, tokens.destructive)
+    };
+    let (colour, muted, _) = painted("");
+    assert_eq!(colour, muted);
+    let (colour, _, destructive) = painted("text-destructive");
+    assert_eq!(colour, destructive);
 }

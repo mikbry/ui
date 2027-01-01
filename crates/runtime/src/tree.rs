@@ -310,6 +310,9 @@ pub enum NodeKind {
     /// which section it happens to sit in, matching how the two are
     /// genuinely different component calls in React.
     TableCell(TableCellProps),
+    /// A [`NodeKind::Table`]'s caption, its first child and no section. Its
+    /// children are arbitrary component nodes.
+    TableCaption(TableCaptionProps),
     /// Extension slot. `type_name` identifies the component (`"test_widget"`,
     /// `"separator"`, …) and `props` is a renderer-readable JSON payload.
     Custom {
@@ -390,6 +393,10 @@ pub struct ScrollAreaProps {}
 /// [`CardProps`] is — see [`NodeKind::Table`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableProps {}
+
+/// Payload for a `TableCaption` node — see [`NodeKind::TableCaption`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableCaptionProps {}
 
 /// Payload for a `TableSection` node (#274) — see [`NodeKind::TableSection`].
 /// Not `Default` (unlike `CardProps`/`ScrollAreaProps`): there is no
@@ -2143,6 +2150,23 @@ impl AppTree {
         self.alloc_and_attach(parent, kind, class)
     }
 
+    /// Append a `TableCaption` under the table `parent` — see
+    /// [`NodeKind::TableCaption`].
+    pub fn push_table_caption(
+        &mut self,
+        parent: NodeId,
+        class: impl Into<String>,
+    ) -> Result<NodeId, ClassParseError> {
+        let style = StyleClass::from_str(class);
+        let _ = style.parse()?;
+        Ok(self.push_table_caption_unchecked(parent, style))
+    }
+
+    pub fn push_table_caption_unchecked(&mut self, parent: NodeId, class: StyleClass) -> NodeId {
+        let kind = NodeKind::TableCaption(TableCaptionProps::default());
+        self.alloc_and_attach(parent, kind, class)
+    }
+
     /// Append a `TableSection` under `parent` (#274) — tagged `<thead>`/
     /// `<tbody>`/`<tfoot>`-equivalent container, see [`NodeKind::TableSection`].
     pub fn push_table_section(
@@ -2500,9 +2524,7 @@ impl AppTree {
         let mut at = parent;
         while let Some(node) = at.and_then(|id| self.get(id)) {
             chain.push(node);
-            if !passes_text(&node.kind)
-                || node.resolved.text_size.is_some()
-                || matches!(node.kind, NodeKind::Table(_))
+            if !passes_text(&node.kind) || node.resolved.text_size.is_some() || own_type(&node.kind)
             {
                 break;
             }
@@ -2555,7 +2577,7 @@ impl AppTree {
             } else if passes_text(&node.kind)
                 // A nearer size hides everything further out, as a table does.
                 && node.resolved.text_size.is_none()
-                && !matches!(node.kind, NodeKind::Table(_))
+                && !own_type(&node.kind)
             {
                 let below = text_below(node, above);
                 self.push_text_children(id, below, &mut pending);
@@ -3575,7 +3597,13 @@ fn passes_text(kind: &NodeKind) -> bool {
             | NodeKind::TableSection(_)
             | NodeKind::TableRow(_)
             | NodeKind::TableCell(_)
+            | NodeKind::TableCaption(_)
     )
+}
+
+/// A Table and its caption give their texts a size, whatever is further out.
+fn own_type(kind: &NodeKind) -> bool {
+    matches!(kind, NodeKind::Table(_) | NodeKind::TableCaption(_))
 }
 
 type HandedDown = (
@@ -3613,7 +3641,7 @@ fn text_below(node: &Node, above: InheritedText) -> InheritedText {
     let size = node.resolved.text_size;
     let leading = node.resolved.leading_variant();
     match node.kind {
-        NodeKind::Table(_) => (size.or(Some(TextSize::Sm)), leading),
+        NodeKind::Table(_) | NodeKind::TableCaption(_) => (size.or(Some(TextSize::Sm)), leading),
         _ if size.is_some() => (size, leading),
         NodeKind::TableSection(_) | NodeKind::TableRow(_) | NodeKind::TableCell(_) => {
             (above.0.or(Some(TextSize::Sm)), leading.or(above.1))

@@ -128,6 +128,7 @@ use mikui_runtime::view_geometry::ElementAttributes;
 use crate::geometry::{Insets, Point, Rect, Size};
 use crate::measure::LeafMeasure;
 use crate::table_box::{self, CellPadding, PassGuard};
+use mikui_style::measured::shadcn_nova::table_cell::CAPTION_MARGIN;
 
 /// Tailwind's spacing scale: 1 unit = 0.25rem = 4px at the standard 16px
 /// root font size. Every numeric `ResolvedStyle` field (padding, margin,
@@ -1453,7 +1454,8 @@ fn is_container(node: &Node, measure: &dyn LeafMeasure) -> bool {
         | NodeKind::Table(_)
         | NodeKind::TableSection(_)
         | NodeKind::TableRow(_)
-        | NodeKind::TableCell(_) => true,
+        | NodeKind::TableCell(_)
+        | NodeKind::TableCaption(_) => true,
         NodeKind::Custom { .. } => measure.custom_container_insets(node).is_some(),
         _ => false,
     }
@@ -1680,6 +1682,7 @@ fn natural_width(
         | NodeKind::TableSection(_)
         | NodeKind::TableRow(_)
         | NodeKind::TableCell(_)
+        | NodeKind::TableCaption(_)
         | NodeKind::Custom { .. } => {
             let resolved = node.resolved.at_viewport(viewport_width);
             let style = resolved.as_ref();
@@ -1985,6 +1988,7 @@ fn min_content_width(
         | NodeKind::TableSection(_)
         | NodeKind::TableRow(_)
         | NodeKind::TableCell(_)
+        | NodeKind::TableCaption(_)
         | NodeKind::Custom { .. } => {
             let resolved = node.resolved.at_viewport(viewport_width);
             let style = resolved.as_ref();
@@ -2274,6 +2278,7 @@ fn layout_subtree_inner(
         | NodeKind::TableSection(_)
         | NodeKind::TableRow(_)
         | NodeKind::TableCell(_)
+        | NodeKind::TableCaption(_)
         | NodeKind::Custom { .. } => layout_container(
             tree,
             measure,
@@ -3321,6 +3326,8 @@ fn spanning_cells(section_rows: &[(NodeId, Vec<TableRowInfo>)]) -> Vec<(NodeId, 
 /// overflowing the table's own box.
 struct TableColumnPlan {
     section_rows: Vec<(NodeId, Vec<TableRowInfo>)>,
+    /// Shown under the sections, and part of no column.
+    caption: Option<NodeId>,
     max_cols: usize,
     col_gap: f32,
     sec_pad_x: f32,
@@ -3351,7 +3358,11 @@ fn table_column_plan(
     viewport_width: f32,
     node: &Node,
 ) -> TableColumnPlan {
-    let sections = visible_children(tree, measure, viewport_width, node);
+    let mut sections = visible_children(tree, measure, viewport_width, node);
+    let caption = sections.iter().copied().find(|&id| is_caption(tree, id));
+    sections.retain(|&id| !is_caption(tree, id));
+    // A character grid has no room for it.
+    let caption = caption.filter(|_| !measure.is_character_grid());
     let section_rows: Vec<(NodeId, Vec<TableRowInfo>)> = sections
         .iter()
         .map(|&sec_id| {
@@ -3430,6 +3441,7 @@ fn table_column_plan(
         );
         return TableColumnPlan {
             section_rows,
+            caption,
             max_cols,
             col_gap,
             sec_pad_x,
@@ -3502,6 +3514,7 @@ fn table_column_plan(
 
     TableColumnPlan {
         section_rows,
+        caption,
         max_cols,
         col_gap,
         sec_pad_x,
@@ -3511,6 +3524,11 @@ fn table_column_plan(
         ceiling,
         automatic: None,
     }
+}
+
+fn is_caption(tree: &AppTree, id: NodeId) -> bool {
+    tree.get(id)
+        .is_some_and(|node| matches!(node.kind, NodeKind::TableCaption(_)))
 }
 
 fn leaves_width_to_the_table(tree: &AppTree, cell: NodeId) -> bool {
@@ -3917,6 +3935,7 @@ fn note_lone_cell(tree: &AppTree, measure: &dyn LeafMeasure, viewport_width: f32
         let children = |id: NodeId| tree.get(id).map_or(&[][..], |node| &node.children[..]);
         children(table)
             .iter()
+            .filter(|&&section| !is_caption(tree, section))
             .flat_map(|&section| children(section))
             .flat_map(|&row| children(row))
             .all(|&cell| leaves_width_to_the_table(tree, cell))
@@ -4284,6 +4303,25 @@ fn layout_table(
 
     for (_, origin, _) in children.iter_mut() {
         origin.x += pad_x;
+    }
+
+    if let Some(id) = plan.caption {
+        table_box::note_caption(tree, viewport_width, id, style);
+        let mut computed =
+            layout_subtree_forced_width(tree, measure, viewport_width, id, box_width, None);
+        let rtl = tree.direction(id) == mikui_runtime::Direction::Rtl;
+        let align = table_box::cell_align(tree, id);
+        align_controls(tree, viewport_width, id, &mut computed, align, rtl);
+        let own = &tree.get(id).expect("caption must exist").resolved;
+        let own = own.at_viewport(viewport_width);
+        let above = own
+            .margin_top
+            .map_or(CAPTION_MARGIN.top, |_| margin_top_px(&own));
+        cursor_y += pad_y + above;
+        let height = computed.size.height;
+        // First, as in the tree, though it is shown last.
+        children.insert(0, (id, Point::new(0.0, cursor_y), computed));
+        cursor_y += height + margin_bottom_px(&own) - pad_y;
     }
 
     let content_height = cursor_y - pad_y;

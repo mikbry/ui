@@ -1,5 +1,5 @@
-//! What a Table's cells have before any class, padding and text that does not
-//! wrap, and what their texts inherit. Nothing here applies to a character grid.
+//! What a Table's cells and caption have before any class, padding and text
+//! that does not wrap, and what their texts inherit. Nothing here applies to a character grid.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -12,7 +12,7 @@ use mikui_runtime::{
 };
 use mikui_style::element::{Foreground, Paint};
 use mikui_style::measured::shadcn_nova::table_cell::{
-    cell_padding, head_padding, HEAD_FONT_WEIGHT, HEAD_HEIGHT, HEAD_TEXT_COLOR,
+    cell_padding, head_padding, CAPTION_TEXT_COLOR, HEAD_FONT_WEIGHT, HEAD_HEIGHT, HEAD_TEXT_COLOR,
 };
 use mikui_style::measured::shadcn_nova::table_row::{
     row_border_width, Section, FOOTER_BORDER_WIDTH, FOOTER_FONT_WEIGHT,
@@ -134,13 +134,17 @@ impl TextFill {
     }
 }
 
-/// The measured head colour as a class names it.
-fn head_colour() -> Option<ColorRole> {
-    match HEAD_TEXT_COLOR {
+/// A measured text colour as a class names it.
+fn role(paint: Paint) -> Option<ColorRole> {
+    match paint {
         Paint::Themed {
             light: Color::Token(Token::Foreground),
             ..
         } => Some(ColorRole::Foreground),
+        Paint::Themed {
+            light: Color::Token(Token::MutedForeground),
+            ..
+        } => Some(ColorRole::MutedForeground),
         _ => None,
     }
 }
@@ -156,6 +160,16 @@ struct Pass {
     texts: HashMap<Key, TextFill>,
     /// The alignment a cell passes to its inline content.
     aligns: HashMap<Key, Align>,
+}
+
+impl Pass {
+    fn keep(&mut self, tree: &AppTree, root: NodeId, found: Found) {
+        self.unwrapped.extend(found.unwrapped);
+        self.texts.extend(found.texts);
+        if let Some(align) = found.align {
+            self.aligns.insert(key(tree, root), align);
+        }
+    }
 }
 
 thread_local! {
@@ -224,7 +238,7 @@ pub(crate) fn note_cell(
         } else {
             footer.then(|| Weight::from_value(FOOTER_FONT_WEIGHT))
         },
-        colour: column_head.then(head_colour).flatten(),
+        colour: column_head.then(|| role(HEAD_TEXT_COLOR)).flatten(),
     };
     let chain = above.map_or_else(Chain::default, |[row, section, table]| {
         [table, section, row]
@@ -234,11 +248,80 @@ pub(crate) fn note_cell(
                 chain.under(&node.resolved.at_viewport(viewport_width))
             })
     });
+    let found = walk(tree, viewport_width, cell, nowrap, chain, defaults);
+    let head = kind != TableCellKind::Data;
+    let edges = if head {
+        head_padding(found.checkbox)
+    } else {
+        cell_padding(found.checkbox)
+    };
+    let mut padding = CellPadding {
+        start: edges.left,
+        end: edges.right,
+        top: edges.top,
+        bottom: edges.bottom,
+    };
+    // A measurer whose own sheet pads cells names the inline side.
+    let sheet = measure.table_cell_padding();
+    if sheet > 0.0 {
+        (padding.start, padding.end) = (sheet, sheet);
+    }
+    PASS.with(|pass| {
+        let mut pass = pass.borrow_mut();
+        pass.cells.insert(key(tree, cell), padding);
+        pass.keep(tree, cell, found);
+    });
+}
+
+/// Walk a Table's caption, once in a pass. Of the table's classes its texts
+/// take the weight and `whitespace-*` only.
+pub(crate) fn note_caption(
+    tree: &AppTree,
+    viewport_width: f32,
+    caption: NodeId,
+    table: &ResolvedStyle,
+) {
+    if PASS.with(|pass| pass.borrow().aligns.contains_key(&key(tree, caption))) {
+        return;
+    }
+    let table = table.at_viewport(viewport_width);
+    let chain = Chain {
+        weight: Weight::of(&table),
+        // A browser centres a caption by itself.
+        align: Some(Align::Center),
+        coloured: false,
+    };
+    let defaults = Defaults {
+        weight: None,
+        colour: role(CAPTION_TEXT_COLOR),
+    };
+    let nowrap = table.whitespace_nowrap == Some(true);
+    let found = walk(tree, viewport_width, caption, nowrap, chain, defaults);
+    PASS.with(|pass| pass.borrow_mut().keep(tree, caption, found));
+}
+
+/// What [`walk`] finds in a cell or a caption.
+struct Found {
+    checkbox: bool,
+    unwrapped: Vec<Key>,
+    texts: Vec<(Key, TextFill)>,
+    align: Option<Align>,
+}
+
+/// Go through the cell or caption `root`. `chain` is what is above it.
+fn walk(
+    tree: &AppTree,
+    viewport_width: f32,
+    root: NodeId,
+    nowrap: bool,
+    chain: Chain,
+    defaults: Defaults,
+) -> Found {
     let mut checkbox = false;
     let mut unwrapped = Vec::new();
     let mut texts = Vec::new();
     let mut align = None;
-    let mut pending = vec![(cell, nowrap, Some(chain))];
+    let mut pending = vec![(root, nowrap, Some(chain))];
     while let Some((id, inherited, chain)) = pending.pop() {
         let Some(node) = tree.get(id) else {
             continue;
@@ -246,7 +329,7 @@ pub(crate) fn note_cell(
         let style = node.resolved.at_viewport(viewport_width);
         let nowrap = style.whitespace_nowrap.unwrap_or(inherited);
         let mut chain = chain.map(|chain| chain.under(&style));
-        if id == cell {
+        if id == root {
             align = chain.and_then(|chain| chain.align);
         }
         // A Card, a painted colour and an invalid Field colour their own text.
@@ -293,36 +376,17 @@ pub(crate) fn note_cell(
                     | NodeKind::Card(_)
                     | NodeKind::ScrollArea(_)
                     | NodeKind::TableCell(_)
+                    | NodeKind::TableCaption(_)
             )
         });
         pending.extend(node.children.iter().map(|&child| (child, nowrap, chain)));
     }
-    let head = kind != TableCellKind::Data;
-    let edges = if head {
-        head_padding(checkbox)
-    } else {
-        cell_padding(checkbox)
-    };
-    let mut padding = CellPadding {
-        start: edges.left,
-        end: edges.right,
-        top: edges.top,
-        bottom: edges.bottom,
-    };
-    // A measurer whose own sheet pads cells names the inline side.
-    let sheet = measure.table_cell_padding();
-    if sheet > 0.0 {
-        (padding.start, padding.end) = (sheet, sheet);
+    Found {
+        checkbox,
+        unwrapped,
+        texts,
+        align,
     }
-    PASS.with(|pass| {
-        let mut pass = pass.borrow_mut();
-        pass.cells.insert(key(tree, cell), padding);
-        pass.unwrapped.extend(unwrapped);
-        pass.texts.extend(texts);
-        if let Some(align) = align {
-            pass.aligns.insert(key(tree, cell), align);
-        }
-    });
 }
 
 /// The default padding of a cell that [`note_cell`] has seen.

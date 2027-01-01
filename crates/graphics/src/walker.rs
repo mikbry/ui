@@ -5706,7 +5706,10 @@ fn walk_node_dispatch(
         // containers with no chrome of their own (same as `View`) — the
         // table's only visual cue beyond its children is the per-row
         // border rule `render_table_row` paints.
-        NodeKind::Table(_) | NodeKind::TableSection(_) | NodeKind::TableCell(_) => render_view(
+        NodeKind::Table(_)
+        | NodeKind::TableSection(_)
+        | NodeKind::TableCell(_)
+        | NodeKind::TableCaption(_) => render_view(
             tree,
             node,
             ctx,

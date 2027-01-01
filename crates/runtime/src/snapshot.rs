@@ -145,6 +145,7 @@ pub enum KindSnapshot {
     Card,
     ScrollArea,
     Table,
+    TableCaption,
     TableSection {
         section_kind: crate::props::TableSectionKind,
     },
@@ -258,6 +259,7 @@ impl NodeSnapshot {
             crate::tree::NodeKind::Card(_) => KindSnapshot::Card,
             crate::tree::NodeKind::ScrollArea(_) => KindSnapshot::ScrollArea,
             crate::tree::NodeKind::Table(_) => KindSnapshot::Table,
+            crate::tree::NodeKind::TableCaption(_) => KindSnapshot::TableCaption,
             crate::tree::NodeKind::TableSection(s) => KindSnapshot::TableSection {
                 section_kind: s.kind,
             },

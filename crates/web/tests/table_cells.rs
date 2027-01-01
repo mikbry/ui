@@ -1166,3 +1166,34 @@ async fn a_cell_over_several_columns_has_a_colspan_that_follows_the_tree() {
     }
     wrapper.remove();
 }
+
+/// The DOM does not show a caption yet. Its empty element must not move the
+/// columns or the rows.
+#[wasm_bindgen_test]
+async fn a_caption_shows_nothing_and_leaves_the_columns_and_rows_alone() {
+    let core = CoreMikui::new().child(
+        Table::new()
+            .row(
+                TableRow::new()
+                    .cell(TableCell::text("a"))
+                    .cell(TableCell::text("b")),
+            )
+            .caption("Invoices"),
+    );
+    inject_default_css(&document());
+    let wrapper = render(core);
+    next_tick().await;
+
+    let find = |selector: &str| wrapper.query_selector(selector).expect("query_selector");
+    let table = find("table").expect("a table");
+    assert_eq!(col_count(&table), 2);
+    assert!(!wrapper
+        .text_content()
+        .unwrap_or_default()
+        .contains("Invoices"));
+    let caption = find("table > template").expect("a placeholder");
+    assert_eq!(caption.get_bounding_client_rect().height(), 0.0);
+    let cells = wrapper.query_selector_all("tbody td").expect("cells");
+    assert_eq!(cells.length(), 2);
+    wrapper.remove();
+}

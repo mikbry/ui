@@ -1043,6 +1043,9 @@ fn render_node(
             tables.push((id, el.clone()));
             el
         }
+        // The DOM does not show a Table's caption yet. The empty element keeps
+        // the table's children in step with the tree's.
+        NodeKind::TableCaption(_) => document.create_element("template")?,
         NodeKind::TableSection(s) => {
             // `TableSectionKind` is `#[non_exhaustive]` (cross-crate) — a
             // future section kind degrades to `tbody`, the least surprising

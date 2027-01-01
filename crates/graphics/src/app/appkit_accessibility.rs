@@ -1134,7 +1134,8 @@ fn native_nodes(
                     NodeKind::Table(_)
                     | NodeKind::TableSection(_)
                     | NodeKind::TableRow(_)
-                    | NodeKind::TableCell(_) => table_leaf,
+                    | NodeKind::TableCell(_)
+                    | NodeKind::TableCaption(_) => table_leaf,
                     _ => false,
                 };
                 // FrameSnapshot already intersects the leaf with the root and

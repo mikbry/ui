@@ -778,6 +778,10 @@ fn visit(
     if is_decorative_icon(node) {
         return false;
     }
+    // Accessibility does not show a Table's caption yet, nor what is in it.
+    if matches!(node.kind, NodeKind::TableCaption(_)) {
+        return false;
+    }
     let Some(mut semantics) =
         declared_access_semantics(tree, node, tree_access_semantics(tree, node))
     else {
@@ -2128,5 +2132,40 @@ mod tests {
         assert_eq!(node.role, AccessRole::Image);
         assert_eq!(node.name.as_deref(), Some("Saved"));
         assert_eq!(aria_attributes(node).role, Some("img"));
+    }
+
+    #[test]
+    fn a_tables_caption_and_what_is_in_it_are_left_out() {
+        let built = |caption: bool| {
+            let mut tree = AppTree::new();
+            let table = tree.push_table(tree.root(), "").unwrap();
+            let mut inside = Vec::new();
+            if caption {
+                let node = tree.push_table_caption(table, "").unwrap();
+                let text = tree.push_text(node, "Invoices", TextVariant::Body, "");
+                let button = tree.push_button(node, "All", ButtonVariant::Ghost, "", None);
+                inside = vec![node, text.unwrap(), button.unwrap()];
+            }
+            let body = tree
+                .push_table_section(table, mikui_runtime::TableSectionKind::Body, "")
+                .unwrap();
+            let row = tree.push_table_row(body, "").unwrap();
+            let cell = tree
+                .push_table_cell(row, mikui_runtime::TableCellKind::Data, "")
+                .unwrap();
+            tree.push_text(cell, "a", TextVariant::Body, "").unwrap();
+            let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+            let access = compute_accessibility_tree(&tree, &layout);
+            for &id in &inside {
+                assert!(layout.get(id).is_some(), "it is laid out and drawn");
+                assert!(access.get(id).is_none());
+            }
+            let nodes: Vec<_> = access
+                .targets()
+                .map(|(_, node)| (node.role, node.name.clone(), node.focus_order))
+                .collect();
+            nodes
+        };
+        assert_eq!(built(true), built(false));
     }
 }

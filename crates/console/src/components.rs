@@ -2749,6 +2749,8 @@ fn walk_children(
             // earlier cut dropped it on the floor, so a `Table` under a
             // faded ancestor rendered at full brightness while every
             // sibling around it dimmed.
+            // The console does not show a Table's caption yet.
+            NodeKind::TableCaption(_) => {}
             NodeKind::Table(_) => {
                 push_table_lines(tree, *child_id, node, layout, stats.term_width, opacity);
             }

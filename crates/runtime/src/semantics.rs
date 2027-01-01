@@ -451,6 +451,8 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             role: AccessRole::Table,
             ..Default::default()
         },
+        // Accessibility does not show a Table's caption as one yet.
+        NodeKind::TableCaption(_) => AccessSemantics::default(),
         NodeKind::TableSection(_) => AccessSemantics {
             role: AccessRole::RowGroup,
             ..Default::default()
