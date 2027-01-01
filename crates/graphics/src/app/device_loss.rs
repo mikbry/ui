@@ -12,10 +12,10 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use super::WgpuApp;
-#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+#[cfg(owner_shell)]
 use crate::render::RenderOutcome;
 use crate::render::{report, LostHandler, SurfaceRenderer};
-#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+#[cfg(owner_shell)]
 use mikui_core::error::MikuiError;
 
 /// Cells, because a host notes the state of its renderer while it presents.
@@ -85,14 +85,14 @@ impl WgpuApp {
 
     /// Take over the state of a host's renderer. `visible` says whether the
     /// window can be drawn.
-    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[cfg(owner_shell)]
     pub(crate) fn note_renderer<W>(&self, renderer: &SurfaceRenderer<'_, W>, visible: bool) {
         let wake = renderer.redraw_at().filter(|_| visible);
         self.device_loss.note(renderer.device().is_none(), wake);
     }
 
     /// Draw the scene with a host's renderer, in the app's fonts and colours.
-    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[cfg(owner_shell)]
     pub(crate) fn render_with<W>(
         &self,
         renderer: &mut SurfaceRenderer<'_, W>,
@@ -145,7 +145,7 @@ mod tests {
 
     /// The owned loop arms what `owner_tick` returns after the frame's
     /// outcome was recorded.
-    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[cfg(owner_shell)]
     #[test]
     fn an_owned_window_keeps_the_time_of_its_next_attempt() {
         let app = Rc::new(RefCell::new(app()));

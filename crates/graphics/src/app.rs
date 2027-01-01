@@ -1767,7 +1767,7 @@ impl WgpuApp {
 
     /// Record the owned host's system appearance. Only [`ThemeMode::System`]
     /// follows it; an explicit Light or Dark choice stays pinned.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", uikit_shell, all(test, native_shell)))]
     pub fn set_host_system_dark(&mut self, dark: bool) {
         if self.host_system_dark.replace(dark) != Some(dark) && self.theme_mode == ThemeMode::System
         {
@@ -3413,7 +3413,7 @@ impl WgpuApp {
     /// screen. Retained Toast coverage follows the presented frame, and a
     /// skipped frame keeps the previous coverage. The owned loop has no winit
     /// redraw handler to do this.
-    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[cfg(any(owner_shell, all(test, native_shell)))]
     pub(crate) fn present_owner_frame(
         app: &Rc<RefCell<Self>>,
         present: impl FnOnce(&Self) -> bool,
@@ -9916,7 +9916,9 @@ impl WgpuApp {
             self.note_finger(touch);
         }
         if self.route_toast(&event) || self.route_resizable(&event) {
-            self.forget_ended_finger(&event);
+            if let WindowEvent::Touch(touch) = &event {
+                self.forget_ended_finger(touch);
+            }
             return;
         }
         if self.route_touch(&event) || self.route_menubar_event(&event) {
@@ -10439,7 +10441,7 @@ impl WgpuApp {
     /// One idle turn for a host that owns the loop: advance the retained
     /// timers the winit waiting tick advances. Returns whether a frame is
     /// due now and the next deadline still to arm.
-    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[cfg(any(owner_shell, all(test, native_shell)))]
     pub(crate) fn owner_tick(&mut self) -> (bool, Option<std::time::Instant>) {
         self.bind_interaction();
         let now = self.clock.now();

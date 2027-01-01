@@ -326,7 +326,7 @@ real multithreaded runtime exists.
 * **Console**: Terminal UIs with crossterm ✅
 * **Web**: via WebAssembly ✅
 * **Native WGPU**: HUD-style 2D scene pipeline + `winit` `ApplicationHandler` shell shipped in `mikui-graphics`. Bitmap-text fallback is the current default; richer text rendering is on the roadmap, tracked in project issues.
-* **Mobile**: iOS, iPadOS, Android 🚧 (planned)
+* **Mobile**: iOS, iPadOS, Android 🚧 (in progress: [an application opens in the iPhone Simulator](/docs/ios.md))
 
 ### Language Support
 * **Rust**: Native support with full ergonomic API ✅

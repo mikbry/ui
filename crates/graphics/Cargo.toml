@@ -60,6 +60,8 @@ winit = ["dep:objc2-quartz-core", "dep:winit", "dep:pollster", "dep:wayland-clie
 # Owned macOS AppKit host (#605): `WgpuApp`, `Mikui` and the retained entry
 # point without winit or the window-side objc2 crates. Inert off macOS.
 appkit-host = ["dep:mikui-a11y"]
+# Owned UIKit window (#1478), without winit. Inert off iOS.
+uikit-host = ["dep:pollster"]
 default = ["slug", "winit"]
 # Explicit guarded integration seam; does not enable a renderer or provider.
 opentype-shaping = ["mikui-text/opentype-shaping"]

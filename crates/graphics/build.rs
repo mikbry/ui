@@ -4,13 +4,25 @@ use std::{env, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     // `native_shell`: the retained `WgpuApp`/`Mikui` shell exists on this
-    // target, owned either by winit or by the macOS AppKit host (#605).
+    // target, owned by winit, the macOS AppKit host (#605) or the iOS window.
     println!("cargo:rustc-check-cfg=cfg(native_shell)");
     let wasm = env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32");
     let macos = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos");
     let winit = env::var_os("CARGO_FEATURE_WINIT").is_some();
     let appkit = env::var_os("CARGO_FEATURE_APPKIT_HOST").is_some() && macos;
-    if !wasm && (winit || appkit) {
+    // `uikit_shell`: the application's own UIKit window. `owner_shell`: a window
+    // whose loop is ours, AppKit's or UIKit's.
+    println!("cargo:rustc-check-cfg=cfg(uikit_shell)");
+    println!("cargo:rustc-check-cfg=cfg(owner_shell)");
+    let ios = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios");
+    let uikit = env::var_os("CARGO_FEATURE_UIKIT_HOST").is_some() && ios;
+    if uikit {
+        println!("cargo:rustc-cfg=uikit_shell");
+    }
+    if appkit || uikit {
+        println!("cargo:rustc-cfg=owner_shell");
+    }
+    if !wasm && (winit || appkit || uikit) {
         println!("cargo:rustc-cfg=native_shell");
     }
     // `winit_shell`: the winit crate is linked. It is a non-wasm dependency,
