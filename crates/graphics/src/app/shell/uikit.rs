@@ -66,7 +66,11 @@ impl<W: UiWindow, P: Painter<W>> UIKitHost<W, P> {
         let (size, scale) = window.surface();
         {
             let mut app = self.app.borrow_mut();
-            app.surface_occluded = false;
+            if std::mem::take(&mut app.surface_occluded) {
+                // The screen can still have the frame from before the window
+                // left, so this one is tried until it is drawn.
+                app.skipped_frames.changed();
+            }
             app.set_host_system_dark(window.prefers_dark());
             if app.last_surface_size != Some((size[0], size[1], scale)) {
                 app.set_surface_size(size[0], size[1], scale as f32);
@@ -253,13 +257,19 @@ mod system {
         application: Application,
         host: Option<Rc<dyn PlatformHost>>,
     ) -> Result<(), MikuiError> {
-        let system = UIKitApplication::launch();
-        let wake = system.wake_handle();
-        let platform = UIKitPlatform::new(
-            move || wake.wake(),
-            Box::new(move |turn| system.run(turn)),
-            end,
-        );
+        // The launch is once in a process and on the main thread only, which
+        // a run without a window does not need.
+        let platform = if std::env::var_os("HEADLESS").is_some() {
+            UIKitPlatform::new(|| {}, Box::new(|_| {}), end)
+        } else {
+            let system = UIKitApplication::launch();
+            let wake = system.wake_handle();
+            UIKitPlatform::new(
+                move || wake.wake(),
+                Box::new(move |turn| system.run(turn)),
+                end,
+            )
+        };
         run_with::<UIKitWindow, Surface>(application, host, platform)
     }
 }

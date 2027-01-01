@@ -25,10 +25,11 @@ fn main() {
     if !wasm && (winit || appkit || uikit) {
         println!("cargo:rustc-cfg=native_shell");
     }
-    // `winit_shell`: the winit crate is linked. It is a non-wasm dependency,
-    // so the `winit` feature alone must not select its types on wasm32.
+    // `winit_shell`: the window is winit's. It is a non-wasm dependency, so the
+    // `winit` feature alone must not select its types on wasm32, and with the
+    // UIKit window nothing would use them.
     println!("cargo:rustc-check-cfg=cfg(winit_shell)");
-    if !wasm && winit {
+    if !wasm && winit && !uikit {
         println!("cargo:rustc-cfg=winit_shell");
     }
     if env::var_os("CARGO_FEATURE_LINUX_ACCESSIBILITY").is_none()

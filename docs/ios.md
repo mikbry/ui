@@ -34,6 +34,8 @@ script uses the one that is booted, and fails when none is.
   for an error that is found before, and with `HEADLESS` set. A later error is
   written to the standard error and ends the process.
 - An application has one window.
+- Only `mikui::run` and `Application::run` open it. `Mikui::run`, and with it
+  `run!(…, wgpu)`, returns an error on iOS, where it used winit before.
 - A finger taps and scrolls. The keyboard, the safe areas, accessibility and
   the system's clipboard are still missing. Content lies under the status bar,
   and a control there cannot be tapped.

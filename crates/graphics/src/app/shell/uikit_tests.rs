@@ -215,6 +215,24 @@ fn a_frame_that_was_skipped_is_tried_again() {
     assert_eq!(ui.settle(REST).0.len(), 0);
 }
 
+/// The screen can still show the frame from before the application left.
+#[test]
+fn a_frame_skipped_on_the_return_to_the_foreground_is_tried_again() {
+    let ui = Loop::start(hello());
+    ui.settle(REST);
+    ui.window.foreground.set(false);
+    ui.change();
+    ui.settle(REST);
+
+    OUTCOME.set(RenderOutcome::Skipped);
+    ui.window.foreground.set(true);
+    ui.change();
+    assert!(!FRAMES.take().is_empty());
+    OUTCOME.set(RenderOutcome::Drawn);
+    assert!(!ui.settle(Duration::from_millis(300)).0.is_empty());
+    assert_eq!(ui.settle(REST).0.len(), 0);
+}
+
 #[test]
 fn a_state_that_changes_draws_a_frame() {
     let kept = Rc::new(RefCell::new(None));
