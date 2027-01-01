@@ -47,7 +47,7 @@ export const LEGS = [
   leg('crates', 'mikui-console', '-p mikui-console --all-features'),
   leg('crates', 'mikui-color', '-p mikui-color --all-features'),
   leg('crates', 'mikui-vector', '-p mikui-vector --all-features'),
-  leg('graphics', 'mikui-vector2d-wgpu', '-p mikui-vector2d-wgpu --all-features'),
+  leg('graphics', 'mikui-wgpu', '-p mikui-wgpu --all-features'),
   // mikui-graphics: compile-only `--all-features` (gpu-tests can't run here).
   // On Linux, `ci.yml` installs the AT-SPI headers before the `graphics` group
   // and runs the display and accessibility tests after it.

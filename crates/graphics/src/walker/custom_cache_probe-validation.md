@@ -71,7 +71,7 @@ is also retained in the adjacent tracked results file without filesystem paths.
 | 0 | `cargo test --locked -p mikui-web --all-features` |
 | 0 | `cargo test --locked -p mikui-console --all-features` |
 | 0 | `cargo test --locked -p mikui-vector2d --all-features` |
-| 0 | `cargo test --locked -p mikui-vector2d-wgpu --all-features` |
+| 0 | `cargo test --locked -p mikui-wgpu --all-features` |
 | 0 | `cargo test --locked -p mikui-graphics --all-features --no-run` |
 | 0 | `cargo test --locked -p mikui --no-default-features` |
 | 0 | `cargo test --locked -p mikui --no-default-features --features web` |

@@ -132,7 +132,7 @@ wasm-bindgen-futures = { workspace = true }
 
 # Opt-in WebGPU canvas path (#277) — only pulled in by the `webgpu` feature.
 # `mikui-graphics`'s own default (`slug`, the real-font/vector-glyph lane) stays
-# on here too (#374): `mikui-vector2d-wgpu` has no platform-specific
+# on here too (#374): `mikui-wgpu` has no platform-specific
 # dependencies, and `crate::canvas` wires a `CompositeTextSystem` + a
 # registered SFNT face through `EmbeddedRenderer::set_slug_font` the same
 # way the native `WgpuApp`/`host-embed-wgpu` do — see

@@ -1,4 +1,4 @@
-# mikui-vector2d-wgpu
+# mikui-wgpu
 
 Draws the Slug glyph data of `mikui-vector` with wgpu. The host owns the surface and the frame.
 

@@ -112,23 +112,23 @@ const COPIES: &[Copy] = &[
         function: Some("linear_to_srgb"),
         shape: Shape::LinearToSrgb,
     },
-    // `mikui-vector2d-wgpu`'s shaders, read by path so the GPU test below
+    // `mikui-wgpu`'s shaders, read by path so the GPU test below
     // can compile them without that crate's `slug` feature.
     Copy {
-        file: "crates/vector2d-wgpu/src/slug.wgsl",
-        source: include_str!("../../../vector2d-wgpu/src/slug.wgsl"),
+        file: "crates/wgpu/src/slug.wgsl",
+        source: include_str!("../../../wgpu/src/slug.wgsl"),
         function: Some("srgb_to_linear"),
         shape: Shape::SlugSrgbToLinear,
     },
     Copy {
-        file: "crates/vector2d-wgpu/src/slug.wgsl",
-        source: include_str!("../../../vector2d-wgpu/src/slug.wgsl"),
+        file: "crates/wgpu/src/slug.wgsl",
+        source: include_str!("../../../wgpu/src/slug.wgsl"),
         function: Some("linear_to_srgb"),
         shape: Shape::LinearToSrgb,
     },
     Copy {
-        file: "crates/vector2d-wgpu/src/quadratic_stroke.wgsl",
-        source: include_str!("../../../vector2d-wgpu/src/quadratic_stroke.wgsl"),
+        file: "crates/wgpu/src/quadratic_stroke.wgsl",
+        source: include_str!("../../../wgpu/src/quadratic_stroke.wgsl"),
         function: None,
         shape: Shape::StrokeInlineEncode,
     },

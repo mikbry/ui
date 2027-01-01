@@ -10,7 +10,7 @@ export const PUBLISHED = [
   'mikui-svg',
   'mikui-core',
   'mikui-layout',
-  'mikui-vector2d-wgpu',
+  'mikui-wgpu',
   'mikui-a11y',
   'mikui-console',
   'mikui-graphics',
