@@ -1,11 +1,9 @@
 //! One clock per scene for the retained animations, driven by the existing winit
 //! deadline or host frame. Updating the retained transforms avoids relayout or a
 //! tree mutation per frame.
-use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 
-use mikui_core::components::Spinner;
-use mikui_runtime::animation::{advance, reduced_motion};
+use mikui_runtime::animation::reduced_motion;
 
 use crate::components::spinner::swept_radii;
 use crate::fade::Fade;
@@ -287,7 +285,11 @@ impl Animations {
         let start = *self.anchor.get_or_insert(now);
         let elapsed = now.saturating_duration_since(start);
         self.still = reduced_motion();
-        let (turn, still) = advance(elapsed, &Spinner::animation());
+        let rotation = if self.still {
+            0.0
+        } else {
+            crate::components::spinner::rotation(elapsed)
+        };
         let mut running = false;
         for &(slot, motion) in &self.slots {
             let Some(Primitive::PushTransform(transform)) = scene.primitives.get_mut(slot) else {
@@ -295,8 +297,8 @@ impl Animations {
             };
             match motion {
                 Motion::Ring(_) => {
-                    transform.rotation = turn * TAU;
-                    running |= !still;
+                    transform.rotation = rotation;
+                    running |= !self.still;
                 }
                 Motion::Fade {
                     fade, animation, ..
@@ -320,10 +322,37 @@ impl Animations {
 mod tests {
     use super::*;
     use crate::{WgpuApp, WgpuRendererRegistry, WgpuTheme};
+    use mikui_core::components::Spinner;
     use mikui_core::components::{Mikui, View};
+    use std::f32::consts::TAU;
 
     fn indices(animations: &Animations) -> Vec<usize> {
         animations.slots.iter().map(|&(slot, _)| slot).collect()
+    }
+
+    #[test]
+    fn spinner_turns_by_the_measured_angle() {
+        use mikui_style::measured::shadcn_nova::spinner::ROOT_ANGLE;
+
+        let core = Mikui::new().child(Spinner::new());
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(64, 64, 1.0);
+        assert!(app.update_frame());
+        let anchor = app.animations.anchor.unwrap();
+        let turn = ROOT_ANGLE.duration;
+        // Also after many hours.
+        for passed in [Duration::ZERO, turn * 36_000] {
+            for eighths in [1, 4, 7, 8] {
+                let at = anchor + passed + turn * eighths / 8;
+                app.animations.tick(&mut app.scene, at);
+                let slot = app.animations.slots[0].0;
+                let Primitive::PushTransform(t) = app.scene.primitives[slot] else {
+                    panic!()
+                };
+                let expected = TAU * (eighths % 8) as f32 / 8.0;
+                assert!((t.rotation - expected).abs() < 0.001, "{eighths}: {t:?}");
+            }
+        }
     }
 
     #[test]
@@ -810,7 +839,7 @@ mod tests {
                 let Primitive::PushTransform(t) = app.scene.primitives[slot] else {
                     panic!()
                 };
-                assert_eq!(t.rotation, turn * TAU);
+                assert!((t.rotation - turn * TAU).abs() < 0.001);
             }
             assert!(!core.borrow().tree().is_dirty());
         }
@@ -1145,7 +1174,7 @@ mod tests {
                 .scene
                 .primitives
                 .iter()
-                .any(|p| matches!(p, Primitive::PushTransform(t) if t.rotation == 0.5 * TAU)));
+                .any(|p| matches!(p, Primitive::PushTransform(t) if (t.rotation - 0.5 * TAU).abs() < 0.001)));
         }
     }
 }

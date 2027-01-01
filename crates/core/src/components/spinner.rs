@@ -1,6 +1,5 @@
-use std::time::Duration;
-
 use mikui_runtime::{AccessRole, Animation, AppTree, ClassParseError, NodeId};
+use mikui_style::measured::shadcn_nova::spinner::{root_height, Place, ROOT_ANGLE};
 use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry};
@@ -30,7 +29,8 @@ impl Default for Spinner {
 
 impl Spinner {
     pub const TYPE_NAME: &'static str = "spinner";
-    pub const SIZE: f32 = 16.0;
+    /// The side of a Spinner on its own.
+    pub const SIZE: f32 = root_height(Place::Alone);
     pub const DEFAULT_LABEL: &'static str = "Loading";
 
     #[cfg_attr(debug_assertions, track_caller)]
@@ -55,9 +55,9 @@ impl Spinner {
         self
     }
 
-    /// One clockwise revolution, matching the pinned animate-spin utility.
+    /// One clockwise revolution, as long as the measured one.
     pub fn animation() -> Animation {
-        Animation::new(Duration::from_secs(1)).repeat()
+        Animation::new(ROOT_ANGLE.duration).repeat()
     }
 }
 

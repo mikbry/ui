@@ -430,10 +430,17 @@ impl WgpuRendererRegistry {
     pub fn set_animation_time(&mut self, seconds: Option<f32>) {
         self.animation_seconds = seconds.filter(|s| s.is_finite());
         #[cfg(target_arch = "wasm32")]
-        // One turn a second.
-        self.set_spinner_rotation(
-            self.animation_seconds.unwrap_or_default().fract() * std::f32::consts::TAU,
-        );
+        {
+            // Only the phase matters, which keeps a long-running clock in range.
+            let period = mikui_core::components::Spinner::animation().duration;
+            let phase = self
+                .animation_seconds
+                .unwrap_or_default()
+                .rem_euclid(period.as_secs_f32());
+            self.set_spinner_rotation(crate::components::spinner::rotation(
+                std::time::Duration::from_secs_f32(phase),
+            ));
+        }
     }
 
     /// Browser hosts drive animation from their own frame clock. Native

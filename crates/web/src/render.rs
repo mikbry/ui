@@ -3014,9 +3014,10 @@ fn render_badge(
             }
         }
         let icon = mikui_style::badge::badge().icon;
-        add_button_adornment(document, &el, &details, Start, icon)?;
+        let spinner = icon as f32;
+        add_button_adornment(document, &el, &details, Start, icon, spinner)?;
         el.append_child(&document.create_text_node(label))?;
-        add_button_adornment(document, &el, &details, End, icon)?;
+        add_button_adornment(document, &el, &details, End, icon, spinner)?;
         return Ok(el);
     }
 
@@ -3121,7 +3122,6 @@ fn render_spinner(node: &mikui_runtime::Node, document: &Document) -> Result<Ele
 }
 
 fn spinner_element(document: &Document, class: &str, size: f32) -> Result<Element, JsValue> {
-    use mikui_core::components::Spinner;
     const SVG: &str = "http://www.w3.org/2000/svg";
     let icon = document.create_element_ns(Some(SVG), "svg")?;
     icon.set_attribute("class", format!("mikui-spinner {class}").trim_end())?;
@@ -3136,13 +3136,6 @@ fn spinner_element(document: &Document, class: &str, size: f32) -> Result<Elemen
     arc.set_attribute("stroke", "currentColor")?;
     arc.set_attribute("stroke-width", "2")?;
     arc.set_attribute("stroke-linecap", "round")?;
-    arc.set_attribute(
-        "style",
-        &format!(
-            "animation-duration: {}ms",
-            Spinner::animation().duration.as_millis()
-        ),
-    )?;
     icon.append_child(&arc)?;
     Ok(icon)
 }
@@ -6478,6 +6471,7 @@ fn paint_button_content(
     }
     // Adornments select a sized recipe even without an explicit size.
     let icon_size = metrics.map_or(0, |metrics| metrics.icon);
+    let spinner = button_spinner(explicit_size, icon_size);
     if details.has_start() {
         add_button_adornment(
             document,
@@ -6485,6 +6479,7 @@ fn paint_button_content(
             details,
             mikui_runtime::ButtonIconPosition::Start,
             icon_size,
+            spinner,
         )?;
     }
     if !b.label.is_empty() {
@@ -6504,6 +6499,7 @@ fn paint_button_content(
             details,
             mikui_runtime::ButtonIconPosition::End,
             icon_size,
+            spinner,
         )?;
     }
     Ok(())
@@ -6531,6 +6527,7 @@ fn apply_inline_button_style(
         return Ok(());
     }
     for (name, value) in [
+        ("spinner-size", metrics.icon as f32),
         ("height", metrics.height as f32),
         ("font-size", metrics.font_size),
         ("gap", metrics.gap as f32),
@@ -6614,12 +6611,19 @@ fn apply_inline_button_style(
     Ok(())
 }
 
+/// The stylesheet sizes the Spinner of a measured size; these are its
+/// attributes. An unmeasured one keeps the icon's size.
+fn button_spinner(size: Option<&str>, icon: u32) -> f32 {
+    mikui_style::button::spinner_size(size).map_or(icon as f32, |(width, _)| width)
+}
+
 fn add_button_adornment(
     document: &Document,
     element: &Element,
     details: &mikui_runtime::ButtonDetails,
     position: mikui_runtime::ButtonIconPosition,
     size: u32,
+    spinner: f32,
 ) -> Result<(), JsValue> {
     use mikui_runtime::ButtonIconPosition::{End, Start};
     let (placement, glyph) = match position {
@@ -6627,7 +6631,7 @@ fn add_button_adornment(
         End => ("inline-end", &details.trailing_icon),
     };
     let adornment = if details.loading == Some(position) {
-        spinner_element(document, "", size as f32)?
+        spinner_element(document, "", spinner)?
     } else if let Some(glyph) = glyph {
         icon::build_svg(document, size, glyph.document())?
     } else {

@@ -170,6 +170,24 @@ pub fn sized(size: Option<&str>, adorned: bool, link: bool) -> Option<ButtonMetr
     (size.is_some() || adorned).then(|| button(size.unwrap_or("default"), link))
 }
 
+/// The width and height of a loading Button's Spinner, which an icon's size
+/// does not set. `None` for `inline`, which is not measured.
+pub fn spinner_size(size: Option<&str>) -> Option<(f32, f32)> {
+    use crate::measured::shadcn_nova::spinner::{root_height, root_width, Place};
+    let place = match size.unwrap_or("default") {
+        "inline" => return None,
+        "xs" => Place::Xs,
+        "sm" => Place::Sm,
+        "lg" => Place::Lg,
+        "icon-xs" => Place::IconXs,
+        "icon-sm" => Place::IconSm,
+        "icon" => Place::Icon,
+        "icon-lg" => Place::IconLg,
+        _ => Place::Default,
+    };
+    Some((root_width(place)?, root_height(place)))
+}
+
 /// The line a link button shows where [`ButtonColors::underline_on_hover`]
 /// is set: the reference's `underline-offset-4`.
 pub const LINK_UNDERLINE: crate::element::Underline =

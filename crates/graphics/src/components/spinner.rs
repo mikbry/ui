@@ -1,7 +1,9 @@
 use std::f32::consts::TAU;
+use std::time::Duration;
 
 use mikui_core::{components::Spinner, error::MikuiError};
 use mikui_runtime::Node;
+use mikui_style::measured::shadcn_nova::spinner::ROOT_ANGLE;
 
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
 use crate::types::{Color, NodeTransform, Point, Rect, Scene, Size};
@@ -28,6 +30,11 @@ impl WgpuRenderable for SpinnerRenderer {
         paint(ctx, rect, color);
         Ok(WgpuRenderOutcome::ChildrenHandled)
     }
+}
+
+/// The measured turn at `elapsed`, in radians.
+pub(crate) fn rotation(elapsed: Duration) -> f32 {
+    ROOT_ANGLE.value_at(elapsed, 0.0).to_radians()
 }
 
 pub(crate) fn paint(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, color: Color) {
