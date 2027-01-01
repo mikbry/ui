@@ -27,9 +27,10 @@ export const INK_LEAST = 4;
 const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
 
 /** The box grown by `by` CSS pixels, in pixels of the image; null where it leaves the image. */
-function pixelsOf(image, box, scale, [x, y]) {
-  const left = Math.floor((box.x - x) * scale), top = Math.floor((box.y - y) * scale);
-  const right = Math.ceil((box.x + box.width + x) * scale), bottom = Math.ceil((box.y + box.height + y) * scale);
+function pixelsOf(image, box, scale, [x, y], rows) {
+  const left = Math.floor((box.x - x) * scale), right = Math.ceil((box.x + box.width + x) * scale);
+  let [top, bottom] = [Math.floor((box.y - y) * scale), Math.ceil((box.y + box.height + y) * scale)];
+  if (rows) [top, bottom] = [Math.max(top, rows.within[0], rows.own?.[0] ?? -Infinity), Math.min(bottom, rows.within[1], rows.own?.[1] ?? Infinity)];
   if (left < 0 || top < 0 || right > image.width || bottom > image.height) return null;
   const out = [];
   for (let y = top; y < bottom; y++) {
@@ -39,6 +40,29 @@ function pixelsOf(image, box, scale, [x, y]) {
     }
   }
   return Object.assign(out, { width: right - left });
+}
+
+/** The box that a text of `height` is measured in, placed in the image. */
+const boxOf = (origin, item, height) => ({ x: origin.x + item.x, y: origin.y + item.y + (item.height - height) / 2, width: item.width, height });
+
+/**
+ * For two texts that stand on a surface `{ y, height }`, the inside of its
+ * borders: null where neither window leaves it. Else, for each, the rows to
+ * measure: the reference's, cut to its surface, and as many from the top of the
+ * other surface. A page beyond a surface can have the colour of its text.
+ */
+export function inkRows(scale, origins, items, height, surfaces) {
+  const sides = surfaces.map((surface, i) => {
+    const top = (origins[i].y + surface.y) * scale, box = boxOf(origins[i], items[i], height);
+    // Rows that lie wholly on the surface.
+    const within = [Math.ceil(top - 0.01), Math.floor(top + surface.height * scale + 0.01)];
+    return { within, window: [Math.floor((box.y - EDGE[1]) * scale), Math.ceil((box.y + height + EDGE[1]) * scale)] };
+  });
+  if (sides.every(({ within, window }) => window[0] >= within[0] && window[1] <= within[1])) return null;
+  const [{ within: [first], window }] = sides;
+  const room = Math.min(...sides.map(({ within }) => within[1] - within[0]));
+  const from = Math.max(0, window[0] - first), to = Math.min(room, window[1] - first);
+  return sides.map(({ within }) => ({ within, own: [within[0] + from, within[0] + to] }));
 }
 
 /** The colour that most of the pixels have, and its share of them. */
@@ -58,13 +82,15 @@ export function groundOf(pixels) {
  * has `scale` pixels per CSS pixel, and `item` is placed from its `origin`.
  * `stated` is the surface that a page names behind the text. The box is `height`
  * high about the middle of the item: two panes state line boxes of other heights,
- * and both texts of a pair are measured in the higher.
+ * and both texts of a pair are measured in the higher. `rows` is what `inkRows`
+ * gives for this one.
  */
-export function inkOf(image, scale, origin, item, stated, height = item.height) {
+export function inkOf(image, scale, origin, item, stated, height = item.height, rows = null) {
   if (item.clipped || item.capped) return { reason: 'the text is clipped' };
   if (stated === null) return { reason: 'the surface behind the text is not known' };
-  const box = { x: origin.x + item.x, y: origin.y + item.y + (item.height - height) / 2, width: item.width, height };
-  const around = pixelsOf(image, box, scale, AROUND), pixels = pixelsOf(image, box, scale, EDGE);
+  const box = boxOf(origin, item, height);
+  const around = pixelsOf(image, box, scale, AROUND, rows && { within: rows.within });
+  const pixels = pixelsOf(image, box, scale, EDGE, rows);
   if (!around || !pixels) return { reason: 'the text reaches the edge of the picture' };
   const { colour: ground, share } = groundOf(around);
   if (share < GROUND_SHARE) return { reason: 'a picture or no one colour is behind the text' };

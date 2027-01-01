@@ -11,7 +11,10 @@
 // view is what is checked, with the shapes that cover its box. "pointers" says
 // which of the two the pointer rests on, "points" where pixels are compared
 // (fractions of the box, then pixels from there; "at" of a point with "when") and "under" which other part's
-// fill lies behind the node where the axes say so.
+// fill lies behind the node where the axes say so. A part with "when" (axis
+// values) is of those instances only. "unhovered" names by axis values, or a
+// list of them, the instances the canvas does not hover, and "unpressed" those
+// it does not hold pressed.
 //
 // Compared: what the painter was given, with the measured values; a few pixels,
 // with the reference's page in the same state; and, for "content", the painted
@@ -21,7 +24,7 @@ import { CANVAS_API, CANVAS_BACKDROP, CANVAS_STILL, trackMessagePaint } from '..
 import { evaluate, withPage } from '../measure-input-text.mjs';
 import { adapterKind } from '../viewer-results.mjs';
 import { PLACE, contentOf, targets } from './content.mjs';
-import { blockDrag, cellValues, drive, expand, fill, layers, lost } from './measure.mjs';
+import { blockDrag, cellValues, drive, expand, fill, layers, lost, matches } from './measure.mjs';
 import { parse } from './style.mjs';
 
 export { parse };
@@ -521,14 +524,14 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
       pressed: state === 'pressed',
     }));
     const through = await driveCanvas(cdp, states, instances, report, (instance, what) =>
-      differ(Object.keys(spec.parts)[0], `${instance.key(page.states[0])} ${mode.name}`, 'instance', 'driven', what), pointers);
+      differ(instance.ids[0], `${instance.key(page.states[0])} ${mode.name}`, 'instance', 'driven', what), pointers);
     await through(async (state, pass, instance, node, origin) => {
       if (!instance.opens) tally.plain++;
       const key = instance.key(state);
       const at = (part, property, expected, found) =>
         differ(part, `${key} ${mode.name}`, property, expected, found);
-      const root = Object.keys(spec.parts)[0];
-      const cells = Object.fromEntries(Object.keys(spec.parts).map(id => [id, instance.cell(id, state)]));
+      const [root] = instance.ids;
+      const cells = Object.fromEntries(instance.ids.map(id => [id, instance.cell(id, state)]));
       if (Object.values(cells).some(cell => !cell)) return at(root, 'cell', 'one', 'none');
       let backdrop = reference.backdrop;
       if (instance.under) {
@@ -576,7 +579,7 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
         tally.largest[name] = Math.max(tally.largest[name] ?? 0, difference);
         const css = rounds && name === 'the border' && fadedBorder(cells[root].style, colors, backdrop);
         if (css && apart(css, color) <= 2 && apart(css, found[name]) <= PIXEL) continue;
-        if (difference > PIXEL && !(rounds && mode.linear && steps(color, found[name]) <= 0.5)) at(Object.keys(spec.parts)[0], `pixel ${name}`, bytes(color), bytes(found[name]));
+        if (difference > PIXEL && !(rounds && mode.linear && steps(color, found[name]) <= 0.5)) at(root, `pixel ${name}`, bytes(color), bytes(found[name]));
       }
     });
   }, { coldStart: true });
@@ -588,9 +591,11 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report, 
   const pointers = spec.verify.pointers ?? [{}];
   const passes = state => /hover|pressed/.test(state) ? pointers.length : 1;
   const skipped = values => Object.entries(spec.verify.skip ?? {}).some(([axis, value]) => values[axis] === value);
-  // A disabled node is not hovered on the canvas, where a page's still is.
-  const unhovered = values => spec.verify.unhovered !== undefined && values.state.includes('hover')
-    && Object.entries(spec.verify.unhovered).every(([name, value]) => values[name] === value);
+  // What the canvas does not hover, or hold pressed, where a page's still is:
+  // axis values, or a list of them.
+  const named = (when, values) => [when ?? []].flat().some(entry => matches(entry, values));
+  const unhovered = values => (values.state.includes('hover') && named(spec.verify.unhovered, values))
+    || (values.state === 'pressed' && named(spec.verify.unpressed, values));
   const parts = Object.fromEntries(Object.keys(spec.parts).map(id => [id, new Map(expand(data.parts[id]))]));
   const ids = Object.keys(spec.parts);
   const tally = {
@@ -603,8 +608,10 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report, 
     const cellOf = state => page.cells.find(c => c.state === state && c.axis === axis);
     const key = state => cellOf(state).key;
     const stored = state => state === 'pressed' && data.pressed ? key(state).replace('state=pressed', 'state=hover') : key(state);
+    // A part with "when" is of some instances only.
+    const own = ids.filter(id => matches(spec.parts[id].when, axis));
     // An instance may be unreachable in the first state.
-    const rest = ids.map(id => parts[id].get(key(page.states.find(state => !cellOf(state).unreachable))));
+    const rest = own.map(id => parts[id].get(key(page.states.find(state => !cellOf(state).unreachable))));
     // The other part's cell with this instance's axes: it has none for "when".
     const under = beneath && Object.entries(spec.verify.under.when).every(([name, value]) => axis[name] === value)
       ? state => {
@@ -616,6 +623,7 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report, 
     return {
       under,
       axis,
+      ids: own,
       opens: Object.entries(spec.open?.when ?? { never: true }).every(([name, value]) => axis[name] === value),
       id: fill(spec.verify.node, axis),
       specimen: fill(spec.specimen, axis),
@@ -643,6 +651,7 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report, 
     const used = [...new Set([
       ...painted.flatMap(id => [...parts[id].values()].flatMap(({ style }) => [
         wanted(style['background-color']), wanted(style['border-top-color']),
+        ...style['outline-color'] ? [wanted(style['outline-color'])] : [],
         ...shadows(style['box-shadow'] ?? 'none').map(layer => wanted(layer.color)),
       ])),
       ...[...beneath?.values() ?? []].map(({ style }) => wanted(style['background-color'])),
@@ -658,8 +667,10 @@ export function canvasPage({ origin, system, spec, data, page, beneath, report, 
     colors, pointers, passes, hooks)));
   // Measured data that nothing was compared with is not checked by anything.
   const after = () => {
+    // The parts that are the node's box.
+    const boxes = [ids[0], ...ids.filter(id => spec.parts[id].when && spec.verify.shapes?.[id] === 0)];
     for (const mode of MODES) {
-      for (const key of parts[ids[0]].keys()) {
+      for (const key of new Set(boxes.flatMap(id => [...parts[id].keys()]))) {
         const values = cellValues(key);
         if (values.theme !== page.theme || values.dir !== page.dir || skipped(values) || unhovered(values)
           || !(mode.only?.(values) ?? true)) continue;

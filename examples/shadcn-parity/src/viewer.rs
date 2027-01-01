@@ -83,6 +83,7 @@ pub(super) fn content(id: &str) -> View {
         "scroll-area" => return super::viewer_scroll_area::examples(),
         "scroll-area-specimens" => return super::viewer_scroll_area_specimens::examples(),
         "select" => return super::viewer_select::examples(),
+        "badge-specimens" => return super::viewer_badge_specimens::examples(),
         "button-specimens" => return super::viewer_button_specimens::examples(),
         "select-specimens" => return super::viewer_select_specimens::examples(),
         "select-placed" => return super::viewer_select_specimens::placed_example(),

@@ -4207,53 +4207,656 @@
   }
 }
 
+/* generated: badge, start */
+/* From shadcn-nova/badge.json, sha256 4a163274031789f6f50f7edc2804c5400b5621f52b0ba377f6b626fcd649c12e. Do not edit. */
+@layer mikui-defaults {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]) {
+    align-items: center;
+    box-sizing: border-box;
+    cursor: pointer;
+    display: inline-flex;
+    flex-shrink: 0;
+    justify-content: center;
+    outline-color: color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    overflow-block: hidden;
+    overflow-inline: hidden;
+    overflow-x: hidden;
+    overflow-y: hidden;
+    text-wrap-mode: nowrap;
+    transition-duration: 0.15s;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=default]) {
+    background-color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=destructive]) {
+    background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=ghost]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=link]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=outline]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=secondary]) {
+    background-color: var(--secondary, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=default]) {
+    background-color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=destructive]) {
+    background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 10%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=ghost]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=link]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=outline]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=secondary]) {
+    background-color: var(--secondary, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=default]:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=default]:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=default][aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=default][aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=destructive]:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=destructive]:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=destructive][aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=destructive][aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=ghost]:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=ghost]:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=ghost][aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=ghost][aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=link]:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=link]:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=link][aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=link][aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=outline]:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: var(--border, oklch(0.922 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=outline]:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=outline][aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=outline][aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=secondary]:not([aria-invalid=true]):not(:focus-visible)) {
+    border-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=secondary]:not([aria-invalid=true]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=secondary][aria-invalid=true]:not(:focus-visible)) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=secondary][aria-invalid=true]:focus-visible) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=default]:not([aria-invalid=true]):not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=default]:not([aria-invalid=true]):focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=default][aria-invalid=true]:not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=default][aria-invalid=true]:focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=destructive]:not([aria-invalid=true]):not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=destructive]:not([aria-invalid=true]):focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=destructive][aria-invalid=true]:not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=destructive][aria-invalid=true]:focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=ghost]:not([aria-invalid=true]):not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=ghost]:not([aria-invalid=true]):focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=ghost][aria-invalid=true]:not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=ghost][aria-invalid=true]:focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=link]:not([aria-invalid=true]):not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=link]:not([aria-invalid=true]):focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=link][aria-invalid=true]:not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=link][aria-invalid=true]:focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=outline]:not([aria-invalid=true]):not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=outline]:not([aria-invalid=true]):focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=outline][aria-invalid=true]:not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=outline][aria-invalid=true]:focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=secondary]:not([aria-invalid=true]):not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=secondary]:not([aria-invalid=true]):focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=secondary][aria-invalid=true]:not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=secondary][aria-invalid=true]:focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=default]:not([aria-invalid=true]):not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=default]:not([aria-invalid=true]):focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=default][aria-invalid=true]:not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=default][aria-invalid=true]:focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=destructive]:not([aria-invalid=true]):not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=destructive]:not([aria-invalid=true]):focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=destructive][aria-invalid=true]:not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=destructive][aria-invalid=true]:focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=ghost]:not([aria-invalid=true]):not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=ghost]:not([aria-invalid=true]):focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=ghost][aria-invalid=true]:not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=ghost][aria-invalid=true]:focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=link]:not([aria-invalid=true]):not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=link]:not([aria-invalid=true]):focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=link][aria-invalid=true]:not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=link][aria-invalid=true]:focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=outline]:not([aria-invalid=true]):not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=outline]:not([aria-invalid=true]):focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=outline][aria-invalid=true]:not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=outline][aria-invalid=true]:focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=secondary]:not([aria-invalid=true]):not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=secondary]:not([aria-invalid=true]):focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=secondary][aria-invalid=true]:not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=secondary][aria-invalid=true]:focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=default]) {
+    color: var(--primary-foreground, oklch(0.985 0 0));
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=destructive]) {
+    color: var(--destructive, oklch(0.577 0.245 27.325));
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=ghost]) {
+    color: inherit;
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=link]) {
+    color: var(--primary, oklch(0.205 0 0));
+    text-decoration-line: none;
+    text-underline-offset: 4px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=outline]) {
+    color: var(--foreground, oklch(0.145 0 0));
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=secondary]) {
+    color: var(--secondary-foreground, oklch(0.205 0 0));
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(:focus-visible)) {
+    outline-offset: 0px;
+    outline-style: none;
+    outline-width: 3px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:focus-visible) {
+    outline-offset: 1px;
+    outline-style: auto;
+    outline-width: 1px;
+  }
+  @media (hover: hover) {
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=default]:hover) {
+      background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 80%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=destructive]:hover) {
+      background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=ghost]:hover) {
+      background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=link]:hover) {
+      background-color: transparent;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=outline]:hover) {
+      background-color: var(--muted, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:is(.dark *)[data-variant=secondary]:hover) {
+      background-color: color-mix(in oklab, var(--secondary, oklch(0.97 0 0)) 80%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=default]:hover) {
+      background-color: color-mix(in oklab, var(--primary, oklch(0.205 0 0)) 80%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=destructive]:hover) {
+      background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=ghost]:hover) {
+      background-color: var(--muted, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=link]:hover) {
+      background-color: transparent;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=outline]:hover) {
+      background-color: var(--muted, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge]:not(.dark *)[data-variant=secondary]:hover) {
+      background-color: color-mix(in oklab, var(--secondary, oklch(0.97 0 0)) 80%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=default]:hover) {
+      color: var(--primary-foreground, oklch(0.985 0 0));
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=destructive]:hover) {
+      color: var(--destructive, oklch(0.577 0.245 27.325));
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=ghost]:hover) {
+      color: var(--muted-foreground, oklch(0.556 0 0));
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=link]:hover) {
+      color: var(--primary, oklch(0.205 0 0));
+      text-decoration-line: underline;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=outline]:hover) {
+      color: var(--muted-foreground, oklch(0.556 0 0));
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) a[data-slot=badge][data-variant=secondary]:hover) {
+      color: var(--secondary-foreground, oklch(0.205 0 0));
+      text-decoration-line: none;
+    }
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)) {
+    align-items: center;
+    box-sizing: border-box;
+    display: inline-flex;
+    flex-shrink: 0;
+    justify-content: center;
+    overflow-block: hidden;
+    overflow-inline: hidden;
+    overflow-x: hidden;
+    overflow-y: hidden;
+    text-wrap-mode: nowrap;
+    transition-duration: 0.15s;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):is(.dark *)[data-variant=default]) {
+    background-color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):is(.dark *)[data-variant=destructive]) {
+    background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):is(.dark *)[data-variant=ghost]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):is(.dark *)[data-variant=link]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):is(.dark *)[data-variant=outline]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):is(.dark *)[data-variant=secondary]) {
+    background-color: var(--secondary, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):not(.dark *)[data-variant=default]) {
+    background-color: var(--primary, oklch(0.205 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):not(.dark *)[data-variant=destructive]) {
+    background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 10%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):not(.dark *)[data-variant=ghost]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):not(.dark *)[data-variant=link]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):not(.dark *)[data-variant=outline]) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):not(.dark *)[data-variant=secondary]) {
+    background-color: var(--secondary, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=default]:not([aria-invalid=true])) {
+    border-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=default][aria-invalid=true]) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=destructive]:not([aria-invalid=true])) {
+    border-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=destructive][aria-invalid=true]) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=ghost]:not([aria-invalid=true])) {
+    border-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=ghost][aria-invalid=true]) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=link]:not([aria-invalid=true])) {
+    border-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=link][aria-invalid=true]) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=outline]:not([aria-invalid=true])) {
+    border-color: var(--border, oklch(0.922 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=outline][aria-invalid=true]) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=secondary]:not([aria-invalid=true])) {
+    border-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=secondary][aria-invalid=true]) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=default]) {
+    color: var(--primary-foreground, oklch(0.985 0 0));
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=destructive]) {
+    color: var(--destructive, oklch(0.577 0.245 27.325));
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=ghost]) {
+    color: inherit;
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=link]) {
+    color: var(--primary, oklch(0.205 0 0));
+    text-decoration-line: none;
+    text-underline-offset: 4px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=outline]) {
+    color: var(--foreground, oklch(0.145 0 0));
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=secondary]) {
+    color: var(--secondary-foreground, oklch(0.205 0 0));
+    text-decoration-line: none;
+    text-underline-offset: auto;
+  }
+  @media (hover: hover) {
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):is(.dark *)[data-variant=default]:hover) {
+      background-color: var(--primary, oklch(0.205 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):is(.dark *)[data-variant=destructive]:hover) {
+      background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):is(.dark *)[data-variant=ghost]:hover) {
+      background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):is(.dark *)[data-variant=link]:hover) {
+      background-color: transparent;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):is(.dark *)[data-variant=outline]:hover) {
+      background-color: transparent;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):is(.dark *)[data-variant=secondary]:hover) {
+      background-color: var(--secondary, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):not(.dark *)[data-variant=default]:hover) {
+      background-color: var(--primary, oklch(0.205 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):not(.dark *)[data-variant=destructive]:hover) {
+      background-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 10%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):not(.dark *)[data-variant=ghost]:hover) {
+      background-color: var(--muted, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):not(.dark *)[data-variant=link]:hover) {
+      background-color: transparent;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):not(.dark *)[data-variant=outline]:hover) {
+      background-color: transparent;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a):not(.dark *)[data-variant=secondary]:hover) {
+      background-color: var(--secondary, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=default]:hover) {
+      color: var(--primary-foreground, oklch(0.985 0 0));
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=destructive]:hover) {
+      color: var(--destructive, oklch(0.577 0.245 27.325));
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=ghost]:hover) {
+      color: var(--muted-foreground, oklch(0.556 0 0));
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=link]:hover) {
+      color: var(--primary, oklch(0.205 0 0));
+      text-decoration-line: underline;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=outline]:hover) {
+      color: var(--foreground, oklch(0.145 0 0));
+      text-decoration-line: none;
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:not(a)[data-variant=secondary]:hover) {
+      color: var(--secondary-foreground, oklch(0.205 0 0));
+      text-decoration-line: none;
+    }
+  }
+}
+/* generated: badge, end */
+
+/* generated: badge-size, start */
+/* From shadcn-nova/badge-size.json, sha256 793b236ec67a130bd7932709752e3de73ff93f06941ea2c8724f7b3765dde364. Do not edit. */
+@layer mikui-defaults {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge] > [data-icon=inline-end]) {
+    box-sizing: border-box;
+    height: 12px;
+    pointer-events: none;
+    vertical-align: middle;
+    width: 12px;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge] > [data-icon=inline-start]) {
+    box-sizing: border-box;
+    height: 12px;
+    pointer-events: none;
+    vertical-align: middle;
+    width: 12px;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]) {
+    align-items: center;
+    border-bottom-style: solid;
+    border-left-style: solid;
+    border-radius: calc(var(--radius, 10px) * 2.6);
+    border-right-style: solid;
+    border-top-style: solid;
+    border-width: 1px;
+    box-sizing: border-box;
+    column-gap: 4px;
+    display: inline-flex;
+    flex-shrink: 0;
+    font-size: 12px;
+    font-weight: 500;
+    height: 20px;
+    justify-content: center;
+    line-height: calc(16 / 12);
+    overflow-block: hidden;
+    overflow-inline: hidden;
+    overflow-x: hidden;
+    overflow-y: hidden;
+    padding-bottom: 2px;
+    padding-top: 2px;
+    row-gap: 4px;
+    text-wrap-mode: nowrap;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:dir(ltr):not(:has([data-icon=inline-start])):not(:has([data-icon=inline-end]))) {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:dir(ltr):not(:has([data-icon=inline-start])):has([data-icon=inline-end])) {
+    padding-left: 8px;
+    padding-right: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:dir(ltr):has([data-icon=inline-start]):not(:has([data-icon=inline-end]))) {
+    padding-left: 6px;
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:dir(ltr):has([data-icon=inline-start]):has([data-icon=inline-end])) {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:dir(rtl):not(:has([data-icon=inline-start])):not(:has([data-icon=inline-end]))) {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:dir(rtl):not(:has([data-icon=inline-start])):has([data-icon=inline-end])) {
+    padding-left: 6px;
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:dir(rtl):has([data-icon=inline-start]):not(:has([data-icon=inline-end]))) {
+    padding-left: 8px;
+    padding-right: 6px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=badge]:dir(rtl):has([data-icon=inline-start]):has([data-icon=inline-end])) {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+}
+/* generated: badge-size, end */
+
+/* What the measured Badge rules above do not say: its width in a column, its
+   font, and an application's palette, which wins over the variant's fill and
+   text, also on hover. */
 @layer mikui-defaults {
   :where(.badge-nova) {
-    --badge-hover-foreground: var(--badge-light-hover-foreground);
-    --badge-hover-background: var(--badge-light-hover-background);
-    --badge-focus-ring: var(--badge-light-ring);
-    display: inline-flex;
-    box-sizing: border-box;
     inline-size: fit-content;
-    block-size: var(--badge-height);
-    flex-shrink: 0;
-    gap: var(--badge-gap);
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    white-space: nowrap;
-    border: var(--badge-border-width) solid var(--badge-light-border);
-    border-radius: calc(var(--badge-height) / 2);
-    padding-inline: var(--badge-pad-start) var(--badge-pad-end);
-    font: 500 var(--badge-font-size) / var(--badge-line-height) var(--font-sans, sans-serif);
+    font-family: var(--font-sans, sans-serif);
+  }
+  :where(.badge-nova[data-palette]:not(.dark *)) {
     color: var(--badge-light-foreground);
     background-color: var(--badge-light-background);
-    text-decoration: none;
-    text-underline-offset: var(--badge-underline-offset);
   }
-  :where(.dark .badge-nova) {
-    --badge-hover-foreground: var(--badge-dark-hover-foreground);
-    --badge-hover-background: var(--badge-dark-hover-background);
-    --badge-focus-ring: var(--badge-dark-ring);
-    border-color: var(--badge-dark-border);
+  :where(.badge-nova[data-palette]:is(.dark *)) {
     color: var(--badge-dark-foreground);
     background-color: var(--badge-dark-background);
-  }
-  :where(.badge-nova > [data-icon]) {
-    flex: 0 0 var(--badge-icon-size);
-    inline-size: var(--badge-icon-size);
-    block-size: var(--badge-icon-size);
-    pointer-events: none;
-  }
-  :where(.badge-nova:hover) {
-    background-color: var(--badge-hover-background);
-    color: var(--badge-hover-foreground);
-    text-decoration-line: var(--badge-hover-decoration);
-  }
-  :where(a.badge-nova:focus-visible) {
-    outline: 2px solid transparent;
-    border-color: var(--ring);
-    box-shadow: 0 0 0 var(--badge-focus-width) var(--badge-focus-ring);
   }
 }
 
@@ -6427,6 +7030,19 @@
   @media (forced-colors: active) {
     :where(.btn[data-size]) { appearance: auto; }
     :where(.btn[data-size]:focus-visible) {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+  }
+}
+
+/* A measured Badge, likewise. */
+@layer mikui-defaults {
+  :where(:root[data-mikui-reduced-motion] .badge-nova) {
+    transition-property: none;
+  }
+  @media (forced-colors: active) {
+    :where(a.badge-nova:focus-visible) {
       outline: 2px solid Highlight;
       outline-offset: 2px;
     }

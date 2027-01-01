@@ -13,7 +13,8 @@
 // checked, "control" what takes the pointer and the keyboard in the DOM, and
 // "skip" the axis values that are not on the page. verify-canvas.mjs says what
 // "webgpu" also needs, among it "unhovered": the axis values of the instances
-// the canvas cannot hover. "canvasCheck" names a module that replaces it.
+// the canvas cannot hover, and "unhoveredReason" why. A part with "when" (axis
+// values) is looked for on those instances only. "canvasCheck" names a module that replaces it.
 // "border" names the component and part whose cells hold the border's width,
 // for a module that needs it where its own cells hold none. "ours" lists what
 // ours has on purpose in place of the reference's: a part, "when" (axis values),
@@ -895,8 +896,9 @@ async function verifySpecimens(system, spec, data, list, beneath, sizes) {
     + `${cells('direct')} of them also drawn directly, in ${sum(t => t.reads)} reads with ${sum(t => t.pixels)} pixels`
     + `${spec.verify.content ? ` and ${sum(t => t.content)} elements of the content` : ''}; ${offPage}`);
   if (spec.verify.unhovered) {
-    console.log(`not compared in WebGPU: ${data.component} hovered where ${JSON.stringify(spec.verify.unhovered)}: `
-      + 'the canvas hovers nothing disabled');
+    console.log(`not compared in WebGPU: ${data.component} hovered where ${JSON.stringify(spec.verify.unhovered)}`
+      + `${spec.verify.unpressed ? ', and pressed where the same' : ''}: `
+      + `${spec.verify.unhoveredReason ?? 'the canvas hovers nothing disabled'}`);
   }
   console.log(`${data.component}: largest pixel difference from the reference, of 255: `
     + Object.entries(largest).map(([name, value]) => `${name} ${value}`).join(', '));
