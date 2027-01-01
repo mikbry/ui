@@ -258,6 +258,55 @@ fn a_second_finger_does_not_press_and_ends_the_tap_of_the_first() {
 }
 
 #[test]
+fn a_third_finger_does_not_press_while_the_second_is_still_down() {
+    let (count, press) = counter();
+    let mut app = app(Button::new("Add").on_press(press));
+    let (_, point) = controls(&app)[0];
+    let empty = moved(point, 300.0, 300.0);
+    touch(&mut app, TouchPhase::Started, 1, empty);
+    touch(&mut app, TouchPhase::Started, 2, empty);
+    touch(&mut app, TouchPhase::Ended, 1, empty);
+    touch(&mut app, TouchPhase::Started, 3, point);
+    assert_eq!(app.armed_node, None, "nor does it look pressed");
+    touch(&mut app, TouchPhase::Ended, 3, point);
+    assert_eq!(count.get(), 0);
+
+    touch(&mut app, TouchPhase::Ended, 2, empty);
+    tap_with(&mut app, 4, point);
+    assert_eq!(count.get(), 1);
+
+    // An end that never came holds up taps until the window loses the focus.
+    touch(&mut app, TouchPhase::Started, 5, empty);
+    app.own_window_event(WindowEvent::Focused(false), &mut None);
+    tap_with(&mut app, 6, point);
+    assert_eq!(count.get(), 2);
+}
+
+/// Windows reports a pen that hovers as moves, with no start and no end.
+#[test]
+fn a_pen_that_hovers_does_not_hold_up_taps() {
+    let (count, press) = counter();
+    let mut app = app(Button::new("Add").on_press(press));
+    let (_, point) = controls(&app)[0];
+    let empty = moved(point, 300.0, 300.0);
+    touch(&mut app, TouchPhase::Moved, 1, empty);
+    tap_with(&mut app, 2, point);
+    assert_eq!(count.get(), 1);
+
+    // Also when it hovers on after it was lifted.
+    tap_with(&mut app, 1, empty);
+    touch(&mut app, TouchPhase::Moved, 1, empty);
+    tap_with(&mut app, 2, point);
+    assert_eq!(count.get(), 2);
+
+    // A contact that moves is still down.
+    touch(&mut app, TouchPhase::Started, 1, empty);
+    touch(&mut app, TouchPhase::Moved, 1, empty);
+    tap_with(&mut app, 2, point);
+    assert_eq!(count.get(), 2);
+}
+
+#[test]
 fn a_finger_that_slides_over_a_control_of_parts_chooses_none() {
     let (chosen, choose) = counter();
     let segments = SegmentedSelect::new().option("One").option("Two");

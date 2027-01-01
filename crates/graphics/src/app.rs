@@ -472,6 +472,9 @@ pub struct WgpuApp {
     tab_place: Option<NodeId>,
     #[cfg(native_shell)]
     touch_tap: Option<touch_tap::FingerTap>,
+    /// The fingers that are on the window.
+    #[cfg(native_shell)]
+    fingers_down: Vec<(crate::platform::DeviceId, u64)>,
     #[cfg(not(target_arch = "wasm32"))]
     skipped_frames: skipped_frames::SkippedFrames,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1210,6 +1213,8 @@ impl WgpuApp {
             touch_pan: None,
             #[cfg(native_shell)]
             touch_tap: None,
+            #[cfg(native_shell)]
+            fingers_down: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             member_press: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -9849,6 +9854,9 @@ impl WgpuApp {
             if event.state == ElementState::Pressed)
         {
             self.end_cleared_preedit(std::env::consts::OS);
+        }
+        if let WindowEvent::Touch(touch) = &event {
+            self.note_finger(touch);
         }
         if self.route_toast(&event) || self.route_resizable(&event) {
             self.forget_ended_finger(&event);
