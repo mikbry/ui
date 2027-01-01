@@ -46,6 +46,8 @@ mod overlay;
 mod popover;
 #[cfg(test)]
 mod retained_tests;
+#[cfg(test)]
+mod tabs_tests;
 mod toast;
 mod view_input;
 
@@ -1065,12 +1067,8 @@ impl Mikui {
                 }
             }
             Selectable::Tabs(tabs) => {
-                // Same write-back shape as `RadioGroup`/`SegmentedSelect`
-                // above — `select_next`/`select_previous` wrap, and the
-                // unconditional `build_layout()` below is what actually
-                // picks up the newly (in)visible panel rows `select_*`'s
-                // own `update_panel_visibility` just toggled on the tree
-                // (see `mikui_core::components::tabs`' doc).
+                // `select_*` wrap, pass over disabled tabs and hide the other
+                // panels; `build_layout()` below picks that up.
                 let node = tabs.node;
                 let action_id = if forward {
                     mikui_core::components::tabs::select_next(self.core.tree_mut(), node)
@@ -2351,11 +2349,11 @@ impl Mikui {
                 Line::Tabs(index) => {
                     if let Some(Selectable::Tabs(tabs)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
-                        output.print_styled(
-                            4,
-                            current_row,
-                            dim_if(tabs_styled_content(tabs, is_selected), tabs.dimmed),
-                        )?;
+                        let spans: Vec<_> = tabs_styled_content(tabs, is_selected)
+                            .into_iter()
+                            .map(|span| dim_if(span, tabs.dimmed))
+                            .collect();
+                        output.print_spans(4, current_row, &spans)?;
                     }
                 }
                 Line::Combobox(index) => {
@@ -3154,39 +3152,54 @@ fn radio_group_styled_content(
     }
 }
 
-/// Decide the styled text for one `Tabs` bar row (#581): same bracket-
-/// the-selected-tab convention as `segmented_select_styled_content` —
-/// `selected` is never `None` here (see [`ConsoleTabs`]'s own doc), so
-/// unlike `radio_group_styled_content` there is no "nothing bracketed"
-/// case to handle.
-fn tabs_styled_content(tabs: &ConsoleTabs, is_selected: bool) -> StyledContent<String> {
-    let text = tabs
-        .labels
-        .iter()
-        .enumerate()
-        .map(|(i, label)| {
-            if i == tabs.selected {
-                format!("[{label}]")
+/// Decide the styled text for one `Tabs` bar row (#581), with the selected
+/// tab in brackets. A disabled tab is a dim span of its own; without one the
+/// row is a single span.
+fn tabs_styled_content(tabs: &ConsoleTabs, is_selected: bool) -> Vec<StyledContent<String>> {
+    let style = |text: String| {
+        if tabs.disabled {
+            if is_selected {
+                text.dark_grey().underlined()
             } else {
-                label.clone()
+                text.dark_grey()
             }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-
-    if tabs.disabled {
-        return if is_selected {
-            text.dark_grey().underlined()
+        } else if is_selected {
+            text.white().on_blue().bold()
         } else {
-            text.dark_grey()
-        };
-    }
+            text.white()
+        }
+    };
+    let off = |i| !tabs.disabled && tabs.disabled_tabs.get(i) == Some(&true);
 
-    if is_selected {
-        text.white().on_blue().bold()
-    } else {
-        text.white()
+    let mut spans = Vec::new();
+    let mut text = String::new();
+    for (i, label) in tabs.labels.iter().enumerate() {
+        if i > 0 {
+            text.push(' ');
+        }
+        let label = if i == tabs.selected {
+            format!("[{label}]")
+        } else {
+            label.clone()
+        };
+        if !off(i) {
+            text.push_str(&label);
+            continue;
+        }
+        if !text.is_empty() {
+            spans.push(style(std::mem::take(&mut text)));
+        }
+        // Bold would hide dim on many terminals.
+        spans.push(if is_selected {
+            label.white().on_blue().dim()
+        } else {
+            label.white().dim()
+        });
     }
+    if !text.is_empty() || spans.is_empty() {
+        spans.push(style(text));
+    }
+    spans
 }
 
 /// Keep the trigger on one line. The chevrons indicate Left/Right cycling.

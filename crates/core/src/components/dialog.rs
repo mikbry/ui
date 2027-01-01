@@ -263,7 +263,12 @@ pub fn focus_stops(tree: &AppTree, trigger: NodeId) -> Vec<NodeId> {
             }
             NodeKind::ScrollArea(_) => !node.children.is_empty(),
             NodeKind::Custom { .. } => super::overlay::focusable_custom(tree, node),
-            NodeKind::View(_) => super::overlay::owned_view(tree, id),
+            NodeKind::View(_) => {
+                super::overlay::owned_view(tree, id)
+                    || tree
+                        .presentation::<super::view_input::TabStopOnly>(id)
+                        .is_some()
+            }
             _ => false,
         };
         if enabled {

@@ -152,7 +152,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress', 'radio-group', 'spinner', 'slider', 'skeleton', 'sidebar', 'separator', 'select'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress', 'radio-group', 'spinner', 'slider', 'skeleton', 'sidebar', 'separator', 'select', 'tabs'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -524,7 +524,7 @@ export function collectSources() {
           rust['Chat controls'] = excerpt('crates/core/src/components/message_scroller/chat.rs');
           rust['Chat state'] = excerpt('crates/core/src/headless/message_scroller/chat.rs');
           rust['View events and delayed ticks'] = excerpt('crates/core/src/components/view_input.rs', /^pub enum ViewEvent/, /^pub struct ViewInput/, -2);
-          rust['DOM timer routing'] = excerpt('crates/web/src/render/view_input.rs', /^    fn change\(/, /^    }/);
+          rust['DOM timer routing'] = excerpt('crates/web/src/render/view_input.rs', /^    (?:pub\(super\) )?fn change\(/, /^    }/);
           rust['WebGPU control routing'] = excerpt('crates/web/src/canvas/view_input.rs', /^    pub\(super\) fn dispatch_view_control\(/, /^    }/);
           rust['WebGPU timer routing'] = excerpt('crates/web/src/canvas/view_input.rs', /^    fn schedule_view_tick\(/, /^    }/);
           rust['Browser timer'] = fn('crates/web/src/utils.rs', 'after_delay');
@@ -681,7 +681,7 @@ export function collectSources() {
         rust['Questionnaire recipe'] = excerpt('crates/style/src/questionnaire.rs');
         rust['DOM input'] = excerpt('crates/web/src/render/view_input.rs', /^pub\(super\) fn wire\(/, /^}$/);
         rust['WebGPU input'] = excerpt('crates/web/src/canvas/view_input.rs', /^    pub\(super\) fn dispatch_view_control/, /^    }$/);
-        rust['DOM projection'] = excerpt('crates/web/src/render/view_input.rs', /^    fn change\(/, /^    }$/);
+        rust['DOM projection'] = excerpt('crates/web/src/render/view_input.rs', /^    (?:pub\(super\) )?fn change\(/, /^    }$/);
         rust['WebGPU notification queue'] = fn('crates/web/src/canvas/view_input.rs', 'dispatch');
         rust['WebGPU Tab navigation'] = fn('crates/web/src/canvas.rs', 'include_tab_position');
         if (id === 'animated') rust['Motion preference'] = fn(fixture + 'src/lib.rs', 'read_motion_preference');
@@ -827,6 +827,23 @@ export function collectSources() {
         if (id === 'demo') ref.Label = tsx('ui/label');
         if (['description', 'choice-card', 'disabled', 'invalid', 'sizes', 'rtl'].includes(id)) ref.Field = tsx(id === 'rtl' ? 'ui/field-rtl' : 'ui/field');
         if (id === 'rtl') Object.assign(rust, { 'State across languages': fn(module, 'query_with_state') });
+      }
+      if (component === 'tabs') {
+        rust.Component = excerpt('crates/core/src/components/tabs.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -2);
+        rust['Core parts'] = excerpt('crates/core/src/components/tabs/parts.rs');
+        rust['Headless tabs'] = excerpt('crates/core/src/headless/tabs.rs');
+        rust['Generated values'] = excerpt('crates/style/src/measured/shadcn_nova/tabs.rs');
+        rust['DOM host'] = excerpt('crates/web/src/render/tabs.rs');
+        rust['DOM rules'] = excerpt('crates/web/styles.css', /^\/\* generated: tabs, start/, /^\/\* generated: tabs-icon, end/);
+        rust['WebGPU host'] = excerpt('crates/graphics/src/walker/tabs.rs');
+        if (id === 'demo' || id === 'rtl') {
+          rust.Card = excerpt('crates/core/src/components/card.rs', /^impl Card /, /^}$/);
+          ref.Card = tsx('ui/card');
+        }
+        if (id === 'rtl') rust['Page address'] = excerpt('crates/mikui/src/page.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -2);
+        // The right-to-left wrapper stands outside ui/, whose files are locked by digest.
+        if (id === 'rtl') ref.Component = tsx('tabs-rtl');
+        ref['Reference frame'] = tsx('tabs-examples');
       }
       if (component === 'spinner') {
         rust.Component = excerpt('crates/core/src/components/spinner.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
@@ -1334,9 +1351,12 @@ export function collectSources() {
         }
       }
       if (id === 'rtl') {
-        rust['Language selector'] = fn(rtl, 'selector');
-        const queried = /\blocalized_with_query\(/.test(sources[rust.Example].code);
-        rust['Language direction'] = fn(rtl, queried ? 'localized_with_query' : 'localized');
+        // A whole file has its own picker and direction.
+        if (!whole) {
+          rust['Language selector'] = fn(rtl, 'selector');
+          const queried = /\blocalized_with_query\(/.test(sources[rust.Example].code);
+          rust['Language direction'] = fn(rtl, queried ? 'localized_with_query' : 'localized');
+        }
         rust['WebGPU fonts'] = fn(rtl, 'configure_bidi_labels');
         ref['Language selector'] = tsx('language-selector');
       }

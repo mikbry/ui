@@ -1,0 +1,8 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 232},
+  {"id": "line", "label": "Line", "frame": "center", "height": 80},
+  {"id": "vertical", "label": "Vertical", "frame": "center", "height": 144},
+  {"id": "disabled", "label": "Disabled", "frame": "center", "height": 80},
+  {"id": "icons", "label": "Icons", "frame": "center", "height": 80},
+  {"id": "rtl", "label": "RTL", "frame": "center", "height": 280}
+]

@@ -42,6 +42,12 @@
       .knob:focus-visible { box-shadow: 0 0 0 4px var(--ink); }
       .knob.seen:focus-within { box-shadow: 0 0 0 4px var(--ink); }
       .knob input { position: fixed; opacity: 0; width: 1px; height: 1px; }
+      .tag { display: flex; justify-content: flex-start; font-weight: 600; outline: none; }
+      .tag[data-loose] { column-gap: 4px; row-gap: 4px; }
+      .tag:hover { box-shadow: 0 0 0 1px var(--ink); }
+      .tag:focus-visible { outline: 1px solid var(--ink); box-shadow: 0 0 0 2px var(--ink); }
+      .tag[aria-disabled] { pointer-events: none; }
+      .tag[aria-disabled]:focus-visible { box-shadow: 0 0 0 3px var(--ink); }
       [data-tray] * { border: 0 solid var(--ink); }
       [data-tray] .tray { --gutter: 16px; display: flex; flex-direction: column; gap: var(--gutter); padding: var(--gutter) 0;
         background: var(--paper); border-radius: 12px; box-shadow: 0 0 0 1px color-mix(in oklab, var(--ink) 10%, transparent); }
@@ -151,6 +157,12 @@
     <div data-gauge="tall" style="height: 100px; padding: 0 20px"><div class="gauge" data-way="tall"><div class="knob"><input type="range"></div></div></div>
     <div data-seen="flat" style="width: 200px; padding: 20px 0"><div class="gauge" data-way="flat"><div class="knob seen"><input type="range"></div></div></div>
     <div data-seen="tall" style="height: 100px; padding: 0 20px"><div class="gauge" data-way="tall"><div class="knob seen"><input type="range"></div></div></div>
+    <div>
+      <button class="tag" id="tag-false-false">Tag</button>
+      <button class="tag" id="tag-false-true" aria-disabled="true">Tag</button>
+      <button class="tag" id="tag-true-false" data-loose>Tag</button>
+      <button class="tag" id="tag-true-true" data-loose aria-disabled="true">Tag</button>
+    </div>
     <div data-tray="big" style="width: 240px"><div class="tray"><div class="tray-head">Title</div><div class="tray-foot">x</div><div class="tray-odd"></div><div class="tray-torn"></div><div class="tray-aside"></div></div></div>
     <div data-tray="small" style="width: 240px"><div class="tray"><div class="tray-head">Title</div><div class="tray-foot">x</div><div class="tray-odd"></div><div class="tray-torn"></div><div class="tray-aside"></div></div></div>
     <div class="stack"><div class="tile" data-tone="plain" data-place="upper"><b class="mark"></b></div><div class="tile" data-tone="plain" data-place="lower"><b class="mark"></b></div></div>

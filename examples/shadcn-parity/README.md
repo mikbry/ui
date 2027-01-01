@@ -884,6 +884,10 @@ it fades shape by shape there. Drawn directly that looks as the reference's
 group does; blended in linear light, the partly covered pixels of its text fade
 more slowly. A disabled Switch changed from code fades but is not compared, as
 the canvas page cannot disable one. A change of theme is painted at once.
+Of the Tabs it compares what the painter was given for two triggers, in light and
+dark, both variants: hover, keyboard focus, a selection, one turned back and
+reduced motion, and the focus again with Chrome started at a scale of 2, where it
+cuts an outline on its way to device pixels.
 Arguments name the parts to run; `part:i/n` takes every n-th case of a part
 that compares a group, from the i-th.
 
@@ -947,6 +951,47 @@ are held against the end.
 
 With `alignItemWithTrigger` off the reference shows no scroll arrows: the panel
 itself scrolls.
+
+### Tabs
+
+Tabs are measured, and the DOM renderer and the canvas draw the values:
+`tabs` has the root, list and panel, `tabs-trigger` the trigger and the
+underline of the line variant, and `tabs-icon` the size of an icon. The viewer's
+Tabs page shows the six examples in all three panes. On the specimens page each list
+has one trigger with a tab stop of its own, so that the Tab key reaches it
+whether it is selected or not.
+
+`verify.mjs` compares the DOM pane and the canvas with the three files on
+`tabs-specimens`, every state reached with real input, and the places of
+`tabs-positions.json` on `tabs-placed`. On the canvas `tabs-cells.mjs` does it,
+linear and direct. One pixel of the selected trigger's shadow is named there as
+different. A `Tabs` cannot be given no selection, so where a specimen's trigger
+is not selected ours selects a second tab, which only the DOM pane hides: on the
+canvas it shows and holds the tab stop. On `tabs-placed` a controlled `Tabs`
+without a value, or a value that no tab has, takes the last tab, which is
+decided.
+
+The page `tabs-placed` holds one Tabs in a fixed place, between two stops; its
+address sets the variant, orientation, tabs, selection, disabled tabs, panels,
+box and content. `tabs-positions.json` has the boxes of its root, list,
+triggers and visible panel. The underline is not in it: it follows from the
+trigger's box and the measured insets, which start inside the 1 px border. In a
+horizontal list it is as wide as the trigger less 2 px, 2 px high, 2 px below
+it. In a vertical one it is as high as the trigger less 2 px, 2 px wide, 1 px
+off its end side.
+
+`node verify-tabs-behaviour.mjs reference` prints the selection, focus, ring,
+tab stops, panels and ARIA of the reference after each step of keys, mouse and
+touch, and fails if a second run differs. With `dom` or `canvas` it runs the
+same on ours and fails on any difference but the decided ones, which it prints:
+the last tab, as above; with activate on focus, an arrow that comes back to a
+tab pressed with the right button selects it, which the reference no longer does;
+and on the canvas alone a Button
+keeps the focus of a press on a blank place until the release, and a press on a
+panel does not focus it yet. The canvas states no `disabled`. The reference's
+`Tabs` does not hand
+`orientation` to its primitive: its vertical list takes the arrows of a
+horizontal one and has no `aria-orientation`.
 
 ### Button
 

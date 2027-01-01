@@ -25,6 +25,7 @@
 
 use crate::terminal_text::{clip_to_columns, column_width, display_width, fit_to_width};
 use mikui_core::components::slider;
+use mikui_core::components::tabs;
 use mikui_core::components::view_input::ViewInput;
 use mikui_runtime::{
     tree_access_semantics, AccessChecked, AccessRole, ActionId, AppTree, ButtonVariant, ColorRole,
@@ -403,23 +404,17 @@ pub struct ConsoleRadioGroup {
     pub scroll_area: Option<NodeId>,
 }
 
-/// Console-side projection of a `"tabs"` `NodeKind::Custom` bar node
-/// (#581) — same Left/Right-adjusts, Up/Down-navigates split
-/// [`ConsoleRadioGroup`]/[`ConsoleSegmentedSelect`] share. Unlike
-/// `ConsoleRadioGroup`, `selected` is never optional — same reason
-/// `mikui_core::headless::Tabs`' own doc gives: a `Tabs` always has an
-/// active tab, there is no "nothing selected" state to represent. The
-/// panel this bar switches to is a sibling `View` the tree's own
-/// `"hidden"` class already shows/hides (see
-/// `mikui_core::components::tabs`' doc) — this struct carries no panel
-/// reference at all, since `walk_children`'s existing `hidden`-class
-/// check (the same one every other backend's `Custom` leaf relies on)
-/// handles that for free once `select_next`/`select_previous` writes
-/// the new `selected` back and the layout rebuilds.
+/// The bar of a `Tabs`: one row for its list, whose triggers draw nothing
+/// themselves. Left/Right select at once, as on [`ConsoleRadioGroup`], since a
+/// console has no focus apart from the selection. The panels follow as ordinary
+/// views.
 #[derive(Clone, Debug)]
 pub struct ConsoleTabs {
     pub node: NodeId,
     pub labels: Vec<String>,
+    /// Which tabs are disabled by themselves.
+    pub disabled_tabs: Vec<bool>,
+    /// Past the last label when no tab is selected.
     pub selected: usize,
     pub disabled: bool,
     /// See [`ConsoleButton::dimmed`]'s own doc.
@@ -1701,10 +1696,8 @@ fn walk_children(
         let Some(node) = tree.get(*child_id) else {
             continue;
         };
-        // #581: honor the `hidden` utility class — previously ignored
-        // entirely on this backend (a pre-existing gap, not something
-        // #580 introduced), which `Tabs`' own panel-switching now relies
-        // on (see `mikui_core::components::tabs`' doc). The console has
+        // #581: honor the `hidden` utility class, which a `Tabs` puts on the
+        // panels it does not show. The console has
         // no viewport-width axis of its own, so a responsive override
         // (`hidden sm:block`) is deliberately never honored here — only
         // an *unconditional* `hidden` (one that still applies at every
@@ -1780,6 +1773,23 @@ fn walk_children(
                     }));
                     layout.push(Line::Slider(index));
                 }
+            }
+            // A Tabs' list is one row; its triggers draw nothing here.
+            NodeKind::View(_) if is_tabs_list(tree, *child_id) => {
+                let Some(reading) = tabs::read(tree, *child_id) else {
+                    continue;
+                };
+                let index = selectables.len();
+                selectables.push(Selectable::Tabs(ConsoleTabs {
+                    node: *child_id,
+                    selected: reading.selected.unwrap_or(reading.labels.len()),
+                    labels: reading.labels,
+                    disabled_tabs: reading.disabled_tabs,
+                    disabled: reading.disabled,
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::Tabs(index));
             }
             NodeKind::View(props) => {
                 if project_view_control(
@@ -2627,24 +2637,6 @@ fn walk_children(
                     scroll_area: area_id,
                 }));
                 layout.push(Line::RadioGroup(index));
-            }
-            NodeKind::Custom { type_name, props } if type_name == "tabs" => {
-                let index = selectables.len();
-                selectables.push(Selectable::Tabs(ConsoleTabs {
-                    node: *child_id,
-                    labels: props
-                        .get("labels")
-                        .and_then(|v| serde_json::from_value(v.clone()).ok())
-                        .unwrap_or_default(),
-                    selected: props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
-                    disabled: props
-                        .get("disabled")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false),
-                    dimmed: opacity < 1.0,
-                    scroll_area: area_id,
-                }));
-                layout.push(Line::Tabs(index));
             }
             NodeKind::Custom { type_name, props }
                 if type_name == mikui_core::components::combobox::TYPE_NAME =>
@@ -3676,6 +3668,10 @@ fn slider_root(tree: &AppTree, id: NodeId) -> Option<slider::SliderReading> {
     (tree.get(control)?.parent == Some(id)).then_some(reading)
 }
 
+pub(crate) fn is_tabs_list(tree: &AppTree, id: NodeId) -> bool {
+    tabs::part(tree, id) == Some(tabs::TabsPart::List)
+}
+
 /// The text that stands for a `Slider`'s parts in a table cell.
 pub(crate) fn slider_text(tree: &AppTree, id: NodeId) -> Option<String> {
     let reading = slider_root(tree, id)?;
@@ -3738,6 +3734,10 @@ fn cell_display_text(
 ) -> String {
     if let Some(text) = slider_text(tree, node_id) {
         return text;
+    }
+    // A cell shows the panels' text only.
+    if is_tabs_list(tree, node_id) {
+        return String::new();
     }
     let Some(node) = tree.get(node_id) else {
         return String::new();

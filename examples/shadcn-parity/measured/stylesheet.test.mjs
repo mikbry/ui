@@ -111,3 +111,24 @@ test('only a pointer that hovers gives a card its hover fill', async () => {
     assert.equal(fills.none[0], fills.hover[0]);
   });
 });
+
+test('both reduced motion settings stop the Tabs trigger and its underline', async () => {
+  const markup = '<div data-mikui-root><div class="tabs-list" role="tablist"><button class="tabs-trigger" role="tab">One</button></div></div>';
+  await withPage(`http://127.0.0.1:${port}/measured/fixture/page.html?flow=ltr`, async cdp => {
+    const motion = value => cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+    await motion('no-preference');
+    await evaluate(cdp, `
+      document.head.innerHTML = '<style></style>';
+      document.querySelector('style').textContent = ${JSON.stringify(sheet)};
+      document.body.innerHTML = ${JSON.stringify(markup)};`);
+    const read = () => evaluate(cdp, `['', '::after'].map(pseudo =>
+      getComputedStyle(document.querySelector('button'), pseudo).transitionProperty)`);
+    const moving = await read();
+    assert.deepEqual(moving, ['all', 'opacity']);
+    await motion('reduce');
+    assert.deepEqual(await read(), ['none', 'none']);
+    await motion('no-preference');
+    await evaluate(cdp, `document.documentElement.setAttribute('data-mikui-reduced-motion', '')`);
+    assert.deepEqual(await read(), ['none', 'none']);
+  });
+});

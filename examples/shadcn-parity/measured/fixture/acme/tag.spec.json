@@ -1,0 +1,64 @@
+{
+  "rendered": false,
+  "axes": {
+    "loose": [
+      "false",
+      "true"
+    ],
+    "disabled": [
+      "false",
+      "true"
+    ]
+  },
+  "states": [
+    "rest",
+    "hover",
+    "focus"
+  ],
+  "unreachable": [
+    {
+      "state": "hover",
+      "disabled": "true"
+    },
+    {
+      "state": "focus-hover",
+      "disabled": "true"
+    }
+  ],
+  "drive": {
+    "pointer": "#tag-{loose}-{disabled}",
+    "focus": "#tag-{loose}-{disabled}"
+  },
+  "parts": {
+    "tag/root": {
+      "selector": "#tag-{loose}-{disabled}",
+      "web": ".tag",
+      "target": {
+        "tag": "button"
+      }
+    }
+  },
+  "on": {
+    "loose": {
+      "true": "[data-loose]"
+    },
+    "disabled": {
+      "true": "[aria-disabled]"
+    },
+    "focus": {
+      "true": ":focus-visible"
+    },
+    "hover": {
+      "true": ":hover"
+    }
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing",
+  "webOnly": {
+    "display": "box type in the document",
+    "justify-content": "layout inside the part",
+    "pointer-events": "hit testing of the DOM"
+  },
+  "excluded": {
+    "app-region": "window dragging, no style of a part"
+  }
+}

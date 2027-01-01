@@ -83,6 +83,9 @@ pub mod measured {
         pub mod skeleton;
         pub mod slider;
         pub mod switch;
+        pub mod tabs;
+        pub mod tabs_icon;
+        pub mod tabs_trigger;
     }
 }
 pub mod menubar;

@@ -21,6 +21,17 @@ pub struct VerticalDrag;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct PreservePointerFocus;
 
+/// On the root of a group: its members take the focus as elements with a
+/// tabindex do in a browser. A disabled member can hold it, and the view hears
+/// [`ViewEvent::Focus`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TabindexFocus;
+
+/// On a View: a stop of the Tab key and nothing else, as a shown tab panel is.
+/// It hears no input and gets no hit target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TabStopOnly;
+
 /// Non-interactive feedback above an input surface leaves the underlying
 /// pointer targets reachable. Canvas already hit-tests only controls.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -235,14 +246,16 @@ impl EditorProjection {
     }
 }
 
-/// The name of an arrow held with shift. A host offers this one first, and the
-/// plain name when nothing takes it.
+/// The name of an arrow, `Home` or `End` held with shift. A host offers this
+/// one first, and the plain name when nothing takes it.
 pub fn shifted_key(key: &str) -> Option<&'static str> {
     Some(match key {
         "ArrowUp" => "Shift+ArrowUp",
         "ArrowDown" => "Shift+ArrowDown",
         "ArrowLeft" => "Shift+ArrowLeft",
         "ArrowRight" => "Shift+ArrowRight",
+        "Home" => "Shift+Home",
+        "End" => "Shift+End",
         _ => return None,
     })
 }
@@ -251,6 +264,13 @@ pub fn shifted_key(key: &str) -> Option<&'static str> {
 pub enum ViewEvent<'a> {
     Activate(NodeId),
     Key(NodeId, &'a str),
+    /// The user moved the focus to this member of a [`TabindexFocus`] group:
+    /// a press, a completed tap or Tab.
+    Focus(NodeId),
+    /// A secondary press is about to give this member the focus. A group that
+    /// chooses on [`ViewEvent::Focus`] takes the focus here and chooses
+    /// nothing, so that the [`ViewEvent::Focus`] is not heard.
+    SecondaryPress(NodeId),
     /// Continuous pointer position along a view's main axis, as a fraction of
     /// its length (`width`): from the inline start, or from the bottom of a
     /// [`VerticalDrag`] surface. A host need not clamp it to the view.
@@ -423,6 +443,47 @@ impl ViewInput {
             .is_some_and(|input| input.interactive.contains(&target))
     }
 
+    /// A view with its own handler whose `members` are in one group, the first
+    /// being the tab stop.
+    #[doc(hidden)]
+    pub fn group(
+        root: NodeId,
+        members: Vec<NodeId>,
+        handle: fn(&mut AppTree, NodeId, ViewEvent<'_>, f32) -> bool,
+    ) -> Self {
+        Self {
+            controls: members.clone(),
+            focus: members.first().copied(),
+            outputs: members.clone(),
+            interactive: members,
+            drag_surface: None,
+            swipe_surface: None,
+            interval: None,
+            projected_width: None,
+            observe_children: root,
+            projected_children: Vec::new(),
+            handle,
+        }
+    }
+
+    /// Move the tab stop of a [`ViewInput::group`].
+    #[doc(hidden)]
+    pub fn set_focus(&mut self, member: NodeId) {
+        self.focus = Some(member);
+    }
+
+    /// Whether this member may hold the keyboard focus. In a [`TabindexFocus`]
+    /// group a member that is itself `aria-disabled` may.
+    pub fn may_focus(tree: &AppTree, target: NodeId) -> bool {
+        let grouped = Self::owner(tree, target, false).is_some_and(|root| {
+            tree.presentation::<TabindexFocus>(root).is_some()
+                && tree
+                    .binding::<Self>(root)
+                    .is_some_and(|input| input.interactive.contains(&target))
+        });
+        grouped || Self::interactive(tree, target) && !Self::is_disabled(tree, target)
+    }
+
     /// The current tab stop in an explicitly managed group of views.
     pub fn focus_target(tree: &AppTree, target: NodeId) -> Option<NodeId> {
         if crate::headless::button::PressAction::enabled(tree, target).is_some() {
@@ -494,6 +555,16 @@ impl ViewInput {
             return false;
         };
         let handle = input.handle;
+        if let ViewEvent::Focus(member) | ViewEvent::SecondaryPress(member) = event {
+            // A move the view asked for must not come back to it.
+            if tree.presentation::<TabindexFocus>(root).is_none()
+                || input.focus == Some(member)
+                || !input.interactive.contains(&member)
+                || tree.inherits_disabled(member)
+            {
+                return false;
+            }
+        }
         if matches!(event, ViewEvent::Resize) {
             if input.is_current(tree, root, width) {
                 return false;
@@ -634,5 +705,62 @@ mod tests {
             840.,
         ));
         assert!(ViewInput::dispatch(&mut tree, owner, ViewEvent::Tick, 840.));
+    }
+
+    fn heard(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> bool {
+        matches!(event, ViewEvent::Focus(_)) && tree.get(root).is_some()
+    }
+
+    #[test]
+    fn a_disabled_member_holds_the_focus_only_in_a_marked_group() {
+        use mikui_runtime::view_geometry::DisabledScope;
+        let disabled = || ElementAttributes(vec![("aria-disabled", "true".into())]);
+        let mut tree = AppTree::new();
+        let scope = tree.push_view(tree.root(), "").unwrap();
+        let root = tree.push_view(scope, "").unwrap();
+        let first = tree.push_view(root, "").unwrap();
+        let second = tree.push_view(root, "").unwrap();
+        tree.set_presentation(second, disabled());
+        tree.set_binding(root, ViewInput::group(root, vec![first, second], heard));
+        let may = |tree: &AppTree| [first, second].map(|id| ViewInput::may_focus(tree, id));
+        assert_eq!(may(&tree), [true, false]);
+        assert!(!ViewInput::dispatch(
+            &mut tree,
+            root,
+            ViewEvent::Focus(second),
+            0.
+        ));
+
+        tree.set_presentation(root, TabindexFocus);
+        assert_eq!(may(&tree), [true, true]);
+        let focus =
+            |tree: &mut AppTree, id| ViewInput::dispatch(tree, root, ViewEvent::Focus(id), 0.);
+        assert!(focus(&mut tree, second));
+        assert!(!focus(&mut tree, first), "the move the view asked for");
+        assert!(!focus(&mut tree, scope), "not a member");
+
+        tree.set_presentation(root, disabled());
+        assert_eq!(may(&tree), [false, false]);
+        assert!(!focus(&mut tree, second));
+        tree.set_presentation(root, ElementAttributes(Vec::new()));
+        tree.set_presentation(scope, DisabledScope);
+        assert_eq!(may(&tree), [false, false]);
+        assert!(!focus(&mut tree, second));
+    }
+
+    #[test]
+    fn arrows_and_the_ends_have_a_shifted_name() {
+        for name in [
+            "ArrowUp",
+            "ArrowDown",
+            "ArrowLeft",
+            "ArrowRight",
+            "Home",
+            "End",
+        ] {
+            assert_eq!(shifted_key(name), Some(&*format!("Shift+{name}")));
+        }
+        assert_eq!(shifted_key("Enter"), None);
+        assert_eq!(shifted_key("PageUp"), None);
     }
 }

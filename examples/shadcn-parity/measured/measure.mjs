@@ -7,10 +7,11 @@
 // change. A cell is stored as its difference from the first cell of the same
 // part and theme: read it with expand().
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { partition } from '../checks.mjs';
 import { checkFollowed, checkLengths, lengthProbes, multiple, ownLengths, readLengths } from './lengths.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -505,6 +506,44 @@ export function pages(system, spec) {
     })));
 }
 
+// The file of a system that says about how many seconds one page of a component
+// takes `verify.mjs` in CI, estimated from the times of whole jobs; runners
+// differ up to two times. A component that is not named gets `PAGE_DEFAULT`.
+const PAGE_SECONDS = 'verify-seconds.json';
+const PAGE_DEFAULT = 400;
+// The places of a component are compared with its first page.
+const POSITIONS_SECONDS = 60;
+
+// A component without "verify" is one page, which has no theme and direction.
+export const pageName = (system, component, page) =>
+  [`${system}/${component}`, ...(page ? [page.theme, page.dir] : [])].join(' ');
+
+// Every page that `verify.mjs` compares, with its time. Without `wanted`, those
+// of all components.
+export function verifiedPages(folder, wanted = []) {
+  const json = path => JSON.parse(readFileSync(path, 'utf8'));
+  return readdirSync(folder).sort().filter(name => existsSync(join(folder, name, 'system.json'))).flatMap(name => {
+    const system = json(join(folder, name, 'system.json'));
+    const times = join(folder, name, PAGE_SECONDS);
+    const known = existsSync(times) ? json(times) : {};
+    return readdirSync(join(folder, name)).sort().filter(file => file.endsWith('.spec.json')).flatMap(file => {
+      const component = file.slice(0, -'.spec.json'.length);
+      const spec = json(join(folder, name, file));
+      if (spec.rendered === false || (wanted.length && !wanted.includes(component))) return [];
+      const seconds = known[component] ?? PAGE_DEFAULT;
+      if (!spec.verify) return [{ name: pageName(name, component), seconds }];
+      return pages(system, spec).map((page, i) => ({
+        name: pageName(name, component, page),
+        seconds: seconds + (i === 0 && spec.verify.positions ? POSITIONS_SECONDS : 0),
+      }));
+    });
+  });
+}
+
+// The pages in `count` parts of about the same time.
+export const pageParts = (entries, count) => partition(entries, count)
+  .map(part => ({ seconds: part.seconds, names: new Set(part.entries.map(entry => entry.name)) }));
+
 // Whether `axis` has every value `when` names.
 export const matches = (when = {}, axis) => Object.entries(when).every(([name, value]) => axis[name] === value);
 
@@ -879,7 +918,12 @@ async function measurePage(tools, page, system, spec, address, targets, instance
         // What is called unreachable must be.
         const claimed = instances.filter(instance => !instance.opening && !reachable.includes(instance));
         if (claimed.length && STATES[state].focus) {
-          await drive(cdp, evaluate, state, claimed, instance => {
+          // Reached with everything the state asks for: the keyboard alone does
+          // not reach a state that also needs a pointer the element lets through.
+          await drive(cdp, evaluate, state, claimed, async (instance, holds) => {
+            for (const [selector, matched, expected] of holds) {
+              if (await evaluate(cdp, inPage((s, m) => find(s).matches(m), selector, matched)) !== expected) return;
+            }
             throw new Error(`${state} reaches ${instance.focus}, which "unreachable" lists`);
           });
         }

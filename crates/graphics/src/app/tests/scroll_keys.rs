@@ -54,13 +54,6 @@ fn node(app: &WgpuApp, is: impl Fn(&NodeKind) -> bool) -> NodeId {
     found.expect("the node").id
 }
 
-fn custom(app: &WgpuApp, name: &str) -> NodeId {
-    node(
-        app,
-        |kind| matches!(kind, NodeKind::Custom { type_name, .. } if type_name == name),
-    )
-}
-
 fn x(app: &WgpuApp, id: NodeId) -> f32 {
     app.interaction
         .scroll_offsets_x
@@ -171,11 +164,19 @@ fn a_control_that_uses_the_arrows_keeps_them_at_its_end() {
     let content = View::new().child(tabs).child(block("w-125 h-12"));
     let mut app = app(Mikui::new().child(area().child(content)));
     let id = app.scroll_area_ids()[0];
-    app.interaction.focused_node = Some(custom(&app, "tabs"));
+    let trigger = {
+        let core = app.core.as_ref().unwrap().borrow();
+        let tree = core.tree();
+        let found = tree
+            .nodes()
+            .find_map(|node| mikui_core::components::tabs::read(tree, node.id));
+        found.expect("the tabs").triggers[0]
+    };
+    app.interaction.focused_node = Some(trigger);
     // As the key handler chains them.
     for _ in 0..3 {
         assert!(
-            app.apply_custom_control_key_down(RIGHT, false) || app.apply_key_to_scroll_area(RIGHT)
+            app.apply_focused_view_input_key(RIGHT, false) || app.apply_key_to_scroll_area(RIGHT)
         );
     }
     assert_eq!(x(&app, id), 0.0);

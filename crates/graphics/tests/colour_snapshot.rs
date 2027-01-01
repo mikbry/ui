@@ -148,7 +148,6 @@ fn theme_sections(doc: &mut Doc, name: &str, theme: &WgpuTheme) {
         &format!("{name} segmented_select"),
         &theme.segmented_select(),
     );
-    doc.section(&format!("{name} tabs_list"), &theme.tabs_list());
     doc.section(&format!("{name} select_list"), &theme.select_list());
     doc.section(&format!("{name} progress_bar"), &theme.progress_bar());
     doc.section(&format!("{name} counter_chip"), &theme.counter_chip());

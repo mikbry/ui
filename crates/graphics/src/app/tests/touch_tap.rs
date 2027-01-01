@@ -6,7 +6,7 @@ use std::rc::Rc;
 use mikui_core::components::select::{list_touched, SelectOption};
 use mikui_core::components::{
     Button, Checkbox, Combobox, Component, DropdownMenu, MenuEntry, Mikui, ScrollArea,
-    SegmentedSelect, Select, Switch, View,
+    SegmentedSelect, Select, Switch, TabItem, Tabs, Text, View,
 };
 use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
 use mikui_runtime::NodeId;
@@ -119,6 +119,47 @@ fn a_tap_presses_a_button_a_switch_and_a_checkbox_once() {
             assert_eq!(count.get(), taps);
         }
     }
+}
+
+#[test]
+fn a_tap_selects_a_tab_when_it_is_lifted_and_a_disabled_one_not() {
+    use mikui_core::components::tabs;
+
+    let chosen = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&chosen);
+    let mut app = app(Tabs::new()
+        .tab("A", Text::new("first"))
+        .tab("B", Text::new("second"))
+        .item(TabItem::new("C").content(Text::new("third")).disabled(true))
+        .on_change(move |index| log.borrow_mut().push(index)));
+    let triggers = {
+        let core = app.core().unwrap().borrow();
+        let tree = core.tree();
+        let tabs = tree.get(tree.root()).unwrap().children[0];
+        tabs::read(tree, tabs).unwrap().triggers
+    };
+    let center = |app: &WgpuApp, at: usize| {
+        let layout = app.layouts.iter().find(|l| l.node == triggers[at]);
+        layout.unwrap().rect.center()
+    };
+    let second = center(&app, 1);
+    let away = moved(second, 0., 200.);
+
+    touch(&mut app, TouchPhase::Started, 1, second);
+    touch(&mut app, TouchPhase::Moved, 1, away);
+    touch(&mut app, TouchPhase::Ended, 1, away);
+    assert!(chosen.borrow().is_empty());
+    assert_eq!(app.interaction.focused_node, None);
+
+    touch(&mut app, TouchPhase::Started, 1, second);
+    assert!(chosen.borrow().is_empty());
+    touch(&mut app, TouchPhase::Ended, 1, second);
+    assert_eq!(*chosen.borrow(), [1]);
+    assert_eq!(app.interaction.focused_node, Some(triggers[1]));
+
+    let third = center(&app, 2);
+    tap(&mut app, third);
+    assert_eq!(*chosen.borrow(), [1]);
 }
 
 #[test]

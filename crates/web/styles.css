@@ -1378,64 +1378,6 @@
     height: 100%;
   }
 
-  /* `Tabs` (#581): mirrors real shadcn/Radix `TabsList`/`TabsTrigger` —
-     a muted track (`bg-muted`) with the active trigger lifted onto
-     `--background` with a shadow, unlike `.segmented-select`'s flat,
-     background-less track (see that rule's own comment for why those
-     two differ: `ToggleGroup`'s recipe, not `Tabs`'). `aria-selected`
-     (not a `data-[state=active]` attribute Radix itself uses, since
-     `render_tabs` already sets the native ARIA state it needs anyway)
-     is what `.tabs-trigger-active` below keys off for the one state this
-     module's hand-rolled DOM glue can't read a CSS `:checked`-style
-     pseudo-class for — same reason `.segmented-select-option[aria-
-     checked="true"]` above exists. */
-  :where(.tabs-list) {
-    display: inline-flex;
-    /* #581: `styles.css` declares "no reset" (this module's header
-       comment) — without `box-sizing: border-box` here, the `padding`
-       below adds *on top of* `height` under the UA default `content-
-       box`, landing at 2.75rem (44px) instead of the intended 2.25rem
-       (36px) `h-9` recipe (same value `.segmented-select-option`'s own
-       comment pins against the real DOM fixture) — `.segmented-select`
-       itself never hits this because it sets `height` only on its
-       *options*, never alongside `padding` on the track itself. */
-    box-sizing: border-box;
-    height: 2.25rem;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--radius-md, 8px);
-    background-color: var(--muted, oklch(0.97 0 0));
-    padding: 0.25rem;
-  }
-
-  :where(.tabs-trigger) {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    white-space: nowrap;
-    border: none;
-    background-color: transparent;
-    color: inherit;
-    border-radius: var(--radius-sm, 6px);
-    padding: 0.125rem 0.75rem;
-    font-size: 0.875rem;
-    line-height: calc(1.25 / 0.875);
-    font-weight: 500;
-    cursor: pointer;
-    transition: color 0.15s, background-color 0.15s, box-shadow 0.15s;
-  }
-
-  :where(.tabs-trigger-active) {
-    background-color: var(--background, oklch(1 0 0));
-    color: var(--foreground, oklch(0.145 0 0));
-    box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
-  }
-
-  :where(.tabs-trigger:disabled) {
-    opacity: 0.5;
-    pointer-events: auto;
-  }
-
   /* `Select` (#581): a real `<select>`, same chrome recipe as
      `.text-field` above (border/radius/focus-ring/disabled-opacity
      tokens all reused — shadcn's own `select.tsx` trigger shares
@@ -1639,7 +1581,7 @@
 
   /* Removing the transition properties also cancels transitions already running. */
   :where(:root[data-mikui-reduced-motion] [data-mikui-root] :is(
-    .scroll-area, .scroll-area-viewport, .table-row, .text-field, .segmented-select-option, .textarea, .tabs-trigger, .select, .checkbox
+    .scroll-area, .scroll-area-viewport, .table-row, .text-field, .segmented-select-option, .textarea, .select, .checkbox
   )) {
     transition-property: none;
   }
@@ -5705,14 +5647,6 @@
     outline: 2px solid var(--ring, oklch(0.708 0 0));
     outline-offset: 3px;
   }
-  /* The reference's tab also has a solid 1px outline. */
-  :where(.tabs-trigger:focus-visible) {
-    outline: 1px solid var(--ring, oklch(0.708 0 0));
-    box-shadow: inset 0 0 0 1px var(--ring, oklch(0.708 0 0)), 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
-  }
-  :where(.tabs-trigger-active:focus-visible) {
-    box-shadow: inset 0 0 0 1px var(--ring, oklch(0.708 0 0)), 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent), 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
-  }
   /* A Breadcrumb link is a plain link in the reference: the browser's own
      outline, in the default colour, and no Button ring. */
   :where([data-slot="breadcrumb-item"] > a.btn-link:focus-visible) {
@@ -6871,6 +6805,386 @@
   }
 }
 /* generated: slider, end */
+
+/* generated: tabs, start */
+/* From shadcn-nova/tabs.json, sha256 c0188d820b3031fddc1cd9a9fa24d0ccac1615173d88b9b7fcf4a227531c6774. Do not edit. */
+@layer mikui-defaults {
+  :where([data-mikui-root] .tabs-list[role=tablist]) {
+    align-items: center;
+    box-sizing: border-box;
+    color: var(--muted-foreground, oklch(0.556 0 0));
+    display: flex;
+    justify-content: center;
+    padding: 3px;
+  }
+  :where([data-mikui-root] .tabs-list[role=tablist]:not([data-variant=line])) {
+    background-color: var(--muted, oklch(0.97 0 0));
+    border-radius: var(--radius, 10px);
+    column-gap: normal;
+    row-gap: normal;
+  }
+  :where([data-mikui-root] .tabs-list[role=tablist][data-variant=line]) {
+    background-color: transparent;
+    border-radius: 0px;
+    column-gap: 4px;
+    row-gap: 4px;
+  }
+  :where([data-mikui-root] .tabs-list[role=tablist]:not([data-orientation=vertical])) {
+    flex-direction: row;
+    height: 32px;
+  }
+  :where([data-mikui-root] .tabs-list[role=tablist][data-orientation=vertical]) {
+    flex-direction: column;
+    height: auto;
+  }
+
+  :where([data-mikui-root] [role=tabpanel][data-slot=tabs-content]) {
+    box-sizing: border-box;
+    flex-basis: 0%;
+    flex-grow: 1;
+    font-size: 14px;
+    line-height: calc(20 / 14);
+    outline-style: none;
+  }
+
+  :where([data-mikui-root] .tabs) {
+    box-sizing: border-box;
+    column-gap: 8px;
+    display: flex;
+    row-gap: 8px;
+  }
+  :where([data-mikui-root] .tabs:not([data-orientation=vertical])) {
+    flex-direction: column;
+  }
+  :where([data-mikui-root] .tabs[data-orientation=vertical]) {
+    flex-direction: row;
+  }
+}
+/* generated: tabs, end */
+
+/* generated: tabs-trigger, start */
+/* From shadcn-nova/tabs-trigger.json, sha256 356b62026750348a9cba2ad2d1d86d8fbe817e4a27237fda2241434c27e2e12f. Do not edit. */
+@layer mikui-defaults {
+  :where([data-mikui-root] .tabs-trigger[role=tab]) {
+    align-items: center;
+    appearance: button;
+    border-bottom-style: solid;
+    border-left-style: solid;
+    border-radius: calc(var(--radius, 10px) * 0.8);
+    border-right-style: solid;
+    border-top-style: solid;
+    border-width: 1px;
+    column-gap: 6px;
+    display: flex;
+    flex-basis: 0%;
+    flex-grow: 1;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: calc(20 / 14);
+    padding-bottom: 2px;
+    padding-top: 2px;
+    position: relative;
+    row-gap: 6px;
+    text-wrap-mode: nowrap;
+    transition-duration: 0.15s;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *):not(:is([data-variant=line] > *)):not([data-active])) {
+    background-color: transparent;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *):not(:is([data-variant=line] > *))[data-active]) {
+    background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 30%, transparent);
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *):is([data-variant=line] > *):not([data-active])) {
+    background-color: transparent;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *):is([data-variant=line] > *)[data-active]) {
+    background-color: transparent;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *):not(:is([data-variant=line] > *)):not([data-active])) {
+    background-color: transparent;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *):not(:is([data-variant=line] > *))[data-active]) {
+    background-color: var(--background, oklch(1 0 0));
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *):is([data-variant=line] > *):not([data-active])) {
+    background-color: transparent;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *):is([data-variant=line] > *)[data-active]) {
+    background-color: transparent;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *):not(:is([data-variant=line] > *)):not([data-active]):not(:focus-visible)) {
+    border-color: transparent;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *):not(:is([data-variant=line] > *)):not([data-active]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *):not(:is([data-variant=line] > *))[data-active]:not(:focus-visible)) {
+    border-color: var(--input, oklch(0.922 0 0));
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *):not(:is([data-variant=line] > *))[data-active]:focus-visible) {
+    border-color: var(--input, oklch(0.922 0 0));
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *):is([data-variant=line] > *):not([data-active]):not(:focus-visible)) {
+    border-color: transparent;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *):is([data-variant=line] > *):not([data-active]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *):is([data-variant=line] > *)[data-active]:not(:focus-visible)) {
+    border-color: transparent;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *):is([data-variant=line] > *)[data-active]:focus-visible) {
+    border-color: transparent;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *):not(:is([data-variant=line] > *)):not([data-active]):not(:focus-visible)) {
+    border-color: transparent;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *):not(:is([data-variant=line] > *)):not([data-active]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *):not(:is([data-variant=line] > *))[data-active]:not(:focus-visible)) {
+    border-color: transparent;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *):not(:is([data-variant=line] > *))[data-active]:focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *):is([data-variant=line] > *):not([data-active]):not(:focus-visible)) {
+    border-color: transparent;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *):is([data-variant=line] > *):not([data-active]):focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *):is([data-variant=line] > *)[data-active]:not(:focus-visible)) {
+    border-color: transparent;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *):is([data-variant=line] > *)[data-active]:focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(:is([data-variant=line] > *)):not([data-active]):not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(:is([data-variant=line] > *)):not([data-active]):focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(:is([data-variant=line] > *))[data-active]:not(:focus-visible)) {
+    box-shadow: 0px 1px 3px 0px rgba(0, 0, 0, 0.1), 0px 1px 2px -1px rgba(0, 0, 0, 0.1);
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(:is([data-variant=line] > *))[data-active]:focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent), 0px 1px 3px 0px rgba(0, 0, 0, 0.1), 0px 1px 2px -1px rgba(0, 0, 0, 0.1);
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is([data-variant=line] > *):not([data-active]):not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is([data-variant=line] > *):not([data-active]):focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is([data-variant=line] > *)[data-active]:not(:focus-visible)) {
+    box-shadow: none;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is([data-variant=line] > *)[data-active]:focus-visible) {
+    box-shadow: 0px 0px 0px 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *):not([data-active])) {
+    color: var(--muted-foreground, oklch(0.556 0 0));
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *)[data-active]) {
+    color: var(--foreground, oklch(0.145 0 0));
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *):not([data-active])) {
+    color: color-mix(in oklab, var(--foreground, oklch(0.145 0 0)) 60%, transparent);
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *)[data-active]) {
+    color: var(--foreground, oklch(0.145 0 0));
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not([data-orientation=vertical])) {
+    justify-content: center;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab][data-orientation=vertical]) {
+    justify-content: flex-start;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(:is(:disabled, [aria-disabled=true]))) {
+    opacity: 1;
+    --mikui-disabled-opacity: 1;
+    pointer-events: auto;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is(:disabled, [aria-disabled=true])) {
+    opacity: 0.5;
+    --mikui-disabled-opacity: 0.5;
+    pointer-events: none;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(:focus-visible)) {
+    outline-color: color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    outline-style: none;
+    outline-width: 3px;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:focus-visible) {
+    outline-color: var(--ring, oklch(0.708 0 0));
+    outline-style: solid;
+    outline-width: 1px;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:dir(ltr):has(> [data-icon=inline-end])) {
+    padding-left: 6px;
+    padding-right: 4px;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:dir(ltr):has(> [data-icon=inline-start])) {
+    padding-left: 4px;
+    padding-right: 6px;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:dir(ltr):not(:has(> [data-icon=inline-end]), :has(> [data-icon=inline-start]), :has(> svg:not([data-icon])))) {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:dir(ltr):has(> svg:not([data-icon]))) {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:dir(rtl):has(> [data-icon=inline-end])) {
+    padding-left: 4px;
+    padding-right: 6px;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:dir(rtl):has(> [data-icon=inline-start])) {
+    padding-left: 6px;
+    padding-right: 4px;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:dir(rtl):not(:has(> [data-icon=inline-end]), :has(> [data-icon=inline-start]), :has(> svg:not([data-icon])))) {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:dir(rtl):has(> svg:not([data-icon]))) {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+  @media (hover: hover) {
+    :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *):not([data-active]):hover) {
+      color: var(--foreground, oklch(0.145 0 0));
+    }
+    :where([data-mikui-root] .tabs-trigger[role=tab]:is(.dark *)[data-active]:hover) {
+      color: var(--foreground, oklch(0.145 0 0));
+    }
+    :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *):not([data-active]):hover) {
+      color: var(--foreground, oklch(0.145 0 0));
+    }
+    :where([data-mikui-root] .tabs-trigger[role=tab]:not(.dark *)[data-active]:hover) {
+      color: var(--foreground, oklch(0.145 0 0));
+    }
+  }
+
+  :where([data-mikui-root] .tabs-trigger[role=tab])::after {
+    background-color: var(--foreground, oklch(0.145 0 0));
+    box-sizing: border-box;
+    content: "";
+    display: block;
+    font-size: 14px;
+    position: absolute;
+    transition-duration: 0.15s;
+    transition-property: opacity;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not([data-orientation=vertical]))::after {
+    bottom: -5px;
+    height: 2px;
+    top: auto;
+    width: auto;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab][data-orientation=vertical])::after {
+    bottom: 0px;
+    height: auto;
+    top: 0px;
+    width: 2px;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:dir(ltr):not([data-orientation=vertical]))::after {
+    left: 0px;
+    right: 0px;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:dir(ltr)[data-orientation=vertical])::after {
+    left: auto;
+    right: -4px;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:dir(rtl):not([data-orientation=vertical]))::after {
+    left: 0px;
+    right: 0px;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:dir(rtl)[data-orientation=vertical])::after {
+    left: -4px;
+    right: auto;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(:is([data-variant=line] > *)):not([data-active]))::after {
+    opacity: 0;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not(:is([data-variant=line] > *))[data-active])::after {
+    opacity: 0;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is([data-variant=line] > *):not([data-active]))::after {
+    opacity: 0;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:is([data-variant=line] > *)[data-active])::after {
+    opacity: 1;
+  }
+}
+/* generated: tabs-trigger, end */
+
+/* generated: tabs-icon, start */
+/* From shadcn-nova/tabs-icon.json, sha256 fb7f0e57ceac672edf7a335c88171fe5fc017c6086f952db0a5613986d695422. Do not edit. */
+@layer mikui-defaults {
+  :where([data-mikui-root] .tabs-trigger[role=tab] > svg) {
+    box-sizing: border-box;
+    flex-shrink: 0;
+    height: 16px;
+    pointer-events: none;
+    vertical-align: middle;
+    width: 16px;
+  }
+}
+/* generated: tabs-icon, end */
+
+/* What the measured Tabs rules above cannot say: sizes that follow from the
+   layout, and what a page's reset did for a button. After the generated rules,
+   which weigh the same. */
+@layer mikui-defaults {
+  /* The wrapper's `display` comes after `.hidden` and would undo it. */
+  :where([data-mikui-root] .tabs.hidden) {
+    display: none;
+  }
+  :where([data-mikui-root] .tabs-list[role=tablist]) {
+    width: fit-content;
+    /* What the reference page's reset gives a border: none shows without a width. */
+    border-color: var(--border, oklch(0.922 0 0));
+  }
+  :where([data-mikui-root] .tabs-list[role=tablist][data-orientation=vertical]) {
+    height: fit-content;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]) {
+    margin: 0;
+    font-family: inherit;
+    font-style: inherit;
+    font-stretch: inherit;
+    font-variant: inherit;
+    font-feature-settings: inherit;
+    font-variation-settings: inherit;
+    letter-spacing: inherit;
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab]:not([data-orientation=vertical])) {
+    height: calc(100% - 1px);
+  }
+  :where([data-mikui-root] .tabs-trigger[role=tab][data-orientation=vertical]) {
+    width: 100%;
+  }
+  :where(:root[data-mikui-reduced-motion] [data-mikui-root] .tabs-trigger[role=tab]) {
+    transition-property: none;
+  }
+  :where(:root[data-mikui-reduced-motion] [data-mikui-root] .tabs-trigger[role=tab])::after {
+    transition-property: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :where([data-mikui-root] .tabs-trigger[role=tab]) {
+      transition-property: none;
+    }
+    :where([data-mikui-root] .tabs-trigger[role=tab])::after {
+      transition-property: none;
+    }
+  }
+}
 
 /* As for the other controls: removing the transition properties also cancels
    transitions already running. After the generated rules, which name the

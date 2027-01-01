@@ -267,13 +267,8 @@ fn textarea_edit_write_back_is_host_runnable_without_a_browser() {
 
 #[test]
 fn tabs_lowers_into_runtime_as_a_wrapper_with_a_tabs_bar_and_one_panel_per_tab() {
-    // #581: `mikui-web`'s DOM construction (`render_node`'s "tabs"
-    // special-case) needs a real browser — see the module doc — but the
-    // lowering (`Tabs::lower_to_tree`'s "wrapper View + a Custom bar +
-    // sibling panel Views" shape — see that type's own doc for
-    // why no backend's `Custom` node owns real children) + the
-    // `mikui_core::components::tabs::select` write-back `render_tabs`'s
-    // `onclick`/`onkeydown` handlers call do not.
+    // #581: the DOM construction needs a real browser (see the module doc),
+    // the lowering does not.
     let core = mikui_core::components::Mikui::new().child(
         Tabs::new()
             .tab("Account", Text::new("Account panel"))
@@ -287,27 +282,21 @@ fn tabs_lowers_into_runtime_as_a_wrapper_with_a_tabs_bar_and_one_panel_per_tab()
     assert_eq!(wrapper.children.len(), 3, "one bar + one panel per tab");
 
     let bar = core.tree().get(wrapper.children[0]).unwrap();
-    let NodeKind::Custom { type_name, props } = &bar.kind else {
-        panic!("expected the first child to be the \"tabs\" Custom bar")
-    };
-    assert_eq!(type_name, "tabs");
-    assert_eq!(props["labels"], serde_json::json!(["Account", "Password"]));
-    assert_eq!(props["selected"], serde_json::json!(1));
-    assert_eq!(props["disabled"], serde_json::json!(false));
+    assert_eq!(bar.children.len(), 2, "one trigger per tab");
+    let tabs = mikui_core::components::tabs::read(core.tree(), wrapper_id).unwrap();
+    assert_eq!(tabs.labels, ["Account", "Password"]);
+    assert_eq!(tabs.selected, Some(1));
+    assert!(!tabs.disabled);
 
     let panel0 = core.tree().get(wrapper.children[1]).unwrap();
     let panel1 = core.tree().get(wrapper.children[2]).unwrap();
-    assert_eq!(panel0.class.raw(), "hidden");
-    assert_eq!(panel1.class.raw(), "");
+    assert_eq!(panel0.class.raw(), "text-sm hidden");
+    assert_eq!(panel1.class.raw(), "text-sm");
 }
 
 #[test]
 fn tabs_select_write_back_is_host_runnable_without_a_browser() {
-    // The `sync_tabs`/`render_tabs` DOM glue needs a real browser, but
-    // the write-back path it drives — `mikui_core::components::tabs::
-    // select`/`select_next` — does not, same as
-    // `textarea_edit_write_back_is_host_runnable_without_a_browser`
-    // above exercises for `edit`.
+    // The write-back path of a selection needs no browser.
     let mut core = mikui_core::components::Mikui::new().child(
         Tabs::new()
             .tab("A", Text::new("a"))
@@ -315,22 +304,19 @@ fn tabs_select_write_back_is_host_runnable_without_a_browser() {
     );
     let root = core.tree().get(core.tree().root()).unwrap();
     let wrapper_id = root.children[0];
-    let bar_id = core.tree().get(wrapper_id).unwrap().children[0];
 
-    mikui_core::components::tabs::select_next(core.tree_mut(), bar_id);
+    mikui_core::components::tabs::select_next(core.tree_mut(), wrapper_id);
 
-    let NodeKind::Custom { props, .. } = &core.tree().get(bar_id).unwrap().kind else {
-        panic!("expected a Custom node")
-    };
-    assert_eq!(props["selected"], serde_json::json!(1));
+    let tabs = mikui_core::components::tabs::read(core.tree(), wrapper_id).unwrap();
+    assert_eq!(tabs.selected, Some(1));
     let wrapper = core.tree().get(wrapper_id).unwrap();
     assert_eq!(
         core.tree().get(wrapper.children[1]).unwrap().class.raw(),
-        "hidden"
+        "text-sm hidden"
     );
     assert_eq!(
         core.tree().get(wrapper.children[2]).unwrap().class.raw(),
-        ""
+        "text-sm"
     );
 }
 

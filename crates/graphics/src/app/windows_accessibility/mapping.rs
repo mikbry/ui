@@ -23,6 +23,9 @@ fn role_of(control: Control) -> Role {
         Control::RadioItem => Role::MenuItemRadio,
         Control::List => Role::ListBox,
         Control::ListItem => Role::ListBoxOption,
+        Control::TabList => Role::TabList,
+        Control::Tab => Role::Tab,
+        Control::TabPanel => Role::TabPanel,
         Control::ComboBox => Role::ComboBox,
         // UIA Edit, for several lines too.
         Control::Edit => Role::TextInput,
@@ -58,7 +61,7 @@ fn describe(node: &mut Node, element: &Element, providers: &Providers) {
     }) {
         node.set_toggled(Toggled::from(on));
     }
-    if element.control == Control::ListItem {
+    if matches!(element.control, Control::ListItem | Control::Tab) {
         if let Some(chosen) = element.selected {
             node.set_selected(chosen);
         }

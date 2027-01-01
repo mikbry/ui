@@ -1174,6 +1174,17 @@ jobs:
         env:
           WASM_BINDGEN_TEST_WEBDRIVER_JSON: webdriver-canvas.json
         run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --test scrollbars_canvas
+      # These draw too.
+      - name: Run the canvas Tabs and view focus tests
+        env:
+          WASM_BINDGEN_TEST_WEBDRIVER_JSON: webdriver-canvas.json
+          WASM_BINDGEN_TEST_TIMEOUT: '180'
+        run: wasm-pack test --headless --chrome crates/web --locked --features webgpu --test tabs_keys_canvas --test tabs_panel_focus_canvas --test view_focus_canvas --test blank_press_canvas
+      # The browser's own mouse, touch and keys, in the DOM and in the canvas.
+      - name: Run the view focus script with real input
+        env:
+          CHROME_EXTRA_ARGS: --disable-dev-shm-usage --use-webgpu-adapter=swiftshader --use-angle=swiftshader
+        run: crates/web/tests/run_view_focus.sh
       # The tests inside the library skip under Node unless asked for a browser.
       - name: Run the Switch tests inside the library in the browser
         env:
@@ -1294,12 +1305,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     runs-on: ubuntu-latest
-    # Every tenth page each. The software adapter draws a whole page for every
-    # state: about 16 to 30 minutes, estimated from a run in five parts. A
-    # multiple of four gives one part the same theme and direction of every
-    # component, so all the long pages.
+    # Parts of about the same time (`pageParts` in `measured/measure.mjs`). The
+    # software adapter draws a whole page for every state: about 18 minutes,
+    # estimated from two runs in ten parts; runners differ up to two times.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -1308,7 +1318,7 @@ jobs:
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
           WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
-        run: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/10
+        run: node examples/shadcn-parity/measured/verify.mjs --part ${{ matrix.part }}/12
 
   shadcn-parity-reference:
     # #1367: the measuring tool and what it reads from the reference.
@@ -1318,7 +1328,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     # A few specs each, under 15 minutes of a developer machine; part 3 also
     # has the tests.
@@ -1354,6 +1364,7 @@ jobs:
             case "$component" in
               button | switch) part=1 ;;
               button-link | select-trigger | slider) part=2 ;;
+              tabs | tabs-icon | tabs-trigger) part=4 ;;
               *) part=3 ;;
             esac
             [ "$part" = "${{ matrix.part }}" ] || continue
