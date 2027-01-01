@@ -319,6 +319,28 @@ fn focus_moves_the_ring_the_border_and_the_outline() {
 }
 
 #[test]
+fn an_outline_on_its_way_is_cut_to_whole_device_pixels() {
+    let _lock = preference();
+    let tree = tree(view(Variant::Default));
+    let node = triggers(&tree)[1];
+    let focused = Input {
+        focused: Some(node),
+        ..Default::default()
+    };
+    // A quarter of the way it is between 2.5 and 3 px.
+    for (scale, width) in [(1., 2.), (2., 2.5)] {
+        let mut host = Host::new();
+        host.registry.set_device_pixel_ratio(scale);
+        host.frame(0, &tree, Input::default());
+        host.frame(1000, &tree, focused);
+        let out = host.frame(1037, &tree, focused);
+        let own = rect(&out, node);
+        let outline = quad_at(&out, own.expand(width)).expect("outline");
+        assert_eq!(outline.stroke.unwrap().width, width, "at {scale}x");
+    }
+}
+
+#[test]
 fn the_ring_of_the_selected_trigger_grows_beside_its_drop_shadow() {
     let _lock = preference();
     let tree = tree(view(Variant::Default));

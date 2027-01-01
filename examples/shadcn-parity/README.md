@@ -866,6 +866,10 @@ it fades shape by shape there. Drawn directly that looks as the reference's
 group does; blended in linear light, the partly covered pixels of its text fade
 more slowly. A disabled Switch changed from code fades but is not compared, as
 the canvas page cannot disable one. A change of theme is painted at once.
+Of the Tabs it compares what the painter was given for two triggers, in light and
+dark, both variants: hover, keyboard focus, a selection, one turned back and
+reduced motion, and the focus again with Chrome started at a scale of 2, where it
+cuts an outline on its way to device pixels.
 
 - A panel drawn in a portal: `open` names what to press and the panel that
   appears, and `when` the combinations that have it open (`park` moves the

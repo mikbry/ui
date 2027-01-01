@@ -112,6 +112,7 @@ pub(super) fn shown(
 ) -> Shown {
     let resolve = |paint| preformatted::color(paint, ctx.theme);
     let shadows = layers(look.shadows, ctx);
+    let scale = ctx.registry.device_pixel_ratio;
     let mut motion = ctx.registry.transitions.borrow_mut();
     let channel = |part, property| Channel::new(tree, node, part, property);
     let all = &trigger::ROOT_TRANSITION;
@@ -122,7 +123,7 @@ pub(super) fn shown(
     let border = color(&mut motion, "border-color", look.border);
     let text = color(&mut motion, "color", look.text);
     // As in a browser: the style of an outline changes at once, its width and
-    // colour move, and a width on the way is cut to whole CSS pixels.
+    // colour move, and a width on the way is cut to whole device pixels.
     let outline_color = color(
         &mut motion,
         "outline-color",
@@ -137,9 +138,12 @@ pub(super) fn shown(
         fill,
         border,
         shadows: moved_layers(&mut motion, channel, shadows),
-        outline: look
-            .outline
-            .map(|_| (outline_color, outline_width.floor().max(1.))),
+        outline: look.outline.map(|_| {
+            (
+                outline_color,
+                (outline_width * scale).floor().max(1.) / scale,
+            )
+        }),
         text,
         underline: motion.number(
             channel("underline", "opacity"),

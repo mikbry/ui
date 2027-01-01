@@ -138,7 +138,7 @@ export const CHECKS = [
   // `ink` on the dark theme is run by hand: README.
   check('invalid', 120, 'webgpu', 'verify-invalid.mjs', ['edges', 'colours', 'ink', 'light']),
   // The reference shows a thumb's ring on hover only with a pointing device.
-  check('motion', 75, 'webgpu-pointer'),
+  check('motion', 134, 'webgpu-pointer'),
   check('native-select', 34),
   check('navigation-menu', 52),
   check('pagination', 29),
