@@ -585,3 +585,12 @@ impl Scene {
         self.push(Primitive::VectorPath(path));
     }
 }
+
+// A scene is plain data: it may be built on one thread and drawn on another,
+// and read from several at once. This must hold with and without Slug; the
+// build fails here if a primitive ever carries something bound to a thread.
+const _: () = {
+    const fn sendable_and_shareable<T: Send + Sync>() {}
+    sendable_and_shareable::<Scene>();
+    sendable_and_shareable::<Primitive>();
+};
