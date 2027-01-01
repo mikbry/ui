@@ -1,7 +1,9 @@
 //! Form composition over ordinary Views, Labels and controls. Only controls
 //! with an accessible label target on all three backends are accepted.
 
-use mikui_runtime::view_geometry::{ContentInsets, ElementAttributes, ResponsiveRow, ViewGeometry};
+use mikui_runtime::view_geometry::{
+    ContentInsets, ElementAttributes, GroupOpacity, ResponsiveRow, ViewGeometry,
+};
 pub use mikui_runtime::FieldOrientation;
 use mikui_runtime::{
     AppTree, ButtonVariant, ClassParseError, FieldSlot, NodeId, NodeKind, TextVariant,
@@ -787,6 +789,7 @@ impl LowerToTree for Field {
         // The reference's badge is in the label, and fades with it.
         if let (true, Some(badge)) = (disabled, badge_node) {
             tree.declare_opacity(badge, style.disabled_opacity);
+            tree.set_presentation(badge, GroupOpacity);
         }
         if !self.errors.is_empty() {
             let error = view(tree, content, style.error, FieldSlot::Error)?;

@@ -895,7 +895,7 @@ struct CacheEntry {
 /// contain, unless it is outside the cache (the automatic tooltip) or in a
 /// `Custom` subtree, which is never cached, the built-in measured Badge
 /// apart. That Badge also reads the registry's passive hover, whose changes
-/// evict the same way.
+/// evict the same way, as those of `WalkOptions::focused_node` do.
 #[derive(Default)]
 pub struct WalkCache {
     entries: HashMap<NodeId, CacheEntry>,
@@ -910,6 +910,7 @@ pub struct WalkCache {
     last_hovered_node: Option<NodeId>,
     /// The box hovered without a hit, which may be another node than the above.
     last_passive_node: Option<NodeId>,
+    last_focused_node: Option<NodeId>,
     /// The triggers of the popovers that were open.
     last_popovers: Vec<NodeId>,
     /// A walk of this app has captured a snapshot, so every entry it makes
@@ -972,12 +973,19 @@ impl WalkCache {
         }
     }
 
-    /// Evict what a hover change can repaint: the entries of the node that
-    /// lost the pointer, of the one that gained it, and of their ancestors.
-    fn evict_hovered(&mut self, tree: &AppTree, hovered: Option<NodeId>, passive: Option<NodeId>) {
+    /// Evict what a change of hover or focus can repaint: the entries of the
+    /// node that lost it, of the one that gained it, and of their ancestors.
+    fn evict_pointed(
+        &mut self,
+        tree: &AppTree,
+        hovered: Option<NodeId>,
+        passive: Option<NodeId>,
+        focused: Option<NodeId>,
+    ) {
         for (last, now) in [
             (self.last_hovered_node, hovered),
             (self.last_passive_node, passive),
+            (self.last_focused_node, focused),
         ] {
             if last != now {
                 for start in [last, now].into_iter().flatten() {
@@ -987,6 +995,7 @@ impl WalkCache {
         }
         self.last_hovered_node = hovered;
         self.last_passive_node = passive;
+        self.last_focused_node = focused;
     }
 
     /// A popover's state is outside the tree: evict what holds a trigger
@@ -4609,7 +4618,7 @@ fn walk_app_tree_inner_with_snapshot(
         );
         cache.prune_removed(tree);
         let passive = registry.passive.borrow().hovered;
-        cache.evict_hovered(tree, options.hovered_node, passive);
+        cache.evict_pointed(tree, options.hovered_node, passive, focused_node);
         cache.evict_popovers(tree, popovers);
         #[cfg(test)]
         if let Some(tape) = &mut cache.copy_probe {

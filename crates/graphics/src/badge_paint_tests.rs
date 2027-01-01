@@ -122,10 +122,8 @@ impl Page {
         .0
     }
 
-    /// A host flushes its cache for a change of focus.
     fn focus(&mut self, node: NodeId) {
         self.focused = Some(node);
-        self.cache = WalkCache::new();
     }
 
     fn width(&self, label: &str) -> f32 {
@@ -502,6 +500,23 @@ fn a_focused_link_has_the_browsers_outline_over_its_ring() {
 }
 
 #[test]
+fn a_kept_badge_link_follows_the_focus() {
+    let _lock = preference();
+    let mut page = Page::new(row(["One", "Two"].map(|label| Badge::new(label).link("#"))));
+    let badges = page.badges();
+    page.frame(0);
+    let focus = [Some(badges[0]), Some(badges[1]), None];
+    for (step, focused) in focus.into_iter().enumerate() {
+        page.focused = focused;
+        let start = 1000 * (step as u64 + 1);
+        page.frame(start);
+        let shown = page.frame(start + END);
+        assert_eq!(shown.scene.primitives, page.settled().scene.primitives);
+        assert!(page.walk().1.reused > 0, "the badges are kept");
+    }
+}
+
+#[test]
 fn a_badge_with_a_spinner_asks_for_it_on_every_walk() {
     let mut page = one(Badge::new("New").spinner(ButtonIconPosition::Start));
     for _ in 0..2 {
@@ -518,17 +533,21 @@ fn close(a: Color, b: Color) -> bool {
         .all(|d| d.abs() < 1e-3)
 }
 
-/// The opacity under which the badge's fill and its label are painted.
-fn drawn_under(output: &WalkOutput, node: NodeId) -> [f32; 2] {
+/// What is painted of the badge's fill and of its label, with the opacity around each.
+fn drawn_under(output: &WalkOutput, node: NodeId) -> [Color; 2] {
     let rect = snap_box(place(output, node), 1., 1.).expect("a box");
-    let (mut open, mut found) = (vec![1.0], [0.0; 2]);
+    let (mut open, mut found) = (vec![1.0], [Color::TRANSPARENT; 2]);
     for primitive in &output.scene.primitives {
         let under = *open.last().expect("the page");
         match primitive {
             Primitive::PushTransform(transform) => open.push(under * transform.opacity),
             Primitive::PopTransform => drop(open.pop()),
-            Primitive::Quad(quad) if quad.rect == rect => found[0] = under,
-            Primitive::Text(text) if text.content == "Beta" => found[1] = under,
+            Primitive::Quad(quad) if quad.rect == rect => {
+                found[0] = quad.fill.multiply_alpha(under);
+            }
+            Primitive::Text(text) if text.content == "Beta" => {
+                found[1] = text.style.color.multiply_alpha(under);
+            }
             _ => {}
         }
     }
@@ -548,16 +567,29 @@ fn a_label_badge_follows_its_field_as_the_label_does() {
             .invalid(invalid);
         Page::new(View::new().child(field))
     };
-    for disabled in [false, true] {
-        let mut page = field(BadgeVariant::Secondary, disabled, false);
-        let output = page.frame(0);
-        let opacity = if disabled {
-            mikui_style::field::field().disabled_opacity
-        } else {
-            1.0
-        };
-        let shown = drawn_under(&output, page.badges()[0]);
-        assert_eq!(shown, [opacity; 2], "disabled {disabled}");
+    // CSS fades the finished badge, so its label keeps the badge's own fill under it.
+    for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+        for variant in [BadgeVariant::Default, BadgeVariant::Secondary] {
+            let [enabled, disabled] = [false, true].map(|disabled| {
+                let mut page = field(variant, disabled, false);
+                page.theme = theme;
+                let output = page.frame(0);
+                drawn_under(&output, page.badges()[0])
+            });
+            let backdrop = seed_ambient_background(&theme, None);
+            let opacity = mikui_style::field::field().disabled_opacity;
+            let fill = srgb_over(enabled[0], backdrop);
+            let wanted = [fill, srgb_over(enabled[1], fill)]
+                .map(|color| srgb_over(color.multiply_alpha(opacity), backdrop));
+            let fill = srgb_over(disabled[0], backdrop);
+            let shown = [fill, srgb_over(disabled[1], fill)];
+            for (shown, wanted) in shown.into_iter().zip(wanted) {
+                assert!(
+                    close(shown, wanted),
+                    "{variant:?}: {shown:?}, CSS {wanted:?}"
+                );
+            }
+        }
     }
     // Only a badge without a colour of its own takes the invalid field's.
     for (variant, takes) in [
