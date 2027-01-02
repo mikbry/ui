@@ -234,7 +234,7 @@ fn the_page_under_it_takes_no_press_and_does_not_scroll() {
                     WindowEvent::MouseWheel {
                         device_id: DeviceId::dummy(),
                         delta: MouseScrollDelta::LineDelta(0.0, -1.0),
-                        phase: winit::event::TouchPhase::Moved,
+                        phase: mikui_core::platform::window_event::TouchPhase::Moved,
                     },
                 );
             };

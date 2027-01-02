@@ -31,6 +31,7 @@ mod native {
         ButtonSize, ButtonState, ButtonVariant, CornerRadii, HitTestEntry, Point, Rect, Scene,
         Size, WgpuApp, WgpuTheme,
     };
+    use mikui_native::winit_events::window_event as neutral;
     use mikui_runtime::NodeId;
     use winit::{
         application::ApplicationHandler,
@@ -418,9 +419,12 @@ mod native {
                     button: MouseButton::Left,
                     state,
                 };
-                let (routed, target) =
-                    self.router
-                        .route_with_toast(&event, &self.hits, scale, &self.toast.stack);
+                let (routed, target) = self.router.route_with_toast(
+                    &neutral(&event),
+                    &self.hits,
+                    scale,
+                    &self.toast.stack,
+                );
                 assert!(routed.routed.is_consumed());
                 if let Some(target) = target {
                     assert!(self.toast.stack.apply(target));
@@ -455,7 +459,7 @@ mod native {
             let modal = self.router.top_modal().is_some();
             let (routed, toast_target) =
                 self.router
-                    .route_with_toast(event, &self.hits, scale, &self.toast.stack);
+                    .route_with_toast(&neutral(event), &self.hits, scale, &self.toast.stack);
             if let Some(target) = toast_target {
                 self.toast.stack.apply(target);
             } else if let Some((_, closed)) = self.router.take_dialog_dismissed() {
@@ -499,6 +503,7 @@ mod native {
             device_id: DeviceId,
             event: DeviceEvent,
         ) {
+            let device_id = mikui_native::winit_events::device_id(device_id);
             if self.router.route_device_event(device_id, &event) {
                 self.rebuild();
             }

@@ -157,7 +157,7 @@ fn drawer_shortcut_waits_for_the_menubar_popup_to_close() {
     let owner = app.focused_node.unwrap();
     assert!(key(&mut app, KeyCode::ArrowDown));
 
-    let shortcut = winit::keyboard::Key::Character("b".into());
+    let shortcut = mikui_core::platform::window_event::Key::Character("b".into());
     for (ctrl, cmd) in [(true, false), (false, true)] {
         app.ctrl_held = ctrl;
         app.cmd_held = cmd;
@@ -641,7 +641,9 @@ fn scrolling_an_anchor_out_of_view_retires_its_popup() {
     let first = row(&app, 0);
     app.pointer
         .update_cursor_raw(first.x.into(), first.y.into());
-    assert!(!app.apply_wheel_to_scroll_area(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0)));
+    assert!(!app.apply_wheel_to_scroll_area(
+        mikui_core::platform::window_event::MouseScrollDelta::LineDelta(0.0, -1.0)
+    ));
     app.scroll_offsets.insert(area, 120.0);
     app.rebuild_scene_from_tree();
     assert!(app.menubars.popup.is_none());
@@ -871,7 +873,7 @@ fn a_hidden_or_fully_clipped_command_cannot_fire() {
 
 #[test]
 fn short_popup_owns_wheel_and_selects_the_last_row_without_keys() {
-    use winit::event::MouseScrollDelta::{LineDelta, PixelDelta};
+    use mikui_core::platform::window_event::MouseScrollDelta::{LineDelta, PixelDelta};
 
     let seen = Selections::default();
     let core = Mikui::new().child(
@@ -940,7 +942,9 @@ fn keyboard_reveals_focus_without_firing_a_scrolled_out_command() {
     let point = row(&app, 0);
     app.pointer
         .update_cursor_raw(point.x.into(), point.y.into());
-    assert!(app.apply_wheel_to_scroll_area(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0)));
+    assert!(app.apply_wheel_to_scroll_area(
+        mikui_core::platform::window_event::MouseScrollDelta::LineDelta(0.0, -1.0)
+    ));
     app.rebuild_scene_from_tree();
     assert_eq!(app.menubars.popup.as_ref().unwrap().first, 1);
     assert!(key(&mut app, KeyCode::Enter));

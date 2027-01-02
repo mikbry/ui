@@ -190,7 +190,9 @@ impl ApplicationHandler for Host {
                 events.exit();
             }
             WindowEvent::RedrawRequested => fixture.draw(),
-            _ => fixture.owner.window_event(&event),
+            _ => fixture
+                .owner
+                .window_event(&mikui_native::winit_events::window_event(&event)),
         }
     }
 }

@@ -102,7 +102,7 @@ pub mod confirm_dialog;
 pub mod conformance;
 #[cfg(any(native_shell, target_arch = "wasm32"))]
 pub mod high_level;
-// Backend-neutral on every target as of #385 (the winit-specific half of
+// Backend-neutral on every target as of #385 (the window half of
 // its own contract — `WindowEvent`, `PhysicalKey`, … — is gated inside the
 // module itself, mirroring `pointer.rs`'s `update_cursor`/`update_cursor_raw`
 // split), so a wasm32 host (`mikui-web`'s webgpu canvas path) can depend on

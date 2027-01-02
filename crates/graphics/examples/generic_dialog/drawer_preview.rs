@@ -115,7 +115,11 @@ impl DrawerPreview {
         scale: f64,
     ) -> RouteOutcome {
         let modal = router.top_modal().is_some();
-        let routed = router.route(event, &self.hits, scale);
+        let routed = router.route(
+            &mikui_native::winit_events::window_event(event),
+            &self.hits,
+            scale,
+        );
         if let Some((_, dismissed)) = router.take_drawer_dismissed() {
             self.drawer = None;
             self.page_focus = dismissed.refocus();

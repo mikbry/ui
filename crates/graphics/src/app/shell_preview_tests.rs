@@ -12,10 +12,12 @@ use mikui_core::components::{
     TextField, ToastViewport, Tooltip, View,
 };
 use mikui_core::headless::toast::ToastVariant;
+use mikui_core::platform::window_event::PhysicalPosition;
+use mikui_core::platform::window_event::{
+    DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
+};
 use mikui_core::platform::TestPlatform;
 use mikui_runtime::{NodeId, NodeKind};
-use winit::dpi::PhysicalPosition;
-use winit::event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 
 use super::WinitShell as Shell;
 use super::*;

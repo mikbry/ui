@@ -2,7 +2,7 @@ use crate::platform::{KeyCode, PhysicalKey};
 use mikui_core::components::{AlertDialog, LowerToTree, Mikui, TextField, ToastViewport};
 use mikui_core::headless::toast::ToastTarget;
 #[cfg(winit_shell)]
-use winit::event::ElementState::{Pressed, Released};
+use mikui_core::platform::window_event::ElementState::{Pressed, Released};
 
 use super::*;
 use crate::{render::RenderOutcome, Primitive, Rect, WgpuRendererRegistry};
@@ -500,7 +500,7 @@ fn retained_toast_window_teardown_stops_retry_but_preserves_history() {
 #[test]
 fn retained_toast_owns_mouse_and_touch_above_a_divider_but_keeps_other_drags() {
     use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
-    use winit::event::TouchPhase::{Cancelled, Ended, Moved, Started};
+    use mikui_core::platform::window_event::TouchPhase::{Cancelled, Ended, Moved, Started};
 
     let mut core = Mikui::new();
     let root = core.tree().root();
@@ -572,7 +572,7 @@ fn retained_toast_owns_mouse_and_touch_above_a_divider_but_keeps_other_drags() {
 #[test]
 fn retained_toast_touch_preserves_editing_and_cannot_retarget_after_resize() {
     use crate::platform::{KeyCode, PhysicalKey};
-    use winit::event::TouchPhase::{Ended, Started};
+    use mikui_core::platform::window_event::TouchPhase::{Ended, Started};
 
     let (mut app, mount, field) = fixture();
     app.set_surface_size(640, 360, 1.0);

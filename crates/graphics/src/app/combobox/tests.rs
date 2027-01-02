@@ -562,13 +562,13 @@ fn retained_combobox_native_readback() {
 
 #[test]
 fn toast_paints_above_the_popup_without_taking_editor_focus() {
+    #[cfg(winit_shell)]
+    use crate::platform::WindowEvent;
     use crate::platform::{DeviceId, ElementState, MouseButton};
     use mikui_core::{
         components::{LowerToTree, ToastViewport},
         headless::toast::ToastVariant,
     };
-    #[cfg(winit_shell)]
-    use winit::event::WindowEvent;
     let mut f = Fixture::new();
     f.tab();
     f.key(KeyCode::ArrowDown);
@@ -1441,8 +1441,10 @@ fn the_windows_sequences_write_the_query_once_and_choose_nothing() {
         for (step, (events, query, composing)) in messages.into_iter().enumerate() {
             let at = format!("script {script}, step {step}");
             for event in events {
-                f.app
-                    .own_window_event(winit::event::WindowEvent::Ime(event), &mut None);
+                f.app.own_window_event(
+                    mikui_core::platform::window_event::WindowEvent::Ime(event),
+                    &mut None,
+                );
             }
             f.app.flush_native_text_field_ime();
             assert_eq!(f.field().value, query, "{at}");
@@ -1492,8 +1494,10 @@ fn the_linux_sequences_write_the_query_once_and_choose_nothing() {
         for (step, (events, query, composing)) in turns.into_iter().enumerate() {
             let at = format!("script {script}, step {step}");
             for event in events {
-                f.app
-                    .own_window_event(winit::event::WindowEvent::Ime(event), &mut None);
+                f.app.own_window_event(
+                    mikui_core::platform::window_event::WindowEvent::Ime(event),
+                    &mut None,
+                );
             }
             f.app.flush_native_text_field_ime();
             assert_eq!(f.field().value, query, "{at}");

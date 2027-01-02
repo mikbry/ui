@@ -88,6 +88,9 @@ mod model;
 #[cfg(all(feature = "winit", target_os = "linux"))]
 #[doc(hidden)]
 pub mod wayland_ime;
+/// What a window of winit reports, in neutral types.
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+pub mod winit_events;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub mod winit_platform;
 pub use model::*;

@@ -1,14 +1,14 @@
 use std::time::Duration;
 
+#[cfg(winit_shell)]
+use mikui_core::platform::window_event::{
+    DeviceId, ElementState, MouseButton, PhysicalPosition, PhysicalSize, WindowEvent,
+};
 use mikui_core::{
     headless::DialogCloseReason,
     overlay::{DismissOn, Side},
 };
-#[cfg(winit_shell)]
-use winit::{
-    dpi::{PhysicalPosition, PhysicalSize},
-    event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
-};
+use winit::event::DeviceEvent;
 
 use super::*;
 use crate::{
@@ -410,20 +410,27 @@ fn probe_x11_pointer_device() -> DeviceId {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
             let attrs = Window::default_attributes()
                 .with_override_redirect(true)
-                .with_inner_size(PhysicalSize::new(120, 100));
+                .with_inner_size(winit::dpi::PhysicalSize::new(120, 100));
             self.window = Some(event_loop.create_window(attrs).unwrap());
         }
 
         #[cfg(winit_shell)]
-        fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        fn window_event(
+            &mut self,
+            _: &ActiveEventLoop,
+            _: WindowId,
+            event: winit::event::WindowEvent,
+        ) {
             match event {
-                WindowEvent::RedrawRequested => self
+                winit::event::WindowEvent::RedrawRequested => self
                     .window
                     .as_ref()
                     .unwrap()
-                    .set_cursor_position(PhysicalPosition::new(20, 20))
+                    .set_cursor_position(winit::dpi::PhysicalPosition::new(20, 20))
                     .unwrap(),
-                WindowEvent::CursorMoved { device_id, .. } => self.device = Some(device_id),
+                winit::event::WindowEvent::CursorMoved { device_id, .. } => {
+                    self.device = Some(mikui_native::winit_events::device_id(device_id));
+                }
                 _ => {}
             }
         }

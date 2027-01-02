@@ -1,8 +1,8 @@
 //! A finger on the content of a Scroll Area, through the app's window events.
 
+use crate::platform::WindowEvent;
 use mikui_core::components::{AlertDialog, Button, Mikui, ScrollArea, View};
 use mikui_runtime::{Direction, NodeId, NodeKind};
-use winit::event::WindowEvent;
 
 use crate::app::WgpuApp;
 use crate::bridge::WgpuRendererRegistry;

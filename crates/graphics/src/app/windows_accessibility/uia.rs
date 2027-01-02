@@ -1,12 +1,12 @@
 use super::{
     mapping::update, subclass::Subclass, Admissions, Inbox, NativeAction, Owner, Surface, WgpuApp,
 };
+#[cfg(winit_shell)]
+use crate::platform::WindowEvent;
 use accesskit::{Action, ActionRequest, TreeId};
 use mikui_runtime::NodeId as SourceId;
 use std::sync::{Arc, Mutex, Weak};
 use windows::Win32::Foundation::HWND;
-#[cfg(winit_shell)]
-use winit::event::WindowEvent;
 #[cfg(winit_shell)]
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[cfg(winit_shell)]

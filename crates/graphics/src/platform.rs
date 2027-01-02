@@ -1,23 +1,30 @@
 //! Windowing vocabulary shared by the retained shell (#605).
 //!
-//! With the `winit` feature these are winit's own types, so the compatibility
-//! shell is unchanged. Without it (the owned macOS AppKit host) they are
-//! small stand-ins with the same names and variants the shell reads, so
+//! What a window reports has the neutral types of
+//! [`mikui_core::platform::window_event`], whatever the window system. The
+//! window itself is winit's with the `winit` feature; without it (the owned
+//! macOS AppKit host) a stand-in with the methods the shell calls, so
 //! `WgpuApp` compiles without winit or its window-side objc2 crates.
 
 #[cfg(winit_shell)]
+pub use winit::window::{CursorIcon, Window};
+/// What the window itself gives and takes: winit's types for its own window.
+#[cfg(winit_shell)]
 pub use winit::{
-    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
-    event::{DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, Touch, TouchPhase},
-    keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey},
-    window::{CursorIcon, Theme, Window},
+    dpi::{
+        LogicalSize as WindowLogicalSize, PhysicalPosition as WindowPosition,
+        PhysicalSize as WindowSize,
+    },
+    window::Theme as WindowTheme,
 };
 
 /// The physical key for a macOS virtual key code, as AppKit reports it.
 #[cfg(all(winit_shell, feature = "appkit-host", target_os = "macos"))]
 pub fn physical_key_from_mac_code(code: u16) -> PhysicalKey {
     use winit::platform::scancode::PhysicalKeyExtScancode;
-    PhysicalKey::from_scancode(code.into())
+    mikui_native::winit_events::physical_key(winit::keyboard::PhysicalKey::from_scancode(
+        code.into(),
+    ))
 }
 
 #[cfg(all(not(winit_shell), feature = "appkit-host", target_os = "macos"))]
@@ -60,15 +67,20 @@ pub fn physical_key_from_mac_code(code: u16) -> PhysicalKey {
 }
 
 #[cfg(not(winit_shell))]
+pub use mikui_core::platform::window_event::NativeKeyCode;
+pub use mikui_core::platform::window_event::{
+    DeviceId, ElementState, Ime, Key, KeyCode, ModifiersState, MouseButton, MouseScrollDelta,
+    NamedKey, PhysicalKey, PhysicalPosition, PhysicalSize, Theme, Touch, TouchPhase, WindowEvent,
+};
+#[cfg(not(winit_shell))]
 pub use stand_in::*;
 
 #[cfg(not(winit_shell))]
 mod stand_in {
-    pub use mikui_core::platform::window_event::{
-        DeviceId, ElementState, Ime, Key, KeyCode, LogicalPosition, LogicalSize, ModifiersState,
-        MouseButton, MouseScrollDelta, NamedKey, NativeKeyCode, PhysicalKey, PhysicalPosition,
-        PhysicalSize, Pixel, Theme, Touch, TouchPhase,
-    };
+    pub use super::Theme as WindowTheme;
+    /// What the window itself gives and takes.
+    pub use super::{PhysicalPosition as WindowPosition, PhysicalSize as WindowSize};
+    use super::{PhysicalSize, Theme};
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum CursorIcon {

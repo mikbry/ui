@@ -3,12 +3,12 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+#[cfg(winit_shell)]
+use crate::platform::WindowEvent;
 use crate::platform::{DeviceId, ElementState, MouseButton, Touch, TouchPhase};
 use mikui_core::components::{alert_dialog, ToastViewport};
 use mikui_core::headless::toast::{ToastId, ToastVariant};
 use mikui_runtime::{AppTree, NodeId};
-#[cfg(winit_shell)]
-use winit::event::WindowEvent;
 
 use super::{LeftPress, WgpuApp};
 use crate::toast::{ToastPress, WgpuToastAction, WgpuToastStack};

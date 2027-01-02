@@ -1,14 +1,14 @@
 use mikui_core::error::MikuiError;
 use std::collections::HashMap;
 
+#[cfg(winit_shell)]
+use crate::platform::WindowEvent;
 use crate::platform::{
     DeviceId, ElementState, Key, ModifiersState, MouseButton, NamedKey, PhysicalKey,
     PhysicalPosition, Touch, TouchPhase,
 };
 use mikui_core::headless::Resizable;
 use mikui_runtime::NodeId;
-#[cfg(winit_shell)]
-use winit::event::WindowEvent;
 
 use super::WgpuApp;
 use crate::{

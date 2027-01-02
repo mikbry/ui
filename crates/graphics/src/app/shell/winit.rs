@@ -47,7 +47,9 @@ impl Shared {
 impl From<&on_loop::Native> for Native {
     fn from(native: &on_loop::Native) -> Self {
         match native {
-            on_loop::Native::Window(id, event) => Self::Window(*id, event.clone()),
+            on_loop::Native::Window(id, event) => {
+                Self::Window(*id, mikui_native::winit_events::window_event(event))
+            }
             on_loop::Native::Resumed => Self::Resumed,
             on_loop::Native::Suspended => Self::Suspended,
             on_loop::Native::Typed(text) => Self::Typed(text.clone()),
@@ -246,8 +248,8 @@ pub(super) fn run_on_winit(
 impl WgpuApp {
     /// What the text of a key press does to the focused field.
     fn debug_type(&mut self, text: &str) {
-        let key = winit::keyboard::PhysicalKey::Unidentified(
-            winit::keyboard::NativeKeyCode::Unidentified,
+        let key = PhysicalKey::Unidentified(
+            mikui_core::platform::window_event::NativeKeyCode::Unidentified,
         );
         if self.apply_focused_text_field_logical_key(key, None, Some(text)) {
             self.rebuild_scene_from_tree();

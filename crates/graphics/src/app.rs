@@ -51,11 +51,12 @@ pub use plain_font::{FontFaces, FontMode, FontPreference};
 #[cfg(winit_shell)]
 use winit::{
     application::ApplicationHandler,
-    event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow},
     window::{WindowAttributes, WindowId},
 };
 
+#[cfg(winit_shell)]
+use crate::platform::WindowEvent;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform::{CursorIcon, Ime, MouseScrollDelta, Theme, Window};
 
@@ -1774,7 +1775,7 @@ impl WgpuApp {
         self.state
             .as_ref()
             .and_then(|state| state.window.theme())
-            .map(|theme| theme == Theme::Dark)
+            .map(|theme| theme == crate::platform::WindowTheme::Dark)
             .or(self.host_system_dark)
     }
 
@@ -3359,6 +3360,7 @@ impl WgpuApp {
     fn resync_viewport_for_ui_scale_change(&mut self) {
         if let Some(state) = self.state.as_ref() {
             let size = state.window.inner_size();
+            let size = crate::platform::PhysicalSize::new(size.width, size.height);
             if size.width == 0 || size.height == 0 {
                 return;
             }
@@ -3646,6 +3648,7 @@ impl WgpuApp {
                 return;
             };
             let size = state.window.inner_size();
+            let size = crate::platform::PhysicalSize::new(size.width, size.height);
             if size.width == 0 || size.height == 0 {
                 return;
             }
@@ -3664,7 +3667,7 @@ impl WgpuApp {
         let viewport = self.scene.viewport;
         let attrs = Window::default_attributes()
             .with_title(self.window_title.clone())
-            .with_inner_size(crate::platform::LogicalSize::new(
+            .with_inner_size(crate::platform::WindowLogicalSize::new(
                 viewport.width as f64,
                 viewport.height as f64,
             ));
@@ -8325,11 +8328,11 @@ impl WgpuApp {
             };
             let scale = self.cursor_scale_factor();
             state.window.set_ime_cursor_area(
-                crate::platform::PhysicalPosition::new(
+                crate::platform::WindowPosition::new(
                     rect.origin.x as f64 * scale,
                     rect.origin.y as f64 * scale,
                 ),
-                crate::platform::PhysicalSize::new(
+                crate::platform::WindowSize::new(
                     rect.size.width as f64 * scale,
                     rect.size.height as f64 * scale,
                 ),
@@ -9691,9 +9694,10 @@ impl ApplicationHandler for WgpuApp {
         &mut self,
         event_loop: &ActiveEventLoop,
         window_id: WindowId,
-        event: WindowEvent,
+        event: winit::event::WindowEvent,
     ) {
         let mut end = None;
+        let event = mikui_native::winit_events::window_event(&event);
         self.shell_window_event(window_id, event, &mut end);
         end_event_loop(event_loop, end);
     }
@@ -9792,9 +9796,11 @@ impl WgpuApp {
         // otherwise clear to for one frame. `Light`/`Dark` are no-ops
         // here (`apply_theme_preset`'s identical-theme guard).
         if self.theme_mode == ThemeMode::System {
-            let dark = self
-                .theme_mode
-                .resolve_dark(window.theme().map(|theme| theme == Theme::Dark));
+            let dark = self.theme_mode.resolve_dark(
+                window
+                    .theme()
+                    .map(|theme| theme == crate::platform::WindowTheme::Dark),
+            );
             self.apply_theme_preset(dark);
         }
         match self
@@ -9951,6 +9957,8 @@ impl WgpuApp {
                         return;
                     };
                     let size = state.window.inner_size();
+                    let size = crate::platform::PhysicalSize::new(size.width, size.height);
+                    let size = crate::platform::PhysicalSize::new(size.width, size.height);
                     state.renderer.resize(size.width, size.height);
                     logical_viewport_from_physical_size(size, scale_factor * ui_scale as f64)
                 };

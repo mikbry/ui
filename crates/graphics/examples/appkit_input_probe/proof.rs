@@ -2,6 +2,9 @@ use super::events;
 use mikui_core::headless::{DialogCloseReason, DialogOpenReason};
 use mikui_core::input::Routed;
 use mikui_core::overlay::DismissOn;
+use mikui_core::platform::window_event::{
+    DeviceId, ElementState, KeyCode, MouseButton, PhysicalKey, PhysicalPosition, WindowEvent,
+};
 use mikui_graphics::components::OverlayBinding;
 use mikui_graphics::drawer::{paint_drawer, WgpuDrawer, WgpuDrawerDismissal};
 use mikui_graphics::input_router::appkit::{router_key_from_appkit, AppKitInputRouter};
@@ -11,9 +14,6 @@ use mikui_graphics::walker::HitTestEntry;
 use mikui_graphics::{Scene, WgpuTheme};
 use mikui_native::appkit::{AppKitInput, AppKitInputSnapshot, AppKitScrollDelta, AppKitWindow};
 use mikui_runtime::NodeId;
-use winit::dpi::PhysicalPosition;
-use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
-use winit::keyboard::{KeyCode, PhysicalKey};
 
 const SHIFT: usize = 1 << 17;
 const COMMAND: usize = 1 << 20;

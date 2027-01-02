@@ -2,9 +2,9 @@
 //! [`crate::scroll_input`]. A finger presses a control only once it is lifted, see
 //! [`super::touch_tap`], so a pan has nothing to take back.
 
-use mikui_runtime::NodeId;
 #[cfg(winit_shell)]
-use winit::event::WindowEvent;
+use crate::platform::WindowEvent;
+use mikui_runtime::NodeId;
 
 use super::WgpuApp;
 use crate::platform::{DeviceId, Touch, TouchPhase};

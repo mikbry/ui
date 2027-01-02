@@ -455,7 +455,7 @@ fn combobox_popup_owns_presses_over_a_slider_until_dismissed() {
 #[test]
 #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
 fn appkit_adjusts_only_the_focused_slider_on_key_down() {
-    use winit::keyboard::KeyCode::*;
+    use mikui_core::platform::window_event::KeyCode::*;
 
     let mut core = Mikui::new()
         .child(View::new())

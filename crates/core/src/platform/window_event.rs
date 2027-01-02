@@ -409,4 +409,8 @@ pub enum WindowEvent {
     /// The window should draw.
     RedrawRequested,
     Touch(Touch),
+    /// Something else happened in the window, which has no neutral form yet,
+    /// as a file dragged over it. A reader does what it does at every event
+    /// and no more.
+    Unnamed,
 }

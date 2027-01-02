@@ -142,7 +142,7 @@ mod tests {
     #[cfg(winit_shell)]
     #[test]
     fn ax_focus_activates_the_editor_for_keys_and_preserves_a_live_composition() {
-        use winit::{event::Ime, keyboard::KeyCode};
+        use mikui_core::platform::window_event::{Ime, KeyCode};
         use AccessibilityAction::{Focus, Press};
 
         let mut tree = AppTree::new();

@@ -1,7 +1,7 @@
 use crate::platform::ElementState;
-use mikui_core::headless::toast::ToastTarget;
 #[cfg(winit_shell)]
-use winit::event::WindowEvent;
+use crate::platform::WindowEvent;
+use mikui_core::headless::toast::ToastTarget;
 
 use super::{left_button_state, DrawerDevice, HitTestEntry, InputRouter, RouteOutcome};
 use crate::toast::WgpuToastStack;
@@ -265,10 +265,8 @@ mod tests {
     #[cfg(winit_shell)]
     #[test]
     fn toast_route_preserves_the_native_drawer_grip_and_its_dismissal() {
-        use winit::{
-            dpi::PhysicalPosition,
-            event::{DeviceEvent, DeviceId},
-        };
+        use mikui_core::platform::window_event::{DeviceId, PhysicalPosition};
+        use winit::event::DeviceEvent;
 
         let (_, _, toast, mut router) = setup();
         let drawer = WgpuDrawer {

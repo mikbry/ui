@@ -6,11 +6,11 @@ mod bridge;
 use super::atspi_mapping::{admit, nodes, Told};
 use super::retained_accessibility::{elements, Admissions, Owner, Surface};
 use super::WgpuApp;
+#[cfg(winit_shell)]
+use crate::platform::WindowEvent;
 use mikui_runtime::NodeId;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
-#[cfg(winit_shell)]
-use winit::event::WindowEvent;
 #[cfg(winit_shell)]
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 #[cfg(winit_shell)]

@@ -11,8 +11,8 @@ use mikui_core::components::{
 };
 use mikui_core::headless::toast::{ToastTarget, ToastVariant};
 use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
+use mikui_core::platform::window_event::{ElementState, MouseButton, WindowEvent};
 use mikui_runtime::NodeId;
-use winit::event::{ElementState, MouseButton, WindowEvent};
 
 use crate::app::{Clock, WgpuApp};
 use crate::bridge::WgpuRendererRegistry;

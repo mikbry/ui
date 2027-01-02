@@ -89,7 +89,9 @@ impl ApplicationHandler for Host {
                 action = self
                     .recipe
                     .key(
-                        router_key_from_winit(event.physical_key),
+                        router_key_from_winit(mikui_native::winit_events::physical_key(
+                            event.physical_key,
+                        )),
                         if self.modifiers.control_key()
                             || self.modifiers.alt_key()
                             || self.modifiers.super_key()

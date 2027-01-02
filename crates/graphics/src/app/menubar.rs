@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
 use crate::platform::ElementState;
+#[cfg(winit_shell)]
+use crate::platform::WindowEvent;
 use crate::platform::{KeyCode, PhysicalKey};
 use mikui_core::components::menubar;
 use mikui_core::headless::{Menubar, MenubarFocus, MenubarKeyResult, MenubarSelection};
@@ -8,8 +10,6 @@ use mikui_core::input::Key;
 use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
 use mikui_runtime::{AppTree, NodeId, RuntimeCtx};
 use serde_json::Value;
-#[cfg(winit_shell)]
-use winit::event::WindowEvent;
 
 use super::WgpuApp;
 use crate::pointer::hit_entry;

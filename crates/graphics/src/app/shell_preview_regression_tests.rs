@@ -3,8 +3,8 @@
 
 use mikui_core::components::context_menu::ContextEntry;
 use mikui_core::components::{Combobox, ContextMenu, Menubar, MenubarMenu, Popover, Select, Text};
+use mikui_core::platform::window_event::Ime;
 use mikui_runtime::AppTree;
-use winit::event::Ime;
 
 use super::*;
 

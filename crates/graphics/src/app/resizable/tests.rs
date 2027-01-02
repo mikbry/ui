@@ -1,9 +1,9 @@
+#[cfg(winit_shell)]
+use mikui_core::platform::window_event::{KeyCode, Touch};
 use mikui_core::{
     components::{Button, LowerToTree, Mikui},
     headless::{PanelLimits, ResizableOrientation},
 };
-#[cfg(winit_shell)]
-use winit::{event::Touch, keyboard::KeyCode};
 
 use super::*;
 use crate::{components::label, Color, CornerRadii, Quad, WgpuRendererRegistry};

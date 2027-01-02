@@ -4,7 +4,7 @@ use crate::platform::{DeviceId, MouseButton};
 use mikui_core::components::ToastViewport;
 use mikui_core::headless::toast::{ToastTarget, ToastVariant};
 #[cfg(winit_shell)]
-use winit::event::ElementState::*;
+use mikui_core::platform::window_event::ElementState::*;
 
 use super::*;
 use crate::{render::RenderOutcome, sidebar::WgpuSidebar};

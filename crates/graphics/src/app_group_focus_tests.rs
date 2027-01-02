@@ -130,8 +130,8 @@ enum Mouse {
 
 #[cfg(winit_shell)]
 fn pointer(app: &mut WgpuApp, at: Point, button: Mouse, state: ElementState) {
+    use crate::platform::WindowEvent;
     use crate::platform::{DeviceId, MouseButton, PhysicalPosition};
-    use winit::event::WindowEvent;
     let device_id = DeviceId::dummy();
     let position = PhysicalPosition::new(f64::from(at.x), f64::from(at.y));
     let button = match button {
@@ -521,8 +521,8 @@ fn a_right_press_still_opens_a_context_menu_and_one_on_a_member_closes_it() {
 /// A finger reaches the window of winit only.
 #[cfg(winit_shell)]
 fn finger(w: &mut Window, id: u64, phase: crate::platform::TouchPhase, at: Point) {
+    use crate::platform::WindowEvent;
     use crate::platform::{DeviceId, PhysicalPosition, Touch};
-    use winit::event::WindowEvent;
     let event = WindowEvent::Touch(Touch {
         device_id: DeviceId::dummy(),
         phase,

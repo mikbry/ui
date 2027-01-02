@@ -122,12 +122,14 @@ use std::collections::HashMap;
 use crate::platform::MouseButton;
 #[cfg(all(test, winit_shell, not(target_arch = "wasm32")))]
 use crate::platform::PhysicalPosition;
+#[cfg(winit_shell)]
+use crate::platform::WindowEvent;
 #[cfg(native_shell)]
 use crate::platform::{DeviceId, ElementState};
 #[cfg(native_shell)]
 use crate::platform::{KeyCode, PhysicalKey};
 #[cfg(winit_shell)]
-use winit::event::{DeviceEvent, WindowEvent};
+use winit::event::DeviceEvent;
 
 use mikui_core::input::Routed;
 use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
@@ -163,12 +165,14 @@ pub enum RouterKey {
     Other(String),
 }
 
-/// Winit adapter half of [`RouterKey`] (#385): the same identity
+/// Window adapter half of [`RouterKey`] (#385): the same identity
 /// `InputRouter::route` has always derived internally, now named so a
-/// test (or another winit-shaped caller) can build one directly.
+/// test (or another caller with window events) can build one directly.
+/// A host on winit gets the key with
+/// `mikui_native::winit_events::physical_key`.
 /// `Other`'s payload is `physical_key`'s own `Debug` rendering — unique
 /// per distinct physical key, which is all `key_ownership` needs; it is
-/// not meant to be stable across winit versions.
+/// not meant to be stable across versions.
 #[cfg(native_shell)]
 pub fn router_key_from_winit(physical_key: PhysicalKey) -> RouterKey {
     match physical_key {
@@ -251,7 +255,7 @@ pub struct RouteDismissal {
     pub refocus: Option<NodeId>,
 }
 
-/// Outcome of routing one `winit::WindowEvent` through `InputRouter::route`.
+/// Outcome of routing one window event through `InputRouter::route`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RouteOutcome {
     /// Whether the host must suppress its own handling of this event.
@@ -1186,7 +1190,7 @@ impl InputRouter {
     }
 
     #[cfg(winit_shell)]
-    /// Route one `winit::WindowEvent` against the current frame's
+    /// Route one window event against the current frame's
     /// `hit_entries`. `scale_factor` converts a `MouseInput`'s latched
     /// physical cursor position to the logical coordinates `hit_entries`
     /// are expressed in (same contract as [`crate::pointer::PointerState`]).
@@ -1199,9 +1203,13 @@ impl InputRouter {
     /// passing anything else drifts hit-testing out of sync with what's on
     /// screen the moment `ui_scale != 1.0`.
     ///
-    /// The winit adapter shares pointer, focus and keyboard handling with
+    /// The event is the neutral one of `mikui_core::platform::window_event`;
+    /// a host on winit converts its own with
+    /// `mikui_native::winit_events::window_event`.
+    ///
+    /// This adapter shares pointer, focus and keyboard handling with
     /// the backend-neutral `route_*` methods (#385). A Drawer grip started
-    /// here also tracks the initiating winit device.
+    /// here also tracks the initiating device.
     /// Forward device events through [Self::route_device_event] to handle
     /// removal of a device holding a Drawer grip.
     #[cfg(native_shell)]
@@ -1267,6 +1275,7 @@ impl InputRouter {
 
     #[cfg(winit_shell)]
     /// Forward winit device events to end a Drawer grip if its device is removed.
+    /// `device_id` is the neutral one, from `mikui_native::winit_events::device_id`.
     /// Returns whether a held grip was cleared, so the host can repaint.
     #[cfg(native_shell)]
     pub fn route_device_event(&mut self, device_id: DeviceId, event: &DeviceEvent) -> bool {
@@ -2086,9 +2095,9 @@ mod tests {
 
     #[cfg(winit_shell)]
     fn modifiers_changed(shift: bool) -> WindowEvent {
-        let mut state = winit::keyboard::ModifiersState::empty();
+        let mut state = mikui_core::platform::window_event::ModifiersState::empty();
         if shift {
-            state |= winit::keyboard::ModifiersState::SHIFT;
+            state |= mikui_core::platform::window_event::ModifiersState::SHIFT;
         }
         WindowEvent::ModifiersChanged(state.into())
     }
