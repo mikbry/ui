@@ -3,9 +3,7 @@
 
 use std::ffi::{c_char, c_void, CStr};
 
-#[cfg(winit_shell)]
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-#[cfg(winit_shell)]
 use winit::window::Window;
 
 type Id = *mut c_void;
@@ -25,7 +23,7 @@ unsafe fn send0<R>(receiver: Id, selector: &CStr) -> R {
     send(receiver, sel_registerName(selector.as_ptr()))
 }
 
-pub(crate) fn discard_marked_text(window: &Window) {
+pub fn discard_marked_text(window: &Window) {
     let Ok(handle) = window.window_handle() else {
         return;
     };

@@ -259,12 +259,9 @@ mod layout_store_gpu_tests;
 mod select_all_tests;
 
 #[cfg(all(winit_shell, target_os = "macos"))]
-#[path = "macos_ime.rs"]
-pub(crate) mod macos_ime;
-
+use mikui_native::macos_ime;
 #[cfg(all(winit_shell, target_os = "linux"))]
-#[path = "wayland_ime.rs"]
-pub(crate) mod wayland_ime;
+use mikui_native::wayland_ime;
 
 // All native hosts publish the same live component state. A retained props
 // update can leave the lowering-time role and status missing or out of date.

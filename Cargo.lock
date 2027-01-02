@@ -3147,7 +3147,6 @@ dependencies = [
  "serde_json",
  "unicode-segmentation",
  "unicode-width",
- "wayland-client",
  "wgpu",
  "windows",
  "windows-core",
@@ -3173,9 +3172,11 @@ name = "mikui-native"
 version = "0.10.0"
 dependencies = [
  "mikui-core",
+ "wayland-client",
  "windows",
  "windows-core",
  "windows-numerics",
+ "winit",
 ]
 
 [[package]]

@@ -16,6 +16,21 @@ include = ["/src/**", "/README.md", "/LICENSE-*"]
 # The platform contract that the loops implement (#1166).
 mikui-core = { version = "0.10.0", path = "../core" }
 
+[features]
+# The loop of an application on winit (`winit_platform`). Inert on wasm32.
+winit = ["dep:winit", "dep:wayland-client"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+winit = { workspace = true, optional = true }
+
+# winit refuses to build for Android without a kind of activity.
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { workspace = true, optional = true, features = ["android-native-activity"] }
+
+# A round trip on winit's own connection, between two input method sessions.
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = { version = "0.31", features = ["system"], optional = true }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-core = "=0.62.2"
 windows-numerics = "=0.3.1"

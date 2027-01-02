@@ -56,7 +56,7 @@ gpu-tests = ["offscreen"]
 # glyphs.
 slug = ["dep:mikui-wgpu", "dep:mikui-vector"]
 # The standalone shell and winit event adapters are independent of text rendering.
-winit = ["dep:objc2-quartz-core", "dep:winit", "dep:pollster", "dep:wayland-client"]
+winit = ["dep:objc2-quartz-core", "dep:winit", "dep:pollster", "mikui-native/winit"]
 # Owned macOS AppKit host (#605): `WgpuApp`, `Mikui` and the retained entry
 # point without winit or the window-side objc2 crates. Inert off macOS.
 appkit-host = ["dep:mikui-a11y"]
@@ -154,8 +154,6 @@ winit = { workspace = true, optional = true, features = ["android-native-activit
 
 [target.'cfg(target_os = "linux")'.dependencies]
 mikui-a11y = { version = "0.10.0", path = "../a11y", optional = true }
-# A round trip on winit's own connection, between two input method sessions.
-wayland-client = { version = "0.31", features = ["system"], optional = true }
 
 # AppKit also owns a window and initializes a surface independently of winit.
 [target.'cfg(target_os = "macos")'.dependencies]

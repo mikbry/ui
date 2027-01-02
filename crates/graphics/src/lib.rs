@@ -163,7 +163,7 @@ pub mod bidi_text;
 #[cfg(feature = "opentype-shaping")]
 pub mod retained_label;
 #[cfg(winit_shell)]
-pub mod winit_platform;
+pub use mikui_native::winit_platform;
 
 mod balance;
 #[doc(hidden)]

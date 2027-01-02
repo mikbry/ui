@@ -101,7 +101,7 @@ Notes:
   not handle it. When the focus moves to another editor on Wayland, the input
   method goes off, the window waits for the compositor's answer, and the input
   method goes on one turn of the event loop later: a commit still on its way to
-  the editor that was left is dropped (`crates/graphics/src/wayland_ime.rs`).
+  the editor that was left is dropped (`crates/native/src/wayland_ime.rs`).
   A window run through a `Platform` waits that turn on X11 too.
 - **Marked text that becomes empty on X11.** An update to nothing hides the
   marked text and keeps the composition open, so a held write stays held. It ends

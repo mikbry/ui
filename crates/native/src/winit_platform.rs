@@ -30,11 +30,11 @@ use winit::event::{
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{CursorIcon, ImePurpose, Window, WindowId as NativeId, WindowLevel};
 
-use mikui_native::loop_parts::host_clipboard::{read_from, write_to};
+use crate::loop_parts::host_clipboard::{read_from, write_to};
 #[doc(hidden)]
-pub use mikui_native::loop_parts::measure::{DebugInput, Delivered};
-use mikui_native::loop_parts::measure::{Measure, Timed};
-use mikui_native::loop_parts::turns::{Step, Turns};
+pub use crate::loop_parts::measure::{DebugInput, Delivered};
+use crate::loop_parts::measure::{Measure, Timed};
+use crate::loop_parts::turns::{Step, Turns};
 
 /// The title and content size of a window whose options give none.
 const TITLE: &str = "mikui";
@@ -42,7 +42,7 @@ const SIZE: (f32, f32) = (1280.0, 720.0);
 
 /// What is behind the [`PlatformEvent`] being delivered, in winit's terms.
 #[derive(Debug)]
-pub(crate) enum Native {
+pub enum Native {
     Window(NativeId, WindowEvent),
     Resumed,
     Suspended,
@@ -78,19 +78,19 @@ fn into_event(input: DebugInput, scale: f64) -> Result<WindowEvent, String> {
 
 /// What the platform and the Graphics renderer's handler share.
 #[derive(Default)]
-pub(crate) struct Shared {
+pub struct Shared {
     windows: Vec<(WindowId, Arc<Window>)>,
     /// Set while the event it belongs to is delivered.
-    pub(crate) native: Option<Native>,
+    pub native: Option<Native>,
     /// The handler cannot return an error: it leaves it here, the loop ends,
     /// and whoever ran the application returns it.
-    pub(crate) failure: Option<MikuiError>,
+    pub failure: Option<MikuiError>,
     /// Input a test has sent and the loop has not delivered.
-    pub(crate) debug_input: VecDeque<DebugInput>,
+    pub debug_input: VecDeque<DebugInput>,
 }
 
 impl Shared {
-    pub(crate) fn window(&self, id: WindowId) -> Option<Arc<Window>> {
+    pub fn window(&self, id: WindowId) -> Option<Arc<Window>> {
         self.windows
             .iter()
             .find(|(window, _)| *window == id)
@@ -149,9 +149,9 @@ impl State {
                 // The trait has no step for this: AppKit keeps marked text
                 // after the input method is off.
                 #[cfg(target_os = "macos")]
-                crate::app::macos_ime::discard_marked_text(&window);
+                crate::macos_ime::discard_marked_text(&window);
                 #[cfg(target_os = "linux")]
-                crate::app::wayland_ime::finish_session(&window);
+                crate::wayland_ime::finish_session(&window);
             }
         }
         // A caret that is being left stays where it was.
@@ -239,7 +239,7 @@ impl WinitPlatform {
         }
     }
 
-    pub(crate) fn shared(&self) -> Rc<RefCell<Shared>> {
+    pub fn shared(&self) -> Rc<RefCell<Shared>> {
         Rc::clone(&self.state.shared)
     }
 
@@ -249,7 +249,7 @@ impl WinitPlatform {
     }
 
     /// Time every delivered event and tell `measure`.
-    pub(crate) fn measure(&mut self, measure: Measure) {
+    pub fn measure(&mut self, measure: Measure) {
         self.state.measure = Some(measure);
     }
 
@@ -643,7 +643,7 @@ mod tests {
     use mikui_core::platform::NoopPlatformHost;
 
     use super::*;
-    use mikui_native::loop_parts::host_clipboard::no_clipboard;
+    use crate::loop_parts::host_clipboard::no_clipboard;
 
     type Seen<T> = Rc<RefCell<Option<Result<T, PlatformError>>>>;
     type Done<T> = Box<dyn FnOnce(Result<T, PlatformError>)>;

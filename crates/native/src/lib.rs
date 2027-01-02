@@ -77,7 +77,17 @@
 
 #[doc(hidden)]
 pub mod loop_parts;
+/// AppKit text input for a window of winit.
+#[cfg(all(feature = "winit", target_os = "macos"))]
+#[doc(hidden)]
+pub mod macos_ime;
 mod model;
+/// The end of an input method session on Wayland, for a window of winit.
+#[cfg(all(feature = "winit", target_os = "linux"))]
+#[doc(hidden)]
+pub mod wayland_ime;
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+pub mod winit_platform;
 pub use model::*;
 
 pub mod system_text;

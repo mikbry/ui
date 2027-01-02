@@ -11,7 +11,7 @@ use wayland_client::{backend::Backend, Connection};
 use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use winit::window::Window;
 
-pub(crate) fn is_wayland(window: &Window) -> bool {
+pub fn is_wayland(window: &Window) -> bool {
     window
         .display_handle()
         .is_ok_and(|handle| matches!(handle.as_raw(), RawDisplayHandle::Wayland(_)))
@@ -19,7 +19,7 @@ pub(crate) fn is_wayland(window: &Window) -> bool {
 
 /// Block until the compositor has answered every request made so far. Call it
 /// right after the input method went off. Does nothing on X11.
-pub(crate) fn finish_session(window: &Window) {
+pub fn finish_session(window: &Window) {
     let Ok(handle) = window.display_handle() else {
         return;
     };
