@@ -7,7 +7,8 @@
 //! steps, one to a line (see `steps.rs`): each is done once the tree rests,
 //! and what it returned is written ahead of the tree that rests after the
 //! last one. A step `host|name` is not a call on an element: the host does it.
-//! `MIKUI_APPKIT_TREE_STEP_MS` is the least wait after a step.
+//! After the last step a reading counts only once the tree holds
+//! `MIKUI_APPKIT_TREE_UNTIL`, for what a step opens later than it returns.
 
 use super::reader::{self, selector, send0, send1, Bool, Id, Sel};
 use super::steps;
@@ -58,7 +59,7 @@ pub struct Rest {
     since: Instant,
     /// How long after `since` before a reading counts.
     after: Duration,
-    after_step: Duration,
+    until: Option<String>,
     steps: VecDeque<String>,
     /// What the steps done so far returned.
     record: String,
@@ -111,7 +112,7 @@ impl Rest {
             published,
             since: Instant::now(),
             after: wait("MIKUI_APPKIT_TREE_AFTER_MS"),
-            after_step: wait("MIKUI_APPKIT_TREE_STEP_MS"),
+            until: std::env::var("MIKUI_APPKIT_TREE_UNTIL").ok(),
             steps: std::env::var("MIKUI_APPKIT_TREE_STEPS").map_or_else(
                 |_| VecDeque::new(),
                 |steps| steps.lines().map(str::to_owned).collect(),
@@ -147,6 +148,16 @@ impl Rest {
         let tree = pooled(|| reader::tree(view));
         if self.since.elapsed() < self.after {
             return Ok(Next::Again);
+        }
+        if let Some(until) = self.until.as_ref().filter(|_| self.steps.is_empty()) {
+            if !tree.contains(until.as_str()) {
+                if self.since.elapsed() >= DEADLINE {
+                    eprintln!("the tree never held {until:?}:\n{tree}");
+                    std::process::exit(RESTLESS);
+                }
+                self.last = None;
+                return Ok(Next::Again);
+            }
         }
         match &self.last {
             Some((last, since)) if *last == tree => {
@@ -201,7 +212,7 @@ impl Rest {
         self.before = Some(tree);
         self.last = None;
         self.since = Instant::now();
-        self.after = self.after_step;
+        self.after = Duration::ZERO;
         Ok(Next::Again)
     }
 

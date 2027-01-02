@@ -4,7 +4,8 @@
 //! cases of other applications, which this program runs itself, in a process
 //! of its own too: see `accessibility_tree/host.rs`. Where nothing is
 //! drawn the case is skipped, and `MIKUI_REQUIRE_DISPLAY=1` makes that a
-//! failure.
+//! failure. `MIKUI_ACCESSIBILITY_TREE_REQUIRE_DISPLAY=1` does so for this
+//! test alone, which CI sets on macOS.
 //!
 //! `CASES` are the openings and actions: `stored/<component>.<case>.txt`
 //! holds what each step returned and the tree afterwards.
@@ -110,9 +111,9 @@ mod cases {
         id: &'static str,
         /// As `MIKUI_APPKIT_TREE_STEPS` takes them, see `steps.rs`.
         steps: &'static [&'static str],
-        /// The least wait after a step, in milliseconds, for what a step
-        /// opens later than the tree comes to rest.
-        wait: Option<&'static str>,
+        /// What the tree after the last step must hold before it is read,
+        /// for what a step opens later than it returns.
+        until: Option<&'static str>,
         /// The head of the stored file.
         note: &'static str,
     }
@@ -121,7 +122,7 @@ mod cases {
         Case {
             id,
             steps,
-            wait: None,
+            until: None,
             note: "",
         }
     }
@@ -140,7 +141,7 @@ mod cases {
         Case {
             id: "toast.show",
             steps: &["press|AXButton|Show toast"],
-            wait: None,
+            until: Some(r#"label="Changes saved""#),
             note: "# Read after the toast of the preview itself has left, so the \"Changes\n\
                    # saved\" here is the one the press adds.\n",
         },
@@ -148,7 +149,7 @@ mod cases {
             id: "hover-card.focus",
             steps: &["focus|AXButton|@nextjs"],
             // The card opens 700 ms after the focus.
-            wait: Some("1500"),
+            until: Some("maintained by @vercel."),
             note: "",
         },
         case(
@@ -215,7 +216,7 @@ mod cases {
             id: "extra-tooltip.focus",
             steps: &["focus|AXButton|Save"],
             // The description shows later than the tree comes to rest.
-            wait: Some("1500"),
+            until: Some("AXHelpTag"),
             note: "",
         },
         case("extra-links", &[]),
@@ -303,11 +304,11 @@ mod cases {
         }
         command
             .env_remove("MIKUI_APPKIT_TREE_STEPS")
-            .env_remove("MIKUI_APPKIT_TREE_STEP_MS");
+            .env_remove("MIKUI_APPKIT_TREE_UNTIL");
         if let Some(case) = hosted.or_else(|| CASES.iter().find(|case| case.id == id)) {
             command.env("MIKUI_APPKIT_TREE_STEPS", case.steps.join("\n"));
-            if let Some(wait) = case.wait {
-                command.env("MIKUI_APPKIT_TREE_STEP_MS", wait);
+            if let Some(until) = case.until {
+                command.env("MIKUI_APPKIT_TREE_UNTIL", until);
             }
         }
         if hosted.is_some() {
@@ -596,7 +597,12 @@ mod cases {
              {checks} format checks ran, {failed} failures",
             ids.len()
         );
-        let display = std::env::var("MIKUI_REQUIRE_DISPLAY").as_deref() == Ok("1");
+        let display = [
+            "MIKUI_REQUIRE_DISPLAY",
+            "MIKUI_ACCESSIBILITY_TREE_REQUIRE_DISPLAY",
+        ]
+        .iter()
+        .any(|name| std::env::var(name).as_deref() == Ok("1"));
         if failed > 0 || (display && skipped > 0) {
             std::process::exit(1);
         }
