@@ -6,10 +6,10 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, test } from 'node:test';
+import { after, mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { COMPARE_PARTS, joinRuns, order, partComponents, shareJoiner, sharesOf, WEIGHTS } from './compare-parts.mjs';
-import { joinFolders, openBrowser, outOfTime, readIndex } from './compare-viewer.mjs';
+import { callDeadline, joinFolders, openBrowser, outOfTime, readIndex } from './compare-viewer.mjs';
 import { record, recordRefusal, renderTable, THRESHOLDS, WIDTH } from './viewer-diff.mjs';
 import { slotsOf } from './viewer-results.mjs';
 import { documented } from './viewer.mjs';
@@ -271,4 +271,66 @@ test('a page is not read any more once the time budget ended, in the middle of a
 test('every browser of a run is told when its time budget ended', () => {
   const source = readFileSync(join(here, 'compare-viewer.mjs'), 'utf8');
   assert.match(source, /session = await openBrowser\(.*expired: context\.expired/);
+});
+
+test('only the canvas pane of Carousel has a longer deadline', () => {
+  assert.equal(callDeadline('carousel', 'webgpu', 60000), 180000);
+  assert.equal(callDeadline('carousel', 'dom', 60000), 60000);
+  assert.equal(callDeadline('carousel', 'reference', 60000), 60000);
+  assert.equal(callDeadline('button', 'webgpu', 60000), 60000);
+  assert.equal(callDeadline(undefined, undefined, 60000), 60000);
+  // A deadline that is longer already stays.
+  assert.equal(callDeadline('carousel', 'webgpu', 300000), 300000);
+});
+
+test('a call gets the deadline of what is read when it is made, and no other', async () => {
+  const cdp = { on() {}, send: method => (method === 'Runtime.evaluate' ? new Promise(() => {}) : Promise.resolve({ product: 'Chrome/1' })) };
+  const withPage = (_url, body) => body(cdp);
+  const carousel = { component: 'carousel', theme: 'light', pane: 'webgpu' };
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    // What is read, in order, in one browser, and how long a call that hangs then lasts.
+    for (const [readings, ms] of [
+      [[carousel], 180000],
+      [[{ ...carousel, pane: 'dom' }], 60000],
+      [[{ ...carousel, component: 'button' }], 60000],
+      [[carousel, null], 60000],
+      [[carousel, { ...carousel, component: 'button' }], 60000],
+    ]) {
+      const calls = [];
+      const { page, close } = await openBrowser({ withPage }, 60000, { onCall: reading => calls.push(reading) });
+      for (const reading of readings) {
+        page.reading = reading;
+        await page.send('Page.enable');
+      }
+      let failed = null;
+      const call = page.send('Runtime.evaluate').catch(error => { failed = error; });
+      mock.timers.tick(ms - 1);
+      await new Promise(setImmediate);
+      assert.equal(failed, null, `${ms}`);
+      mock.timers.tick(1);
+      await call;
+      assert.equal(failed?.message, 'browser stopped responding');
+      // A call that ran out of time is counted too.
+      assert.equal(calls.length, readings.filter(Boolean).length + (readings.at(-1) ? 1 : 0));
+      await close();
+    }
+  } finally { mock.timers.reset(); }
+});
+
+test('each load of a pane says what is read, before it calls the browser', () => {
+  const source = readFileSync(join(here, 'compare-viewer.mjs'), 'utf8');
+  const bodyOf = name => source.slice(source.indexOf(`async function ${name}(`)).split('\n}\n')[0];
+  const load = bodyOf('loadPane');
+  const set = load.indexOf('page.reading = { component, theme, pane };');
+  assert.ok(set >= 0 && set < load.indexOf('page.send('), 'loadPane');
+  // The viewer has all panes in one page: both loops over them say which one.
+  for (const name of ['loadViewer', 'viewerKeyboardJob']) {
+    assert.match(bodyOf(name), /for \(const \[pane.*\n(.*\n){0,3}? +page\.reading = \{ component, theme, pane \};/, name);
+  }
+});
+
+test('a browser that serves the next job reads nothing of the last', () => {
+  const source = readFileSync(join(here, 'compare-viewer.mjs'), 'utf8');
+  assert.match(source, /session\.page\.reading = null;\n +return session\.page;/);
 });

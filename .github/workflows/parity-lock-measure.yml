@@ -81,19 +81,7 @@ jobs:
             exit 1
           fi
           echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
-      - name: Resolve and verify the headless Chrome binary
-        run: |
-          set -euo pipefail
-          if command -v google-chrome >/dev/null; then
-            bin="$(command -v google-chrome)"
-          elif command -v google-chrome-stable >/dev/null; then
-            bin="$(command -v google-chrome-stable)"
-          else
-            echo "::error::Neither google-chrome nor google-chrome-stable found on PATH"
-            exit 1
-          fi
-          "$bin" --version
-          echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/chrome
       - name: Build the shadcn-parity wasm pkgs + compiled reference CSS
         run: examples/shadcn-parity/build.sh
       - name: Compare every viewer example with the reference
