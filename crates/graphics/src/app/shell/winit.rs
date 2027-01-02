@@ -390,12 +390,46 @@ pub fn __debug_run_application(
     run_shell(application, platform, move |context, _| observe(context))
 }
 
-fn run_shell(
-    mut application: Application,
+/// Run `application`, which has one window, on `platform`. `renderers` makes
+/// the renderer of the window that the platform gives
+/// ([`Platform::host_window`]); what the window system reports reaches the
+/// application through [`Platform::take_window_report`].
+///
+/// So an application runs in a window of any platform that gives both, and
+/// is drawn by any renderer: on the
+/// [`TestPlatform`](mikui_core::platform::TestPlatform) that gives windows
+/// (`with_windows`), without a window system, with a renderer that keeps
+/// what it is given.
+///
+/// # Errors
+///
+/// The application has no window or several, the platform gives no window
+/// for it, `renderers` makes no renderer, the platform's loop fails, or a
+/// component type is not registered.
+pub fn run_application_on(
+    application: Application,
     platform: &mut dyn Platform,
-    mut observe: impl FnMut(&mut EventContext<'_>, &WgpuApp) + 'static,
+    renderers: Box<dyn crate::window_renderer::WindowRenderers>,
 ) -> Result<(), MikuiError> {
     let mut host = WinitHost::new()?;
+    host.app.window_renderers = renderers;
+    run_host(application, platform, host, |_, _| {})
+}
+
+fn run_shell(
+    application: Application,
+    platform: &mut dyn Platform,
+    observe: impl FnMut(&mut EventContext<'_>, &WgpuApp) + 'static,
+) -> Result<(), MikuiError> {
+    run_host(application, platform, WinitHost::new()?, observe)
+}
+
+fn run_host(
+    mut application: Application,
+    platform: &mut dyn Platform,
+    mut host: WinitHost,
+    mut observe: impl FnMut(&mut EventContext<'_>, &WgpuApp) + 'static,
+) -> Result<(), MikuiError> {
     if let Some(handler) = application.take_graphics_lost() {
         host.app = host.app.on_graphics_lost(handler);
     }

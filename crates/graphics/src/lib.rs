@@ -222,6 +222,8 @@ pub fn css_text(text: Color, backdrop: Color, space: BlendSpace) -> Color {
     theme::text_for_backdrop(text, backdrop, space)
 }
 #[cfg(winit_shell)]
+pub use app::shell::run_application_on;
+#[cfg(winit_shell)]
 #[doc(hidden)]
 pub use app::shell::{
     __debug_backends_of_next_run, __debug_observe_next_run, __debug_run_application, DebugWindow,

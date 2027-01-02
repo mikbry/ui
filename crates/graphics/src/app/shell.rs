@@ -32,6 +32,8 @@ mod on_uikit;
 pub use on_appkit::{__debug_observe_next_appkit_run, __debug_run_application_on_appkit, DebugApp};
 
 #[cfg(winit_shell)]
+pub use on_winit::run_application_on;
+#[cfg(winit_shell)]
 pub use on_winit::{
     __debug_backends_of_next_run, __debug_observe_next_run, __debug_run_application, DebugWindow,
 };

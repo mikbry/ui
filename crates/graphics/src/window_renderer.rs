@@ -64,15 +64,13 @@ impl<R: WindowRenderer + Any + fmt::Debug> OwnedWindowRenderer for R {}
 
 /// What makes the renderers of an app's windows and outlives each of them, so
 /// a later window uses what an earlier one built.
-#[cfg_attr(not(native_shell), allow(dead_code))]
-pub(crate) trait WindowRenderers: Any + fmt::Debug {
+pub trait WindowRenderers: Any + fmt::Debug {
     /// The renderer of `window`. `transparent` asks for a surface that lets
     /// what is behind the window show.
     ///
     /// # Errors
     ///
     /// No renderer can be made for the window.
-    #[cfg(winit_shell)]
     fn renderer_of(
         &self,
         window: &dyn mikui_core::platform::HostWindow,
