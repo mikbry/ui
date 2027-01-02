@@ -751,7 +751,8 @@ export function collectSources() {
       if (component === 'separator') {
         rust['Separator API'] = excerpt('crates/core/src/components/separator.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
         rust['DOM renderer'] = fn('crates/web/src/render.rs', 'render_separator');
-        rust['DOM styles'] = excerpt('crates/web/styles.css');
+        rust['Generated values'] = excerpt('crates/style/src/measured/shadcn_nova/separator.rs');
+        rust['DOM rules'] = excerpt('crates/web/styles.css', /^\/\* generated: separator, start/, /^\/\* generated: separator, end/);
         rust['WebGPU renderer'] = excerpt('crates/graphics/src/bridge.rs', /^    pub struct SeparatorRenderer;/, /^    }$/);
       }
       if (component === 'sheet') {

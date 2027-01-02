@@ -143,8 +143,6 @@ All seven [rows](viewer-select-rows.json) are registered and use `Select::new()`
 
 All five [rows](viewer-separator-rows.json) are registered. [Chrome checks](verify-separator.mjs) cover both orientations, the responsive menu column, 320 and 840 px, both themes and RTL, and compare the box of every separator with the reference, the Scroll Area lists included. [The line height check](verify-text-line-height.mjs) compares the size and line height of the texts on the canvas and in the DOM pane, in Arabic and Hebrew for the RTL row.
 
-- WebGPU does not apply `md:gap-4`, so from 768 px the menu columns stay 8 px apart instead of 16 px.
-
 ### Sheet
 
 All four [rows](viewer-sheet-rows.json) are registered. The DOM pane hands each authored panel to the shared `WebSheet`. [Chrome checks](verify-sheet.mjs) cover all seven triggers, each edge, focus containment and return, Escape, backdrop press, the footer button, 320 and 840 px, both themes and RTL.

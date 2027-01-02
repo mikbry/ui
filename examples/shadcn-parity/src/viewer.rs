@@ -89,6 +89,7 @@ pub(super) fn content(id: &str) -> View {
         "select-specimens" => return super::viewer_select_specimens::examples(),
         "select-placed" => return super::viewer_select_specimens::placed_example(),
         "separator" => return super::viewer_separator::examples(),
+        "separator-specimens" => return super::viewer_separator_specimens::examples(),
         "sheet" => return super::viewer_sheet::examples(),
         "sidebar" => return super::viewer_sidebar::examples(),
         "skeleton" => return super::viewer_skeleton::examples(),

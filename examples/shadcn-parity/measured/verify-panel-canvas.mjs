@@ -148,7 +148,7 @@ const around = ({ x, y, width, height }, [scrollX, scrollY] = [0, 0]) => {
 };
 
 // Where pixels are compared, clear of every edge and text.
-function spotsOf(panel, item, separator, arrows) {
+function spotsOf(panel, item, line, arrows) {
   const { width, height } = panel.box;
   return {
     // At the top, where no shadow reaches.
@@ -156,7 +156,7 @@ function spotsOf(panel, item, separator, arrows) {
     'the shadow': [width / 2, height + 3],
     'the panel': [2, height / 2],
     ...item && { 'the item': [item.box.x + 3, item.box.y + item.box.height / 2] },
-    ...separator && { 'the separator': [width * 0.75, separator.box.y + 0.5] },
+    ...line && { 'the line': [width * 0.75, line.box.y + 0.5] },
     ...arrows && { 'the upper arrow': [12, 3], 'the lower arrow': [12, height - 4] },
   };
 }
@@ -238,7 +238,7 @@ async function openOnCanvas(cdp, lists, state, item, differ) {
 }
 
 // What the canvas drew of one cell of each part, against the data.
-function compare(differ, classes, parts, cells, open, shapes, texts, colors) {
+function compare(differ, { parts: classes, rule }, parts, cells, open, shapes, texts, colors) {
   const [px, py, pw, ph] = open.panel;
   const same = (a, b) => a.every((value, i) => Math.abs(value - b[i]) <= 0.01);
   const at = rect => shapes.filter(shape => same(shape.rect, rect));
@@ -296,7 +296,7 @@ function compare(differ, classes, parts, cells, open, shapes, texts, colors) {
         differ(id, 'highlighted', cell.highlighted, open.highlighted === label);
       }
     }
-    if (part === 'separator' || part.startsWith('scroll-')) paint(id, rect, style['background-color']);
+    if (part === rule || part.startsWith('scroll-')) paint(id, rect, style['background-color']);
     if (part === 'heading' || part === 'item-text') {
       // A list's text is painted after the trigger's, which it may lie over.
       const text = texts.findLast(text => text.y >= rect[1] - 0.05 && text.y < rect[1] + rect[3]
@@ -369,7 +369,7 @@ export async function canvasCells(tools, data, page) {
     const spotsFor = cell => {
       const stored = id => parts[id].get(cell.key);
       return spotsOf(stored('panel'), belongs(part('item'), cell.axis) && stored('item'),
-        belongs(part('separator'), cell.axis) && stored('separator'),
+        belongs(part(canvas.rule), cell.axis) && stored(canvas.rule),
         belongs(part('scroll-up'), cell.axis));
     };
     await withPage(`${origin}/${address}`, async cdp => {
@@ -411,7 +411,7 @@ export async function canvasCells(tools, data, page) {
         } else {
           const shapes = await asked(cdp, canvas.paint);
           const texts = await read(cdp, 'return JSON.parse(api.debug_texts());');
-          compare(report, canvas.parts, of, { ...stored, item_opacity: stored.item?.style.opacity ?? 1,
+          compare(report, canvas, of, { ...stored, item_opacity: stored.item?.style.opacity ?? 1,
             item_fill: stored.item?.style["background-color"], which: cell.axis.item }, open, shapes, texts, colors);
           for (const id of of) visited.add(`${id} ${cell.key}`);
           const [x, y, width, height] = open.panel;

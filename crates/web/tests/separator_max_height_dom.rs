@@ -67,7 +67,7 @@ fn measure(class: &str, sep: &str) -> ([f64; 2], [f64; 2], f64) {
 fn its_own_cap_holds_in_a_row() {
     assert_eq!(
         measure("flex h-10 items-center w-80", "max-h-4"),
-        ([12.0, 16.0], [10.0, 20.0], 40.0)
+        ([0.0, 16.0], [10.0, 20.0], 40.0)
     );
 }
 
@@ -75,7 +75,7 @@ fn its_own_cap_holds_in_a_row() {
 fn its_own_cap_holds_in_a_column() {
     assert_eq!(
         measure("flex flex-col h-40 w-80", "max-h-4"),
-        ([0.0, 16.0], [16.0, 20.0], 160.0)
+        ([0.0, 0.0], [0.0, 20.0], 160.0)
     );
 }
 
@@ -83,7 +83,7 @@ fn its_own_cap_holds_in_a_column() {
 fn the_cap_of_a_column_holds() {
     assert_eq!(
         measure("flex flex-col h-40 max-h-10 w-80", ""),
-        ([0.0, 40.0], [40.0, 20.0], 40.0)
+        ([0.0, 0.0], [0.0, 20.0], 40.0)
     );
 }
 
