@@ -171,12 +171,51 @@ export async function waitForPaneReload(cdp, previousOrigin, language) {
   throw new Error(`Pane did not finish reloading in ${REAL_WAIT_MS}ms: ${JSON.stringify(last)}`);
 }
 
+// Added to the page before it loads: notes what its first WebGPU adapter request
+// gives, 'pending', 'given' or 'none', and passes everything through. About 1 in
+// 40 new browsers gives none at first and one 1.5 s later (#1378). It takes
+// itself off `GPU.prototype` at that first request.
+const ADAPTER_NOTE = "Symbol.for('mikui.firstAdapter')";
+export const NOTE_FIRST_ADAPTER = `if (globalThis.GPU) (() => {
+  const original = GPU.prototype.requestAdapter;
+  let asked = false;
+  const noting = new Proxy(original, {
+    apply(target, self, args) {
+      const answer = Reflect.apply(target, self, args);
+      if (asked) return answer;
+      asked = true;
+      // Only if nobody has put their own over this one.
+      if (GPU.prototype.requestAdapter === noting) GPU.prototype.requestAdapter = target;
+      const note = value => { globalThis[${ADAPTER_NOTE}] = value; };
+      note('pending');
+      // The page gets the same promise. This is heard before the page is, so the
+      // note is there when the page acts on the answer.
+      answer.then(adapter => note(adapter ? 'given' : 'none'), () => note('none'));
+      return answer;
+    },
+  });
+  GPU.prototype.requestAdapter = noting;
+})();`;
+
+const NO_ADAPTER = Symbol('no adapter at the first request');
+
 // Launches Chrome on `url`, waits for `data-smoke="pass"` over real wall
 // time (same rationale as webgpu-smoke.mjs's `dumpDomOnce`), then hands
 // `withPage(cdp)` a live CDP session to drive before teardown.
 // `scale` is the screen's own, so that boxes are placed as on such a screen: an
 // emulated one puts them on whole CSS pixels.
-export async function withPage(url, withPageFn, { coldStart = false, scrollbars = false, scale = 1, args = [], before } = {}) {
+// A browser whose page got no adapter at its first request is replaced, once,
+// before `withPageFn` runs; `before` is then called again for the new one.
+export async function withPage(url, withPageFn, options) {
+  const result = await onePage(url, withPageFn, options, true);
+  if (result !== NO_ADAPTER) return result;
+  console.error('no WebGPU adapter at the first request: one new browser');
+  return onePage(url, withPageFn, options, false);
+}
+
+// One browser. With `replaceable` it resolves to `NO_ADAPTER`, its browser
+// stopped, instead of going on with a page that got none.
+async function onePage(url, withPageFn, { coldStart = false, scrollbars = false, scale = 1, args = [], before } = {}, replaceable) {
   const browser = await startBrowser({
     chrome: chromeBinary(),
     args: [
@@ -197,29 +236,57 @@ export async function withPage(url, withPageFn, { coldStart = false, scrollbars 
   try {
     // Says when the page crashes.
     await raceTimeout(cdp.send('Inspector.enable'), REAL_WAIT_MS, 'the empty page does not answer');
+    // Ahead of `before`, so that what that adds to the page is outside of it.
+    // Chrome runs an added script only while `Page` is enabled.
+    if (replaceable) await raceTimeout(cdp.send('Page.enable'), REAL_WAIT_MS, 'the empty page does not answer');
+    const noted = replaceable
+      ? await raceTimeout(cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: NOTE_FIRST_ADAPTER }),
+        REAL_WAIT_MS, 'the empty page takes no script')
+      : null;
     // What the page has to find when it loads, so that it loads only once.
     await before?.(cdp);
     const { errorText } = await raceTimeout(cdp.send('Page.navigate', { url }), REAL_WAIT_MS, `${url}: navigation timed out`);
     if (errorText) throw new Error(`${url}: ${errorText}`);
-    let state = null;
+    let state = null, adapter = null;
     while (Date.now() < deadline) {
       try {
-        state = await raceTimeout(
-          evaluate(cdp, "document.documentElement.getAttribute('data-smoke')"), 5000,
+        [state, adapter] = await raceTimeout(
+          evaluate(cdp, `[document.documentElement.getAttribute('data-smoke'), globalThis[${ADAPTER_NOTE}]]`), 5000,
           'data-smoke poll timed out',
         );
       } catch { state = null; }
-      if (state !== null) break;
+      // A page that says its result ahead of the answer waits for that too.
+      if ((replaceable && adapter === 'none') || (state !== null && adapter !== 'pending')) break;
       await new Promise((r) => setTimeout(r, 150));
     }
-    if (state !== 'pass') {
-      throw new Error(`${url}: data-smoke never reached "pass" (got ${state ?? '(none)'})\n${browser.diagnostics()}`);
+    // A page that asks only after its result gets until it is settled.
+    if (state === 'pass' && adapter !== 'none') {
+      await new Promise((r) => setTimeout(r, SETTLE_MS));
+      if (replaceable) {
+        adapter = await raceTimeout(evaluate(cdp, `globalThis[${ADAPTER_NOTE}]`), 5000, `${url}: the page stopped answering`);
+      }
     }
-    await new Promise((r) => setTimeout(r, SETTLE_MS));
-    return await withPageFn(cdp);
+    if (!(replaceable && adapter === 'none')) {
+      if (state !== 'pass') {
+        throw new Error(`${url}: data-smoke never reached "pass" (got ${state ?? '(none)'})\n${browser.diagnostics()}`);
+      }
+      // Gone for the loads that a check starts itself.
+      if (noted) {
+        await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: noted.identifier });
+        // As the caller had it, which without `before` is not enabled. A `before`
+        // has its own scripts there, which would go with it.
+        if (!before) await cdp.send('Page.disable');
+      }
+      return await withPageFn(cdp);
+    }
   } finally {
     await browser.stop(() => cdp.send('Browser.close'));
   }
+  // As for a second start: none beside a browser that is still there.
+  if (browser.child.exitCode === null && browser.child.signalCode === null) {
+    throw new Error(`${url}: the browser without a WebGPU adapter could not be stopped`);
+  }
+  return NO_ADAPTER;
 }
 
 // In-page analysis: decodes a base64 PNG (an already-captured screenshot,

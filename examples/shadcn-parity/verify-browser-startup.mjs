@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const root = await mkdtemp(join(tmpdir(), 'mikui-launch-controls-'));
 const fake = join(root, 'chrome.mjs');
@@ -264,6 +265,154 @@ async function checkPageFaults() {
   }
 }
 
+// What is added to a page to note its first adapter request, against a stand-in
+// for WebGPU, which can answer late.
+async function checkAdapterNote() {
+  const { NOTE_FIRST_ADAPTER, closeServer } = await import(measure);
+  // Importing it starts its server, which would keep this script running.
+  closeServer();
+  const noted = world => vm.runInContext("globalThis[Symbol.for('mikui.firstAdapter')]", world);
+  const page = () => {
+    const calls = [];
+    class GPU {
+      requestAdapter(...args) {
+        const call = { self: this, args };
+        call.answer = new Promise((give, fail) => Object.assign(call, { give, fail }));
+        calls.push(call);
+        return call.answer;
+      }
+    }
+    const original = GPU.prototype.requestAdapter;
+    const world = vm.createContext({ GPU });
+    vm.runInContext(NOTE_FIRST_ADAPTER, world);
+    return { world, calls, original, gpu: new GPU(), GPU };
+  };
+  const adapter = {}, options = {};
+  for (const [settle, value, expected] of [
+    ['give', adapter, 'given'],
+    ['give', null, 'none'],
+    ['fail', adapter, 'none'],
+  ]) {
+    const { world, calls, original, gpu, GPU } = page();
+    assert.equal(noted(world), undefined, 'nothing is noted before a request');
+    const answer = gpu.requestAdapter(options, 2);
+    assert.equal(answer, calls[0].answer, 'the same promise');
+    assert.equal(calls[0].self, gpu);
+    assert.deepEqual(calls[0].args, [options, 2]);
+    assert.equal(calls[0].args[0], options);
+    assert.equal(GPU.prototype.requestAdapter, original, 'gone after the first request');
+    assert.equal(noted(world), 'pending');
+    let heard;
+    const saw = value => { heard = { value, note: noted(world) }; };
+    const done = answer.then(saw, saw);
+    calls[0][settle](value);
+    await done;
+    assert.equal(heard.note, expected, 'noted before the page hears');
+    assert.equal(heard.value, value, 'the same answer or error');
+  }
+  // One who keeps hold of what was there passes through it, and only the first counts.
+  const { world, calls, gpu, GPU } = page();
+  const held = GPU.prototype.requestAdapter;
+  assert.equal(held.name, 'requestAdapter');
+  const over = function (...args) { return held.apply(this, args); };
+  GPU.prototype.requestAdapter = over;
+  gpu.requestAdapter();
+  assert.equal(GPU.prototype.requestAdapter, over, 'what is put over it stays');
+  calls[0].give(adapter);
+  await calls[0].answer;
+  gpu.requestAdapter();
+  calls[1].give(null);
+  await calls[1].answer;
+  assert.equal(noted(world), 'given', 'only the first request is noted');
+  // A page without WebGPU is left alone.
+  vm.runInContext(NOTE_FIRST_ADAPTER, vm.createContext({}));
+  console.log('PASS browser startup adapter note');
+}
+
+// A browser whose page gets no adapter at its first request is replaced, once
+// (#1378). The page is the server's, as only such a page has `navigator.gpu`.
+// A request for a feature level that does not exist gives null, one for a power
+// preference that does not exist is refused: neither needs an adapter.
+const ASK = options => `navigator.gpu.requestAdapter(${options})
+  .then(adapter => say(adapter ? 'adapter' : 'pass'), () => say('pass'));`;
+const NONE = ASK(`{ featureLevel: 'no-such-level' }`);
+const REFUSED = ASK(`{ powerPreference: 'no-such-preference' }`);
+const NEVER_ASKS = `say('pass');`;
+
+async function checkAdapterReplacement() {
+  // `pages` is the script of each load in turn; the last one stays.
+  const replaced = async (name, pages, { browsers, result = 'pass', body = '', env, before = true } = {}) => {
+    const { ended, output, launches } = await runScript(`adapter-${name}`, `
+      import { createServer } from 'node:http';
+      import { withPage, evaluate, closeServer } from ${JSON.stringify(measure)};
+      const pages = ${JSON.stringify(pages)};
+      let loads = 0;
+      const server = createServer((request, response) => {
+        if (request.url !== '/') return response.writeHead(404).end();
+        const script = pages[Math.min(loads++, pages.length - 1)];
+        response.setHeader('content-type', 'text/html').end('<!doctype html><script>' +
+          'const say = result => document.documentElement.dataset.smoke = navigator.gpu ? result : "no gpu";' +
+          script + '</script>');
+      });
+      await new Promise(done => server.listen(0, '127.0.0.1', done));
+      try {
+        await withPage('http://127.0.0.1:' + server.address().port + '/', async cdp => {
+          console.log('callback on load ' + loads);
+          ${body}
+        }, { args: ['--enable-unsafe-webgpu'], before: ${before ? `async cdp => {
+          console.log('before');
+          await cdp.send('Page.enable');
+          await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.fromBefore = true' });
+        }` : 'undefined'} });
+      } catch (error) { console.error(error.message); process.exitCode = 1; }
+      finally { server.closeAllConnections(); server.close(); closeServer(); }
+    `, { firstHangs: false, env });
+    assert.deepEqual(ended, [result === 'pass' ? 0 : 1, null], `${name}: ${output}`);
+    assert.equal(launches.length, browsers, `${name}: ${output}`);
+    assert.deepEqual(launches.map(launch => launch.before), launches.map(() => ''), `${name}: one at a time`);
+    assert.equal(output.match(/^before$/gm)?.length ?? 0, before ? browsers : 0, `${name}: ${output}`);
+    assert.equal(output.match(/^no WebGPU adapter at the first request: one new browser$/gm)?.length ?? 0,
+      browsers - 1, `${name}: ${output}`);
+    assert.deepEqual(output.match(/^callback on load \d+$/gm) ?? [],
+      result === 'pass' ? [`callback on load ${browsers}`] : [], `${name}: ${output}`);
+    if (result !== 'pass') assert(output.includes(`(got ${result})`), `${name}: ${output}`);
+    console.log(`PASS browser startup adapter ${name}`);
+  };
+  await replaced('none-once', [NONE, NEVER_ASKS], { browsers: 2 });
+  // Also for a caller that has no `before` to enable `Page`.
+  await replaced('none-once-without-before', [NONE, NEVER_ASKS], { browsers: 2, before: false });
+  await replaced('refused-once', [REFUSED, NEVER_ASKS], { browsers: 2 });
+  await replaced('none-twice', [NONE], { browsers: 2 });
+  await replaced('none-twice-fail', [NONE.replaceAll(`'pass'`, `'fail'`)], { browsers: 2, result: 'fail' });
+  // A page that says its result first, and asks or hears afterwards.
+  await replaced('asks-late', [`say('pass'); setTimeout(() => navigator.gpu.requestAdapter({ featureLevel: 'x' }), 200);`,
+    NEVER_ASKS], { browsers: 2 });
+  // The note is written by the page itself: no real answer can be made to wait.
+  await replaced('answers-late', [`const note = Symbol.for('mikui.firstAdapter'); window[note] = 'pending'; say('pass');
+    setTimeout(() => { window[note] = 'none'; }, 1500);`, NEVER_ASKS], { browsers: 2 });
+  await replaced('fails-without-asking', [`say('fail');`], { browsers: 1, result: 'fail' });
+  await replaced('never-states', [''], { browsers: 1, result: '(none)', env: { WEBGPU_SMOKE_REAL_WAIT_MS: '3000' } });
+  // The loads that a check starts itself find `GPU` as it is. A wrapper of the
+  // function has no name in its source. `Page` is as the caller had it: enabled
+  // with the scripts of its `before`, or not enabled, and then Chrome runs none.
+  const reload = (added, expected) => `
+    const named = () => evaluate(cdp, "String(GPU.prototype.requestAdapter).includes('requestAdapter')");
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.${added} = true' });
+    const previous = await evaluate(cdp, 'performance.timeOrigin');
+    await cdp.send('Page.reload');
+    const until = Date.now() + 10000;
+    while (await evaluate(cdp, 'performance.timeOrigin').catch(() => previous) === previous) {
+      if (Date.now() > until) throw new Error('no reload');
+      await new Promise(done => setTimeout(done, 50));
+    }
+    if (!await named()) throw new Error('the note is added to a later load');
+    const found = await evaluate(cdp, '[window.fromBefore === true, window.added === true]');
+    if (String(found) !== '${expected}') throw new Error('scripts of the later load: ' + found);
+  `;
+  await replaced('gone-after-the-load', [NEVER_ASKS], { browsers: 1, body: reload('added', [true, true]) });
+  await replaced('without-before', [NEVER_ASKS], { browsers: 1, before: false, body: reload('added', [false, false]) });
+}
+
 // The measured comparison starts several browsers at once, so a port that comes
 // after 11 s is still awaited: it gets as far as the empty list of pages.
 async function checkMeasuredColdStart() {
@@ -460,6 +609,7 @@ async function checkEnds() {
 let failure;
 try {
   await checkReload();
+  await checkAdapterNote();
   await checkEnds();
   await run('retained-stderr', [/Chrome exited before CDP was ready/, /exitCode=25/, /retained stderr sentinel/], 5000);
   await run('spawn', [/Chrome spawn failed:.*ENOENT/, /pid=\(none\)/, /stderr:\n\(empty\)/], 5000);
@@ -467,6 +617,7 @@ try {
   await run('signal', [/Chrome exited before CDP was ready/, /signal=SIGTERM/, /signal sentinel/], 5000);
   await run('cdp-exit', [/Chrome exited before CDP was ready/, /exitCode=24/, /startup tail sentinel/], 5000);
   await checkPageFaults();
+  await checkAdapterReplacement();
   // These mostly wait for a deadline, so they wait together.
   const twice = { launches: 2, deadline: 20000 };
   const slow = await Promise.allSettled([
