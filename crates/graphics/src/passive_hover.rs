@@ -43,7 +43,7 @@ pub(crate) struct PassiveHover {
 
 impl PassiveHover {
     /// How many entries the last walk left here.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "slug"))]
     pub(crate) fn kept(&self) -> usize {
         self.boxes.len() + self.last_hit.len() + self.order.len()
     }
