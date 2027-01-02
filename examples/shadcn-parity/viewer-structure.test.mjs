@@ -1203,6 +1203,27 @@ test('the arc in the place of another glyph is wrong, whichever side has it', ()
   }
 });
 
+test('a Spinner that paints nothing where the reference has ink is wrong', () => {
+  const box = { x: 4, y: 4, width: 16, height: 16 };
+  const row = { rows: [{ id: 'one', x: 0, y: 0, width: 40, height: 40 }], texts: [], background: [255, 255, 255] };
+  const dom = { ...row, controls: [], spinners: [box] };
+  const canvas = { ...row, controls: [{ ...box, kind: 'status', slot: '', label: '', border: null }], canvas: true };
+  for (const theme of ['light', 'dark']) {
+    for (const scale of [1, 2]) {
+      // The same box 20 px further right holds only the ground.
+      const glyph = sheet(theme, scale), blank = { ...glyph, origin: { x: 20, y: 0 } };
+      for (const pane of [dom, canvas]) {
+        const found = compareStructure(dom, pane, { scale, images: [glyph, blank], only: true });
+        assert.deepEqual(found.findings.map(f => [describeFinding(f), f.level]), [[`Spinner at ${scale}x: glyph is not to be seen, in the reference painted`, 'wrong']], `${theme} ${scale}x`);
+        assert.deepEqual(found.notCompared, []);
+      }
+      // A reference without ink tells nothing of the pane.
+      const none = compareStructure(dom, dom, { scale, images: [blank, glyph], only: true });
+      assert.deepEqual([none.findings, none.notCompared.map(n => n.reason)], [[], ['Spinner: too little contrast with its ground']]);
+    }
+  }
+});
+
 test('a Spinner that cannot be compared says why, and a read without them says nothing', () => {
   const box = { x: 4, y: 4, width: 16, height: 16 };
   const read = more => ({ rows: [{ id: 'one', x: 0, y: 0, width: 280, height: 120 }], texts: [], controls: [], background: [255, 255, 255], ...more });

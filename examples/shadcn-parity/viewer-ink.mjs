@@ -125,8 +125,9 @@ const NOISE = 8;
 
 /**
  * `{ cells }`: the share of the ink of `box` in each cell of a `grid` by `grid`
- * raster over it, whatever the ink's colour; or `{ reason }`. A pixel counts in
- * each cell by the area it covers there, so a box may lie at a fraction of a pixel.
+ * raster over it, whatever the ink's colour; or `{ reason }`, with `blank` where
+ * the ground is known and nothing stands out from it. A pixel counts in each cell
+ * by the area it covers there, so a box may lie at a fraction of a pixel.
  */
 export function glyphOf(image, scale, origin, box, grid) {
   const placed = { x: origin.x + box.x, y: origin.y + box.y, width: box.width, height: box.height };
@@ -151,7 +152,7 @@ export function glyphOf(image, scale, origin, box, grid) {
       down.forEach((h, row) => across.forEach((w, column) => { cells[row * grid + column] += far * w * h; }));
     }
   }
-  if (strongest < CONTRAST) return { reason: 'too little contrast with its ground' };
+  if (strongest < CONTRAST) return { reason: 'too little contrast with its ground', blank: true };
   const total = cells.reduce((sum, v) => sum + v, 0);
   return { cells: cells.map(v => v / total) };
 }

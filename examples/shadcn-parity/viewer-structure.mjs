@@ -935,7 +935,7 @@ function compareInk(pairs, boxes, { scale, images: [had, has] }, canvas, add, no
 // A canvas states a Spinner by its role; a DOM read lists those of the page beside its controls.
 const spinnersOf = read => (read.canvas ? read.controls.filter(c => c.kind === 'status' && Math.abs(c.width - c.height) <= 0.5) : read.spinners ?? []);
 
-/** Of paired Spinners, whose ink lies in other places of the box than the reference's. */
+/** Of paired Spinners, which paint nothing where the reference has ink, or have it in other places of the box. */
 function compareSpinners(reference, pane, { scale, images: [had, has] }, add, notCompared) {
   if (!reference.spinners?.length) return;
   const skip = reason => notCompared(`Spinner: ${reason}`);
@@ -945,14 +945,18 @@ function compareSpinners(reference, pane, { scale, images: [had, has] }, add, no
   for (const _ of own.slice(pairs.length)) skip('the reference has none at the place of one in the pane');
   for (const [a, b] of pairs) {
     const [expected, actual] = [[had, a], [has, b]].map(([picture, box]) => glyphOf(picture.image, scale, picture.origin, box, GLYPH_GRID));
+    const name = `${wanted.length > 1 ? `Spinner ${wanted.indexOf(a) + 1}` : 'Spinner'} at ${scale}x`;
+    if (!expected.reason && actual.blank) {
+      add(name, 'glyph', 'painted', 'not to be seen', 'wrong');
+      continue;
+    }
     const reason = expected.reason ?? actual.reason;
     if (reason) {
       skip(reason);
       continue;
     }
     const elsewhere = inkApart(expected.cells, actual.cells);
-    const name = wanted.length > 1 ? `Spinner ${wanted.indexOf(a) + 1}` : 'Spinner';
-    if (elsewhere > GLYPH_SAME) add(`${name} at ${scale}x`, 'ink in other places', '0 %', `${Math.round(elsewhere * 100)} %`, 'wrong');
+    if (elsewhere > GLYPH_SAME) add(name, 'ink in other places', '0 %', `${Math.round(elsewhere * 100)} %`, 'wrong');
   }
 }
 
