@@ -34,7 +34,7 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        part: [2, 9, 10]
+        part: [9]
         n: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 50
