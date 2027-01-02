@@ -230,6 +230,7 @@ mod tests {
     #[cfg(winit_shell)]
     #[test]
     fn the_frames_are_those_of_the_attempts_and_then_none() {
+        let _lock = crate::transitions::tests::preference();
         assert_attempts_and_then_nothing(winit_turn);
     }
 

@@ -123,6 +123,7 @@ fn group_ring(action: bool, editor: bool, focused: bool, delta: f32) -> Option<C
 
 #[test]
 fn an_invalid_group_keeps_its_ring_and_a_valid_one_fades_it_in() {
+    let _lock = crate::transitions::tests::preference();
     for (action, editor) in [(true, false), (false, true)] {
         let rest = group_ring(action, editor, false, 1.0).expect("a ring at rest");
         assert!(rest.a > 0.0);

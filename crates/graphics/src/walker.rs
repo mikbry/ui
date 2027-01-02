@@ -18396,6 +18396,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn text_field_preedit_caret_and_reduced_motion_after_preedit() {
+        let _lock = crate::transitions::tests::preference();
         // The preference is process-wide; isolate it from parallel blink tests.
         const CHILD: &str = "MIKUI_TEST_PREEDIT_REDUCED_MOTION";
         if std::env::var_os(CHILD).is_none() {
@@ -18460,7 +18461,6 @@ mod tests {
                 .filter(|p| matches!(p, Primitive::Quad(_)))
                 .count()
         };
-        let _lock = crate::transitions::tests::preference();
         for reduced_motion in [false, true] {
             mikui_runtime::set_reduced_motion(reduced_motion);
             let hidden = paint(Some(false), false);
@@ -19131,6 +19131,7 @@ mod tests {
     /// top of it.
     #[test]
     fn caret_hides_while_focused_but_the_blink_phase_is_off() {
+        let _lock = crate::transitions::tests::preference();
         let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let field = texts_first_node(&core);
         core.tree_mut().focus_text_field(field);
@@ -19351,6 +19352,7 @@ mod tests {
     /// a midpoint strictly between the two.
     #[test]
     fn text_field_focus_ring_alpha_scales_with_fade_delta() {
+        let _lock = crate::transitions::tests::preference();
         let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let field = texts_first_node(&core);
         core.tree_mut().focus_text_field(field);
@@ -19411,6 +19413,7 @@ mod tests {
     /// instead of letting it blink.
     #[test]
     fn focused_field_caret_blink_is_never_served_stale_from_the_cache() {
+        let _lock = crate::transitions::tests::preference();
         let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let field = texts_first_node(&core);
         core.tree_mut().focus_text_field(field);
@@ -19476,6 +19479,7 @@ mod tests {
     /// in the tree itself dirtying.
     #[test]
     fn focus_ring_fade_is_never_served_stale_from_the_cache() {
+        let _lock = crate::transitions::tests::preference();
         let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let field = texts_first_node(&core);
         core.tree_mut().focus_text_field(field);

@@ -328,6 +328,7 @@ mod tests {
 
     #[test]
     fn spinner_frame_demand_follows_scaled_paint_bounds() {
+        let _lock = crate::transitions::tests::preference();
         for (scale, class, visible) in [
             (1.0, "", true),
             (2.0, "", false),
@@ -392,6 +393,7 @@ mod tests {
 
     #[test]
     fn spinner_scroll_mask_inside_the_hole_suspends_until_the_stroke_returns() {
+        let _lock = crate::transitions::tests::preference();
         use mikui_core::components::ScrollArea;
         let core = Mikui::new().child(
             ScrollArea::new().class("w-7 h-7").child(
@@ -423,6 +425,7 @@ mod tests {
 
     #[test]
     fn spinner_sleeps_inside_the_intersection_of_two_scroll_masks() {
+        let _lock = crate::transitions::tests::preference();
         use mikui_core::components::ScrollArea;
 
         let inner = ScrollArea::new().class("w-8 h-8 shrink-0").child(
@@ -464,6 +467,7 @@ mod tests {
 
     #[test]
     fn spinner_sleeps_when_the_viewport_only_admits_a_cap_inside_the_hole() {
+        let _lock = crate::transitions::tests::preference();
         use mikui_core::components::ScrollArea;
 
         let core = Mikui::new().child(
@@ -540,6 +544,7 @@ mod tests {
 
     #[test]
     fn spinner_keeps_possible_antialias_coverage_after_transform() {
+        let _lock = crate::transitions::tests::preference();
         use crate::types::NodeTransform;
         let mut scene = Scene::new(Size::new(64.0, 64.0));
         let transform = NodeTransform {
@@ -734,6 +739,7 @@ mod tests {
 
     #[test]
     fn spinner_scroll_clipping_suspends_and_resumes_frame_demand() {
+        let _lock = crate::transitions::tests::preference();
         use mikui_core::components::ScrollArea;
         let core = Mikui::new().child(
             ScrollArea::new().class("h-9").child(
@@ -755,6 +761,7 @@ mod tests {
 
     #[test]
     fn spinner_turns_in_place_and_drops_the_last_deadline() {
+        let _lock = crate::transitions::tests::preference();
         let core = Mikui::new().child(
             View::new()
                 .class("flex text-muted-foreground")
@@ -1008,6 +1015,7 @@ mod tests {
 
         #[test]
         fn the_pulse_shows_the_browsers_colour_at_each_time() {
+            let _lock = crate::transitions::tests::preference();
             for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
                 let mut app = app(View::new().child(Skeleton::new()), theme);
                 let anchor = app.animations.anchor.unwrap();
@@ -1085,6 +1093,7 @@ mod tests {
 
         #[test]
         fn only_a_placeholder_in_view_asks_for_frames() {
+            let _lock = crate::transitions::tests::preference();
             let mut hidden = app(
                 View::new().child(Skeleton::new().class("hidden")),
                 WgpuTheme::default(),
@@ -1130,6 +1139,7 @@ mod tests {
 
         #[test]
         fn a_spinner_and_a_placeholder_share_one_deadline() {
+            let _lock = crate::transitions::tests::preference();
             let view = View::new()
                 .class("flex")
                 .child(Spinner::new())
