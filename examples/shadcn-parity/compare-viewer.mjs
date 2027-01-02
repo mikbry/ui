@@ -227,8 +227,10 @@ const POPUP_BOX = `(() => {
 // they take no room, and nothing shows what a page gives them.
 const BARS_BESIDE = '--disable-features=OverlayScrollbar,OverlayScrollbars';
 
-// A canvas call of Carousel can take longer than the deadline of the others on a slow machine.
-export const SLOW_CALLS = { carousel: { webgpu: 180000 } };
+// A canvas call of these can take longer than the deadline of the others on a slow machine: a browser
+// that is given up leaves the rest of its job unmeasured.
+const SLOW_CANVAS = { webgpu: 180000 };
+export const SLOW_CALLS = { carousel: SLOW_CANVAS, 'message-scroller': SLOW_CANVAS, skeleton: SLOW_CANVAS, spinner: SLOW_CANVAS };
 /** How long a call may take while `pane` of `component` is read, where `deadline` is that of the others. */
 export const callDeadline = (component, pane, deadline) => Math.max(deadline, SLOW_CALLS[component]?.[pane] ?? 0);
 
