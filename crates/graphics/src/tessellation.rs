@@ -1,9 +1,9 @@
 //! Scene → triangle tessellation.
 //!
-//! Text rasterization is delegated to an [`Arc<dyn TextSystem>`] from
+//! Text rasterization is delegated to an `Arc<dyn TextSystem>` from
 //! [`mikui_text`]; this module no longer owns the 5×7 bitmap table. The
 //! tessellator asks the text system to lay out each `Text` primitive into
-//! [`LayoutRun`]s, then rasterizes each glyph into an `Alpha` `GlyphImage`
+//! `LayoutRun`s, then rasterizes each glyph into an `Alpha` `GlyphImage`
 //! and emits one quad per non-zero source pixel.
 
 use std::f32::consts::PI;
@@ -21,7 +21,7 @@ use crate::types::{
 
 /// Number of straight-line segments approximating each 90° corner arc of a
 /// rounded rect for shadow bands and backdrop clip geometry.
-pub(crate) const CORNER_ARC_SEGMENTS: usize = 8;
+pub const CORNER_ARC_SEGMENTS: usize = 8;
 
 /// Analytic-AA feather width, in local-pixel units, the rounded-rect
 /// fill/stroke geometry below pads its bounding quad by (#496) — enough
@@ -102,7 +102,7 @@ pub(crate) fn snap_box(rect: Rect, ratio_x: f32, ratio_y: f32) -> Option<Rect> {
 ///
 /// Fills without a stroke keep their place, so that what moves stays smooth,
 /// and so does everything under a transform.
-pub(crate) fn snap_stroked_quads<'a>(
+pub fn snap_stroked_quads<'a>(
     primitives: &'a [Primitive],
     ratio_x: f32,
     ratio_y: f32,
@@ -160,7 +160,7 @@ pub(crate) fn snap_stroked_quads<'a>(
 /// up front; see `transform_stack`'s own doc comment for why a per-triangle
 /// transform, not a single value, is what that case actually needs. A
 /// rounded
-/// `Quad`'s fill/stroke geometry is padded by [`QUAD_AA_FEATHER_PX`] logical
+/// `Quad`'s fill/stroke geometry is padded by `QUAD_AA_FEATHER_PX` logical
 /// pixels so `ui_triangles.wgsl`'s SDF coverage test has real geometry to
 /// feather into — sized to stay >= 1 physical pixel at device pixel ratio
 /// 1 with no active transform, the only case that padding amount was ever
@@ -188,7 +188,7 @@ pub(crate) fn snap_stroked_quads<'a>(
 /// which is harmless for correctness but an unnecessary behavior change
 /// with no bug to fix) — the same floor `render::shadow::shadow_vertices`'s
 /// own analogous margin already applies for the same reason.
-pub(crate) fn tessellate_primitives_with_scale(
+pub fn tessellate_primitives_with_scale(
     primitives: &[Primitive],
     text_system: &dyn TextSystem,
     device_pixel_ratio: f32,
@@ -823,7 +823,7 @@ fn tessellate_quad(triangles: &mut Vec<GuiTriangle>, quad: Quad, feather_px: f32
 /// arcs can never overlap — the per-corner generalization of the uniform
 /// clamp `components::card`'s vector-path `rounded_rect_contour` applies to
 /// its single `radius`.
-pub(crate) fn clamp_corner_radii(rect: Rect, radii: CornerRadii) -> CornerRadii {
+pub fn clamp_corner_radii(rect: Rect, radii: CornerRadii) -> CornerRadii {
     let max_r = (rect.size.width.max(0.0).min(rect.size.height.max(0.0)) * 0.5).max(0.0);
     CornerRadii {
         top_left: radii.top_left.clamp(0.0, max_r),
@@ -842,14 +842,14 @@ fn corner_radii_are_zero(radii: CornerRadii) -> bool {
 
 /// Walk `rect`'s boundary clockwise (screen space, `y` down), replacing each
 /// corner with a [`CORNER_ARC_SEGMENTS`]-segment circular arc of the
-/// matching [`CornerRadii`] member. Point order matches [`push_rect`]'s
+/// matching [`CornerRadii`] member. Point order matches `push_rect`'s
 /// `top_left → top_right → bottom_right → bottom_left` winding. A zero
 /// radius degenerates that corner's whole arc to the rect corner itself
 /// (`center` coincides with the corner and `radius` is `0.0`), so the
 /// straight-edge case needs no special-casing in the walk itself — only the
-/// zero-triangle-count fast path in [`tessellate_quad`] above needs it, for
+/// zero-triangle-count fast path in `tessellate_quad` above needs it, for
 /// performance.
-pub(crate) fn rounded_rect_boundary(rect: Rect, radii: CornerRadii, segments: usize) -> Vec<Point> {
+pub fn rounded_rect_boundary(rect: Rect, radii: CornerRadii, segments: usize) -> Vec<Point> {
     let x0 = rect.origin.x;
     let y0 = rect.origin.y;
     let x1 = rect.width_end();

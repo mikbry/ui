@@ -125,7 +125,8 @@ pub mod render;
 mod render_defaults;
 pub mod renderer;
 pub mod scene;
-mod scene_rules;
+#[doc(hidden)]
+pub mod scene_rules;
 pub mod scroll;
 #[doc(hidden)]
 pub mod scroll_input;
@@ -179,7 +180,8 @@ mod focus_paint_tests;
 #[cfg(all(test, feature = "slug"))]
 mod modal_panel_tests;
 mod rich_text;
-mod tessellation;
+#[doc(hidden)]
+pub mod tessellation;
 #[cfg(all(test, feature = "slug"))]
 mod text_line_height_tests;
 mod text_selection;
@@ -259,10 +261,10 @@ pub use render::offscreen::{OffscreenError, OffscreenRenderer};
 #[cfg(native_shell)]
 #[doc(hidden)]
 pub use render::DebugFrame;
-#[cfg(not(target_arch = "wasm32"))]
-pub use render::RenderOutcome;
 #[cfg(native_shell)]
 pub use render::Renderer;
+#[cfg(not(target_arch = "wasm32"))]
+pub use render_outcome::RenderOutcome;
 pub use renderer::WgpuRenderer;
 pub use scene::command::{build_render_commands, classify_primitive, RenderCommand, RenderLane};
 pub use scroll::{ScrollState, WheelDelta};

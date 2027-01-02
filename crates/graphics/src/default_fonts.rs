@@ -98,7 +98,8 @@ pub fn default_fonts() -> DefaultFonts {
 
 /// One process-wide default text system, shared by every default
 /// [`crate::WgpuApp`] so building many apps (tests) parses the faces once.
-pub(crate) fn shared() -> (Arc<CompositeTextSystem>, DefaultFontIds) {
+#[doc(hidden)]
+pub fn shared() -> (Arc<CompositeTextSystem>, DefaultFontIds) {
     static SHARED: OnceLock<(Arc<CompositeTextSystem>, DefaultFontIds)> = OnceLock::new();
     let (system, ids) = SHARED.get_or_init(|| {
         let fonts = build();

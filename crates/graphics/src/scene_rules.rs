@@ -25,20 +25,17 @@ use mikui_core::error::MikuiError;
 /// the exact same four snapped integers from the exact same four inputs
 /// — there is no separate "which mode wins a tie" question, because
 /// there is no tie to resolve.
-pub(crate) fn snap_to_pixel_center(v: f32, dpr: f32) -> f32 {
+pub fn snap_to_pixel_center(v: f32, dpr: f32) -> f32 {
     (v * dpr - 0.5).ceil()
 }
 
 /// Resolve a clip at its push, before descendants introduce more transforms.
 /// GPU scissors use the axis-aligned bounding box under rotation (#267).
-pub(crate) fn transform_clip_rect(
-    rect: Rect,
-    transform: Option<&crate::scene::ActiveTransform>,
-) -> Rect {
+pub fn transform_clip_rect(rect: Rect, transform: Option<&crate::scene::ActiveTransform>) -> Rect {
     transform.map_or(rect, |t| t.affine.transform_rect_bounds(rect))
 }
 
-pub(crate) fn transform_clip_radii(
+pub fn transform_clip_radii(
     radii: CornerRadii,
     transform: Option<&crate::scene::ActiveTransform>,
 ) -> CornerRadii {
@@ -57,7 +54,7 @@ pub(crate) fn transform_clip_radii(
 /// local rotation/scale/opacity with whatever transform is already active
 /// (`transform_stack.last()`, or identity if the stack is empty), so
 /// nested scopes cascade — see [`crate::scene::ActiveTransform::compose_local`].
-pub(crate) fn apply_transform_primitive(
+pub fn apply_transform_primitive(
     primitive: &crate::scene::Primitive,
     transform_stack: &mut Vec<crate::scene::ActiveTransform>,
 ) {
@@ -83,9 +80,7 @@ pub(crate) fn apply_transform_primitive(
 /// [`crate::scene::DisabledLayerMarker`]. Both backdrop variants require
 /// their own composite pass and cannot be drawn into the layer's scratch
 /// target. `Renderer::render` validates before acquiring a surface frame.
-pub(crate) fn validate_layer_primitives(
-    primitives: &[crate::scene::Primitive],
-) -> Result<(), MikuiError> {
+pub fn validate_layer_primitives(primitives: &[crate::scene::Primitive]) -> Result<(), MikuiError> {
     use crate::scene::Primitive;
     let mut open_at: Option<usize> = None;
     for (index, primitive) in primitives.iter().enumerate() {
@@ -136,18 +131,18 @@ pub(crate) fn validate_layer_primitives(
 /// ever reaches a meaningful coverage test, and visually a sub-this-scale
 /// shape is indistinguishable from invisible anyway.
 ///
-/// `pub(crate)` so `slug_text::expand_slug_text` can reuse the exact same
+/// Public so `slug_text::expand_slug_text` and the renderer can reuse the exact same
 /// threshold when deciding whether an ancestor `PushTransform`'s own
 /// collapsed-toward-zero scale is even worth folding into a hint key — see
 /// that threading's own doc for why a *literal* zero would otherwise reach
 /// `hint_outline` as a `scale_px_per_unit` of `0.0`.
 #[cfg(feature = "slug")]
-pub(crate) const MIN_VISIBLE_SCALE_PX_PER_UNIT: f32 = 1e-4;
+pub const MIN_VISIBLE_SCALE_PX_PER_UNIT: f32 = 1e-4;
 
 /// The painter's linear falloff width per unit of `Shadow::blur_radius`.
-pub(crate) const BLUR_EXTENT_PER_RADIUS: f32 = 0.7;
+pub const BLUR_EXTENT_PER_RADIUS: f32 = 0.7;
 
 /// The opacity a layer most often has: that of a disabled control. A backend
 /// may keep what it needs for this one value ready; any other opacity draws
 /// the same, only without that shortcut.
-pub(crate) const READY_LAYER_OPACITY: f32 = mikui_style::button::DISABLED_OPACITY;
+pub const READY_LAYER_OPACITY: f32 = mikui_style::button::DISABLED_OPACITY;
