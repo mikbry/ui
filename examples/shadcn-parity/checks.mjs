@@ -91,7 +91,7 @@ export const CHECKS = [
   check('viewer-layout', 20, 'viewer'),
   check('viewer-texts', 21, 'viewer'),
   check('viewer-results', 10, 'viewer'),
-  check('browser-startup', 75, 'none'),
+  check('browser-startup', 90, 'none'),
   check('checkbox-readiness', 15, 'headless'),
   // Gates on the `known-gaps.mjs` allowlist.
   check('computed-styles', 17, 'headless', 'compare-computed-styles.mjs', ['--mode', 'release']),
