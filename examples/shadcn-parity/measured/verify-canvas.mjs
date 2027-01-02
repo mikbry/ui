@@ -26,6 +26,8 @@ import { adapterKind } from '../viewer-results.mjs';
 import { PLACE, contentOf, targets } from './content.mjs';
 import { blockDrag, cellValues, drive, expand, fill, layers, lost, matches } from './measure.mjs';
 import { parse } from './style.mjs';
+import { appendFileSync } from 'node:fs'; // SCRATCH
+const T = process.env;
 
 export { parse };
 
@@ -491,7 +493,7 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
   await withPage(url, async cdp => {
     // Every frame draws the whole canvas, and a software adapter needs most of
     // the time for that. A spec whose specimens need less says so in "canvas".
-    const { width, height } = spec.verify.canvas ?? {};
+    const { width, height } = (T.TRIAL_OLD ? undefined : spec.verify.canvas) ?? {};
     await size(cdp, height ?? hooks.height ?? Math.max(2000, Math.ceil(reference.height) + 200), width);
     await cdp.send('Page.enable');
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
@@ -535,6 +537,7 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
       const { x, y, width, height } = document.querySelector('canvas').getBoundingClientRect();
       return { x: x + scrollX, y: y + scrollY, width, height };
     })()`);
+    const driveStart = performance.now();
     const through = await driveCanvas(cdp, states, instances, report, (instance, what) =>
       differ(instance.ids[0], `${instance.key(page.states[0])} ${mode.name}`, 'instance', 'driven', what), pointers);
     await through(async (state, pass, instance, node, origin) => {
@@ -587,6 +590,13 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
         const image = await window.readMessagePaint(${clip.x} - scrollX, ${clip.y} - scrollY, ${clip.width}, ${clip.height});
         return ${picked(box, clip, instance.spots)};
       })()`, { awaitPromise: true });
+      if (T.TRIAL_DUMP) { // places from the node's own corner; `at` keeps the corner
+        const [ox, oy] = node.box, rel = a => [a[0] - ox, a[1] - oy, a[2], a[3]].map(v => Number(v.toFixed(3)));
+        const shape = ({ rect, clip, layers, ...rest }) => ({ ...rest, rect: rel(rect), clip: clip && rel(clip),
+          layers: layers?.map(l => ({ ...l, rect: l.rect && rel(l.rect) })) });
+        appendFileSync(T.TRIAL_DUMP, JSON.stringify({ key, pass, mode: mode.name, at: [ox, oy], size: node.box.slice(2),
+          shapes: node.shapes.map(shape), hits: node.hits.map(rel), disabled: node.props.disabled, focused: node.focused, pixels: found }) + '\n');
+      }
       tally.reads++;
       for (const [name, color] of Object.entries(reference.pixels.get(`${state} ${pass} ${instance.id}`))) {
         const difference = apart(color, found[name]);
@@ -597,6 +607,7 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
         if (difference > PIXEL && !(rounds && mode.linear && steps(color, found[name]) <= 0.5)) at(root, `pixel ${name}`, bytes(color), bytes(found[name]));
       }
     });
+    if (T.TRIAL_TIMES) appendFileSync(T.TRIAL_TIMES, JSON.stringify({ state, mode: mode.name, drive: Math.round(performance.now() - driveStart), canvas, info }) + '\n');
   }, { coldStart: true });
 }
 

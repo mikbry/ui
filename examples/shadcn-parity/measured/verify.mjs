@@ -75,6 +75,8 @@ const states = new Map(), contents = new Map();
 const count = (tally, component) => tally.set(component, (tally.get(component) ?? 0) + 1);
 // The cells, with and without override, that some instance was compared with.
 const shown = new Set();
+const trial = list => list.filter(p => !process.env.TRIAL_PAGE || process.env.TRIAL_PAGE === `${p.theme} ${p.dir}`) // SCRATCH
+  .map(p => process.env.TRIAL_STATES ? { ...p, states: p.states.filter(s => process.env.TRIAL_STATES.split(',').includes(s)) } : p);
 const differ = (at, renderer, property, expected, found) =>
   differences.add(`${at.component} ${at.part} ${at.cell} ${renderer} ${property}: expected ${expected}, found ${found}`);
 
@@ -1165,7 +1167,7 @@ async function main(args) {
       const data = json(join(folder, `${component}.json`));
       const mine = page => own.has(pageName(name, component, page));
       if (spec.verify?.panel) {
-        const list = pages(system, spec).filter(mine);
+        const list = trial(pages(system, spec).filter(mine));
         const tools = {
           spec, system, origin, inPage, readParts, readBare, compareStyle, compareTiming, differ, progress,
         };
@@ -1178,7 +1180,7 @@ async function main(args) {
       } else if (spec.verify) {
         const unknown = spec.verify.renderers.filter(renderer => !['dom', 'webgpu'].includes(renderer));
         if (unknown.length) throw new Error(`${component}: no check for ${unknown}`);
-        const list = pages(system, spec).filter(mine);
+        const list = trial(pages(system, spec).filter(mine));
         const { under, border } = spec.verify;
         const cellsOf = named => named
           && new Map(expand(json(join(folder, `${named.component}.json`)).parts[named.part]));
