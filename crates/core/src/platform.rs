@@ -46,6 +46,7 @@ use crate::error::MikuiError;
 mod clipboard;
 mod composition;
 mod contract;
+pub mod frame_probe;
 pub mod test_platform;
 mod wake;
 

@@ -3,9 +3,8 @@
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
+use mikui_core::platform::frame_probe::{self, FrameOutcome};
 use mikui_core::platform::PlatformEvent;
-
-use crate::frame_probe::{self, FrameOutcome};
 
 /// One event the loop delivered and how long the interface thread was busy
 /// with it, for a run that records frame times.

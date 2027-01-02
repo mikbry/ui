@@ -1532,7 +1532,8 @@ impl<'window, W> SurfaceRenderer<'window, W> {
             return Ok(self.lost());
         };
 
-        let acquired = crate::frame_probe::drawable(|| surface.get_current_texture());
+        let acquired =
+            mikui_core::platform::frame_probe::drawable(|| surface.get_current_texture());
         let (frame, reconfigure_after_present) = match acquired {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
@@ -1540,7 +1541,7 @@ impl<'window, W> SurfaceRenderer<'window, W> {
                 if bound.is_lost() {
                     return Ok(self.lost_now());
                 }
-                crate::frame_probe::frame(false);
+                mikui_core::platform::frame_probe::frame(false);
                 return Ok(RenderOutcome::Skipped);
             }
             // A device destroyed and not yet reported only shows here.
@@ -1548,14 +1549,14 @@ impl<'window, W> SurfaceRenderer<'window, W> {
                 if bound.present.probe() {
                     return Ok(self.lost_now());
                 }
-                crate::frame_probe::frame(false);
+                mikui_core::platform::frame_probe::frame(false);
                 return Ok(RenderOutcome::Skipped);
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 if bound.is_lost() {
                     return Ok(self.lost_now());
                 }
-                crate::frame_probe::frame(false);
+                mikui_core::platform::frame_probe::frame(false);
                 return Ok(RenderOutcome::NeedsReconfigure);
             }
         };
@@ -1574,7 +1575,7 @@ impl<'window, W> SurfaceRenderer<'window, W> {
         if self.bound.as_ref().is_some_and(Bound::is_lost) {
             return Ok(self.lost_now());
         }
-        crate::frame_probe::frame(true);
+        mikui_core::platform::frame_probe::frame(true);
         Ok(RenderOutcome::Drawn)
     }
 
@@ -1586,7 +1587,7 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     }
 
     fn lost(&self) -> RenderOutcome {
-        crate::frame_probe::frame(false);
+        mikui_core::platform::frame_probe::frame(false);
         RenderOutcome::DeviceLost
     }
 }

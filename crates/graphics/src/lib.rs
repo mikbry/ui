@@ -171,8 +171,6 @@ pub mod editor_line;
 mod fade;
 #[cfg(test)]
 mod focus_paint_tests;
-#[cfg(not(target_arch = "wasm32"))]
-mod frame_probe;
 #[cfg(native_shell)]
 mod host_clipboard;
 #[cfg(native_shell)]
@@ -236,14 +234,14 @@ pub use app::shell::{
 pub use app::shell::{run_application, run_application_with_host};
 #[cfg(not(any(native_shell, target_arch = "wasm32")))]
 mod no_window;
-#[cfg(native_shell)]
-#[doc(hidden)]
-pub use frame_probe::FrameOutcome;
 #[cfg(any(native_shell, target_arch = "wasm32"))]
 pub use high_level::Mikui;
 #[cfg(native_shell)]
 #[doc(hidden)]
 pub use measure::{__debug_measure_next_run, DebugInput, Delivered};
+#[cfg(native_shell)]
+#[doc(hidden)]
+pub use mikui_core::platform::frame_probe::FrameOutcome;
 #[cfg(not(any(native_shell, target_arch = "wasm32")))]
 pub use no_window::{run_application, run_application_with_host};
 pub use pointer::{
