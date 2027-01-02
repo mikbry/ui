@@ -346,6 +346,8 @@ enum LeftPress {
 mod hover_cards;
 #[cfg(not(target_arch = "wasm32"))]
 mod previews;
+#[cfg(all(test, winit_shell))]
+mod text_smoothing_tests;
 
 /// Real time, unless a test gives its own.
 #[cfg(not(target_arch = "wasm32"))]
@@ -2673,6 +2675,7 @@ impl WgpuApp {
                     &metrics,
                     self.interaction.focused_node,
                     backdrop,
+                    core_ref.tree(),
                 );
                 context_menu::paint(
                     &mut self.context_popup,

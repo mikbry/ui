@@ -1,5 +1,5 @@
 //! Paint after the normal walk, using the final, scrolled trigger hit.
-use super::{HitTestEntry, NodeLayout, WgpuLeafMeasure};
+use super::{text_smoothing, HitTestEntry, NodeLayout, WgpuLeafMeasure};
 use crate::bridge::WgpuRenderCtx;
 use crate::components::ScrollAreaViewport;
 use crate::input_router::{from_core_rect, to_core_rect};
@@ -241,6 +241,7 @@ pub(super) fn paint(
             ctx.blend_space,
         );
         let at = ctx.scene.primitives.len();
+        let part = text_smoothing::open(ctx.scene, tree.get(node));
         let inner = crate::components::popover(ctx.scene, rect, panel);
         let corner_radii = CornerRadii::all(panel.corner_radius);
         ctx.scene.push_clip_rounded(rect, corner_radii);
@@ -250,6 +251,7 @@ pub(super) fn paint(
             style,
         });
         ctx.scene.pop_clip();
+        text_smoothing::close(ctx.scene, part);
         painted.push((trigger, rect, inner, at));
         // This is a pointer surface, never a keyboard stop or action.
         ctx.hits.push(HitTestEntry {

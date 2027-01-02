@@ -521,7 +521,7 @@ pub struct EmbeddedRenderer {
     #[cfg(feature = "slug")]
     slug_hinting: HintingMode,
     #[cfg(feature = "slug")]
-    text_smoothing: TextSmoothing,
+    text_smoothing: Option<TextSmoothing>,
     /// Persistent Slug blob cache backing [`crate::slug_text::expand_slug_text`]
     /// — held across frames (like [`super::Renderer::slug_text_cache`]) so a
     /// warm cache never re-decodes or re-encodes an already-seen glyph.
@@ -621,7 +621,7 @@ impl EmbeddedRenderer {
             #[cfg(feature = "slug")]
             slug_hinting: HintingMode::None,
             #[cfg(feature = "slug")]
-            text_smoothing: TextSmoothing::Antialiased,
+            text_smoothing: None,
             #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
             triangle_geometry: None,
@@ -751,10 +751,11 @@ impl EmbeddedRenderer {
     }
 
     /// Select how heavy text on the Slug lane is drawn — mirrors
-    /// [`super::SurfaceRenderer::set_text_smoothing`].
+    /// [`super::SurfaceRenderer::set_text_smoothing`]. Until it is called,
+    /// nothing is weighed, not even a part of a scene that asks for it.
     #[cfg(feature = "slug")]
     pub fn set_text_smoothing(&mut self, smoothing: TextSmoothing) {
-        self.text_smoothing = smoothing;
+        self.text_smoothing = Some(smoothing);
     }
 
     /// The glyph outlines stored now, and those built since the start.

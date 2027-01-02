@@ -4,15 +4,16 @@ use crate::types::{linear_to_srgb, Color};
 use crate::TextSmoothing;
 
 /// What chooses the weight of a run: the renderer's setting, which a part of
-/// the scene can replace, and what `auto` gives here.
+/// the scene can replace, and what `auto` gives here. With no setting, nothing
+/// is weighed.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Weighing {
-    pub(crate) setting: TextSmoothing,
+    pub(crate) setting: Option<TextSmoothing>,
     pub(crate) system_weighs: bool,
 }
 
 impl Weighing {
-    pub(crate) fn here(setting: TextSmoothing) -> Self {
+    pub(crate) fn here(setting: Option<TextSmoothing>) -> Self {
         Self {
             setting,
             system_weighs: cfg!(target_os = "macos"),
@@ -22,7 +23,10 @@ impl Weighing {
     /// Whether a run inside `part`, the innermost part with its own setting,
     /// takes the system's weight.
     pub(crate) fn weighs(self, part: Option<TextSmoothing>) -> bool {
-        self.system_weighs && part.unwrap_or(self.setting) == TextSmoothing::Auto
+        self.system_weighs
+            && self
+                .setting
+                .is_some_and(|setting| part.unwrap_or(setting) == TextSmoothing::Auto)
     }
 }
 
@@ -110,7 +114,7 @@ mod tests {
             cache,
             &mut (),
             Weighing {
-                setting: TextSmoothing::Auto,
+                setting: Some(TextSmoothing::Auto),
                 system_weighs: weigh,
             },
         );
@@ -127,7 +131,7 @@ mod tests {
     fn only_auto_where_the_system_weighs_gives_the_weight() {
         let weighs = |setting, system_weighs, part| {
             Weighing {
-                setting,
+                setting: Some(setting),
                 system_weighs,
             }
             .weighs(part)
@@ -140,8 +144,46 @@ mod tests {
         assert!(!weighs(plain, true, None));
         assert!(!weighs(auto, false, None));
         assert!(!weighs(plain, false, Some(auto)));
-        let here = Weighing::here(auto).weighs(None);
+        let here = Weighing::here(Some(auto)).weighs(None);
         assert_eq!(here, cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn a_part_is_weighed_only_once_a_setting_was_given() {
+        let (system, face) = system();
+        let mut cache = cache();
+        let word = text(WORD, BLACK);
+        let part = [
+            Primitive::PushTextSmoothing(TextSmoothing::Auto),
+            word.clone(),
+            Primitive::PopTextSmoothing,
+        ];
+        let mut blobs = |primitives: &[Primitive], setting| {
+            let expanded = expand_slug_text_in(
+                primitives,
+                Some(face),
+                None,
+                None,
+                HintingMode::None,
+                1.0,
+                &system,
+                &mut cache,
+                &mut (),
+                Weighing {
+                    setting,
+                    system_weighs: true,
+                },
+            );
+            let blobs: Vec<_> = glyphs(&expanded).into_iter().map(|g| g.blob).collect();
+            assert!(!blobs.is_empty());
+            blobs
+        };
+        let word = [word];
+        let plain = blobs(&word, Some(TextSmoothing::Antialiased));
+        let heavy = blobs(&word, Some(TextSmoothing::Auto));
+        assert!(plain != heavy);
+        assert!(blobs(&part, None) == plain, "never set");
+        assert!(blobs(&part, Some(TextSmoothing::Antialiased)) == heavy);
     }
 
     /// The glyphs are the same but for their outlines.
@@ -253,7 +295,7 @@ mod tests {
             &system,
             &mut cache,
         );
-        let weigh = Weighing::here(TextSmoothing::Antialiased).weighs(None);
+        let weigh = Weighing::here(Some(TextSmoothing::Antialiased)).weighs(None);
         let chosen = draw(&system, face, &word, &mut cache, weigh);
         let public = glyphs(&public);
         assert_same_placement(&public, &chosen);

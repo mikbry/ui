@@ -165,14 +165,18 @@ fn the_text_smoothing_is_kept_over_a_lost_device() {
     let fonts = fonts();
     open(&application, ms(0));
     let mut owner = Owner::new(false, &fonts);
-    owner.kept.smoothing = crate::TextSmoothing::Auto;
+    assert_eq!(owner.kept.smoothing, None, "never set");
+    owner.kept.smoothing = Some(crate::TextSmoothing::Auto);
     owner.draw(&application, ms(0), &fonts);
     let old = owner.present().clone();
 
     application.__debug_lose_device();
     application.observe(ms(1_000));
     let window = owner.window(&application, ms(1_000), &fonts).unwrap();
-    assert_eq!(window.frame.text_smoothing, crate::TextSmoothing::Auto);
+    assert_eq!(
+        window.frame.text_smoothing,
+        Some(crate::TextSmoothing::Auto)
+    );
     assert!(!Arc::ptr_eq(&old, owner.present()));
 }
 

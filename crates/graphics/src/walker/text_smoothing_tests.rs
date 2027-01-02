@@ -105,7 +105,7 @@ impl Fonts {
             .cloned()
             .collect();
         let weighing = |setting| Weighing {
-            setting,
+            setting: Some(setting),
             system_weighs: true,
         };
         let plain = self.glyphs(&unmarked, weighing(TextSmoothing::Antialiased));

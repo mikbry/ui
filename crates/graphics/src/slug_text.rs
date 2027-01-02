@@ -530,7 +530,7 @@ pub fn expand_slug_text(
         text_system,
         cache,
         &mut (),
-        Weighing::here(TextSmoothing::Antialiased),
+        Weighing::here(None),
     )
 }
 

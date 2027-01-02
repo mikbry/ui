@@ -8,7 +8,7 @@ use crate::TextSmoothing;
 
 /// Open the part of `node`, if its class names a setting. Give the result to
 /// [`close`].
-pub(super) fn open(scene: &mut Scene, node: Option<&Node>) -> Option<TextSmoothing> {
+pub(crate) fn open(scene: &mut Scene, node: Option<&Node>) -> Option<TextSmoothing> {
     let part = node.and_then(|node| node.resolved.text_smoothing);
     if let Some(part) = part {
         scene.primitives.push(Primitive::PushTextSmoothing(part));
@@ -16,7 +16,7 @@ pub(super) fn open(scene: &mut Scene, node: Option<&Node>) -> Option<TextSmoothi
     part
 }
 
-pub(super) fn close(scene: &mut Scene, part: Option<TextSmoothing>) {
+pub(crate) fn close(scene: &mut Scene, part: Option<TextSmoothing>) {
     if part.is_some() {
         scene.primitives.push(Primitive::PopTextSmoothing);
     }

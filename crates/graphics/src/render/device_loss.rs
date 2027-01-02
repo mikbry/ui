@@ -462,7 +462,7 @@ pub(super) struct Kept {
     #[cfg(feature = "slug")]
     pub(super) hinting: HintingMode,
     #[cfg(feature = "slug")]
-    pub(super) smoothing: TextSmoothing,
+    pub(super) smoothing: Option<TextSmoothing>,
 }
 
 impl Kept {
@@ -481,7 +481,7 @@ impl Kept {
             #[cfg(feature = "slug")]
             hinting: HintingMode::None,
             #[cfg(feature = "slug")]
-            smoothing: TextSmoothing::Antialiased,
+            smoothing: None,
         }
     }
 

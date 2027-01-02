@@ -16,6 +16,7 @@ use mikui_core::components::{ToastPlacement, ToastViewport};
 use mikui_core::headless::toast::{ToastId, ToastStack, ToastTarget, ToastVariant};
 use mikui_runtime::{AppTree, NodeId};
 
+use crate::walker::text_smoothing;
 use crate::{components::toast_rows, HitRegion, PanelLayout, Point, Rect, Scene, Size, WgpuTheme};
 
 const ACTIVE_CAP: usize = 8;
@@ -159,6 +160,7 @@ impl WgpuToastStack {
             Size::new(width, height),
         );
         self.painted_at = scene.primitives.len();
+        let part = text_smoothing::open(scene, tree.get(self.mount));
         toast_rows(
             scene,
             &mut self.layout,
@@ -168,6 +170,7 @@ impl WgpuToastStack {
             |target| target,
             placement == ToastPlacement::BottomRight,
         );
+        text_smoothing::close(scene, part);
     }
 
     #[allow(dead_code)] // Read where an accessibility host is compiled.

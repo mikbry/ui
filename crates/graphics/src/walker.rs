@@ -202,7 +202,7 @@ mod tabs_motion;
 mod tabs_motion_tests;
 #[cfg(test)]
 mod tabs_tests;
-mod text_smoothing;
+pub(crate) mod text_smoothing;
 #[cfg(all(test, feature = "slug"))]
 mod text_smoothing_tests;
 pub use preformatted::{viewport as preformatted_text_viewport, TextViewport};

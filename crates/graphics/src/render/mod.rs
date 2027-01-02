@@ -1073,7 +1073,7 @@ struct NativeFrame {
     #[cfg(feature = "slug")]
     slug_hinting: HintingMode,
     #[cfg(feature = "slug")]
-    text_smoothing: TextSmoothing,
+    text_smoothing: Option<TextSmoothing>,
     /// Persistent Slug blob cache backing #171 Part B.2's component call site
     /// ([`crate::slug_text::expand_slug_text`]). Held across frames so a warm
     /// cache never re-decodes or re-encodes an already-seen glyph (#171
@@ -1361,10 +1361,11 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     }
 
     /// Select how heavy text on the Slug lane is drawn from the next frame on.
-    /// A renderer starts with [`TextSmoothing::Antialiased`].
+    /// Until it is called, nothing is weighed, not even a part of a scene
+    /// that asks for [`TextSmoothing::Auto`].
     #[cfg(feature = "slug")]
     pub fn set_text_smoothing(&mut self, smoothing: TextSmoothing) {
-        self.kept.smoothing = smoothing;
+        self.kept.smoothing = Some(smoothing);
         self.apply_kept();
     }
 
@@ -1998,7 +1999,7 @@ impl NativeFrame {
             #[cfg(feature = "slug")]
             slug_hinting: HintingMode::None,
             #[cfg(feature = "slug")]
-            text_smoothing: TextSmoothing::Antialiased,
+            text_smoothing: None,
             #[cfg(test)]
             switches: Default::default(),
             #[cfg(feature = "slug")]
@@ -2141,7 +2142,7 @@ impl NativeFrame {
         #[cfg(all(test, feature = "slug"))]
         let weighing = if self.switches.weigh_text {
             crate::text_smoothing::Weighing {
-                setting: TextSmoothing::Auto,
+                setting: Some(TextSmoothing::Auto),
                 system_weighs: true,
             }
         } else {
