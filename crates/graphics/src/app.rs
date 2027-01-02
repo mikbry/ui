@@ -479,6 +479,9 @@ pub struct WgpuApp {
     tab_place: Option<NodeId>,
     #[cfg(native_shell)]
     touch_tap: Option<touch_tap::FingerTap>,
+    /// The control a short tap left looking pressed, and until when.
+    #[cfg(native_shell)]
+    brief_look: Option<(NodeId, std::time::Instant)>,
     /// The fingers that are on the window.
     #[cfg(native_shell)]
     fingers_down: Vec<(crate::platform::DeviceId, u64)>,
@@ -1222,6 +1225,8 @@ impl WgpuApp {
             touch_pan: None,
             #[cfg(native_shell)]
             touch_tap: None,
+            #[cfg(native_shell)]
+            brief_look: None,
             #[cfg(native_shell)]
             fingers_down: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -4464,10 +4469,14 @@ impl WgpuApp {
     /// `true` exactly when it changed — the caller's signal to rebuild.
     #[cfg(not(target_arch = "wasm32"))]
     fn update_armed_node(&mut self) -> bool {
-        let raw_armed = self
-            .pointer
-            .armed()
-            .or_else(|| self.key_pressed_button.as_ref().map(|&(id, _, _)| id));
+        let pointer_armed = self.pointer.armed();
+        // A finger that may yet scroll shows nothing.
+        #[cfg(native_shell)]
+        let pointer_armed = pointer_armed.filter(|_| !self.finger_look_waits());
+        let raw_armed =
+            pointer_armed.or_else(|| self.key_pressed_button.as_ref().map(|&(id, _, _)| id));
+        #[cfg(native_shell)]
+        let raw_armed = raw_armed.or(self.brief_look.map(|(id, _)| id));
         let filtered_armed = raw_armed.filter(|&id| {
             let Some(core) = self.core.as_ref() else {
                 return false;

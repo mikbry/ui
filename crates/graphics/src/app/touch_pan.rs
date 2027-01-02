@@ -45,6 +45,17 @@ impl WgpuApp {
         self.touch_pan = None;
         self.fingers_down.clear();
         self.drop_tap();
+        self.end_brief_look();
+    }
+
+    /// Whether `finger`, down at `point`, could go on to scroll something.
+    pub(super) fn finger_can_scroll(&self, finger: (DeviceId, u64), point: Point) -> bool {
+        let Some(core) = &self.core else { return false };
+        // On a bar and on a built-in panel no finger pans.
+        self.touch_pan.is_some_and(|(held, _)| held == finger)
+            && self
+                .scroll_model(core.borrow().tree())
+                .can_pan(point, |id| self.pan_allowed(id, point))
     }
 
     /// A Toast or a divider took the touch, and the content does not see it. One
