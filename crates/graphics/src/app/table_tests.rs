@@ -988,6 +988,43 @@ fn the_line_over_a_footer_row_is_under_that_row_s_transform() {
     assert_eq!(transforms_at_line(&app, bottom(rects[1])), vec![]);
 }
 
+#[test]
+fn a_row_s_line_is_under_its_section_s_transform_too() {
+    let fonts = Fonts::new();
+    let mut app = shown(&fonts, table(3));
+    let row = row_ids(&app)[1];
+    let rects = row_rects(&app);
+    let (section, body) = {
+        let core = app.core().expect("setup: a core").borrow();
+        let section = core.tree().get(row).and_then(|row| row.parent);
+        let section = section.expect("setup: a section");
+        (section, rect_of(&app, section))
+    };
+    edit(&app, |tree| {
+        tree.set_opacity(section, 0.0);
+        tree.set_scale(row, 0.5);
+    });
+    app.rebuild_scene_from_tree();
+    let outer = NodeTransform {
+        pivot: body.center(),
+        rotation: 0.0,
+        scale: 1.0,
+        opacity: 0.0,
+    };
+    let inner = NodeTransform {
+        pivot: rects[1].center(),
+        rotation: 0.0,
+        scale: 0.5,
+        opacity: 1.0,
+    };
+    assert_eq!(
+        transforms_at_line(&app, bottom(rects[1])),
+        vec![outer, inner]
+    );
+    assert_eq!(transforms_at_line(&app, bottom(rects[2])), vec![outer]);
+    assert_eq!(transforms_at_line(&app, bottom(rects[0])), vec![]);
+}
+
 const LONG: &str = "An unbroken line that is far wider than its column";
 
 /// Two columns, the first cell of the one row of `class`.

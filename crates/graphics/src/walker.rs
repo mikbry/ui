@@ -7385,7 +7385,7 @@ fn render_table_section(
 }
 
 /// The lines are painted after all the rows, so no row's ground covers one.
-/// Each is under the transform of the row that owns it.
+/// Each is under the transforms of the row that owns it and of its section.
 #[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
 fn render_table(
     tree: &AppTree,
@@ -7405,15 +7405,26 @@ fn render_table(
         let (Some(row), Some(owner)) = (layout.geometry.get(line.row), tree.get(line.row)) else {
             continue;
         };
-        let (transform, pivot) = effective_transform(tree, owner, layout_rect_to_wgpu(row));
-        let transformed = !transform.is_identity();
-        if transformed {
-            ctx.scene.push_transform(crate::types::NodeTransform {
-                pivot,
-                rotation: transform.rotation,
-                scale: transform.scale,
-                opacity: transform.opacity,
-            });
+        let section = owner.parent.filter(|&id| id != node.id);
+        let mut transforms = 0;
+        for above in section
+            .and_then(|id| tree.get(id))
+            .into_iter()
+            .chain([owner])
+        {
+            let Some(bounds) = layout.geometry.get(above.id) else {
+                continue;
+            };
+            let (transform, pivot) = effective_transform(tree, above, layout_rect_to_wgpu(bounds));
+            if !transform.is_identity() {
+                ctx.scene.push_transform(crate::types::NodeTransform {
+                    pivot,
+                    rotation: transform.rotation,
+                    scale: transform.scale,
+                    opacity: transform.opacity,
+                });
+                transforms += 1;
+            }
         }
         // A line is solved for what lies under the pixel it starts on: the row
         // on that side of its edge's ground, or the table's own past the rows.
@@ -7465,7 +7476,7 @@ fn render_table(
                 stroke: None,
             }));
         }
-        if transformed {
+        for _ in 0..transforms {
             ctx.scene.pop_transform();
         }
     }
