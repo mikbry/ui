@@ -273,10 +273,12 @@ test('every browser of a run is told when its time budget ended', () => {
   assert.match(source, /session = await openBrowser\(.*expired: context\.expired/);
 });
 
-test('only the canvas pane of Carousel has a longer deadline', () => {
-  assert.equal(callDeadline('carousel', 'webgpu', 60000), 180000);
-  assert.equal(callDeadline('carousel', 'dom', 60000), 60000);
-  assert.equal(callDeadline('carousel', 'reference', 60000), 60000);
+test('only the canvas panes that are slow to paint have a longer deadline', () => {
+  for (const component of ['carousel', 'message-scroller', 'skeleton', 'spinner']) {
+    assert.equal(callDeadline(component, 'webgpu', 60000), 180000, component);
+    assert.equal(callDeadline(component, 'dom', 60000), 60000, component);
+    assert.equal(callDeadline(component, 'reference', 60000), 60000, component);
+  }
   assert.equal(callDeadline('button', 'webgpu', 60000), 60000);
   assert.equal(callDeadline(undefined, undefined, 60000), 60000);
   // A deadline that is longer already stays.
