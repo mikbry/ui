@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use mikui_core::components::context_menu::{ContextEntry, RICH_CONTEXT_TRIGGER};
+use mikui_core::components::hover_card;
 use mikui_core::components::{ContextMenu, HoverCard, Menubar, MenubarMenu, Tooltip};
 use mikui_runtime::NodeKind;
 use TouchPhase::{Cancelled, Ended, Moved, Started};
@@ -305,4 +306,84 @@ fn a_tap_opens_nothing_that_waits_for_a_hover() {
             assert!(!opened(&by_finger), "{name}, {host}");
         }
     }
+}
+
+/// The keyboard opens the card, also when Tab comes back to the trigger that a
+/// finger focused.
+#[test]
+fn tab_opens_the_hover_card_that_a_tap_left_closed() {
+    for (host, send) in HOSTS {
+        let mut app = app(HoverCard::new("Profile").content("Card"));
+        let pass = held_clock(&mut app);
+        let opens = |app: &mut WgpuApp| {
+            for _ in 0..20 {
+                pass(app);
+            }
+            let core = app.core.as_ref().unwrap().borrow();
+            let trigger = hover_card::all_trigger_ids(core.tree())[0];
+            hover_card::is_hover_card_open(core.tree(), trigger)
+        };
+        let (_, point) = controls(&app)[0];
+        tap_by(&mut app, send, point);
+        assert!(!opens(&mut app), "{host}: after a tap");
+        app.apply_tab_press(false);
+        assert!(opens(&mut app), "{host}: after Tab");
+    }
+}
+
+/// A Toast and a divider take the second finger, so the content never sees it.
+#[test]
+fn a_second_finger_on_a_toast_or_a_divider_ends_a_pan_that_has_not_begun() {
+    type Add = fn(&mut WgpuApp) -> Point;
+    let places: [(&str, Add); 2] = [("toast", add_toast), ("divider", add_divider)];
+    for (host, send) in HOSTS {
+        for (place, add) in places {
+            for begun in [false, true] {
+                let name = format!("{place}, {host}, begun: {begun}");
+                let mut app = scrolled(Button::new("Add").on_press(|| {}));
+                let area = app.scroll_area_ids()[0];
+                let beside = add(&mut app);
+                let offset = |app: &WgpuApp| {
+                    let offsets = &app.interaction.scroll_offsets;
+                    offsets.get(&area).copied().unwrap_or(0.0)
+                };
+                let start = app.scroll_viewports[&area].rect.center();
+                send(&mut app, Started, 1, start);
+                if begun {
+                    send(&mut app, Moved, 1, moved(start, 0.0, -20.0));
+                }
+                assert_eq!(offset(&app) > 0.0, begun, "{name}");
+                let before = offset(&app);
+                send(&mut app, Started, 2, beside);
+                let drags = app.resizable_input.press.is_some();
+                assert_eq!(drags, place == "divider", "{name}");
+                // A divider that is dragged takes the moves of both.
+                send(&mut app, Ended, 2, beside);
+                send(&mut app, Moved, 1, moved(start, 0.0, -60.0));
+                assert_eq!(offset(&app) > before, begun, "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_suspended_surface_forgets_its_fingers() {
+    each_control(|name, send, app, point, count| {
+        for (taps, late_end) in [false, true].into_iter().enumerate() {
+            send(app, Started, 1, point);
+            app.set_surface_suspended(true);
+            assert_untouched(app, name);
+            app.set_surface_suspended(false);
+            send(app, Moved, 1, moved(point, 0.0, -40.0));
+            let mut offsets = app.interaction.scroll_offsets.values();
+            assert!(offsets.all(|&offset| offset == 0.0), "{name}: pans");
+            if late_end {
+                send(app, Ended, 1, point);
+            }
+            assert_eq!(count.get(), taps, "{name}: late end {late_end}");
+            send(app, Started, 2, point);
+            send(app, Ended, 2, point);
+            assert_eq!(count.get(), taps + 1, "{name}: a tap is a tap again");
+        }
+    });
 }

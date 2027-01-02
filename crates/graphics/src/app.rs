@@ -4451,14 +4451,7 @@ impl WgpuApp {
             pointer_armed.or_else(|| self.key_pressed_button.as_ref().map(|&(id, _, _)| id));
         #[cfg(native_shell)]
         let raw_armed = raw_armed.or(self.brief_look.map(|(id, _)| id));
-        let filtered_armed = raw_armed.filter(|&id| {
-            let Some(core) = self.core.as_ref() else {
-                return false;
-            };
-            let core_ref = core.borrow();
-            matches!(core_ref.tree().get(id).map(|node| &node.kind), Some(NodeKind::Button(b)) if !b.disabled)
-                || KeyboardActivation::is_actionable(core_ref.tree(), id, self.scene.viewport.width)
-        });
+        let filtered_armed = raw_armed.filter(|&id| self.can_look_pressed(id));
         if filtered_armed == self.armed_node {
             return false;
         }
@@ -4467,6 +4460,17 @@ impl WgpuApp {
             core.borrow_mut().tree_mut().mark_dirty();
         }
         true
+    }
+
+    /// Whether the control has a look of its own while it is pressed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn can_look_pressed(&self, id: NodeId) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let core_ref = core.borrow();
+        matches!(core_ref.tree().get(id).map(|node| &node.kind), Some(NodeKind::Button(b)) if !b.disabled)
+            || KeyboardActivation::is_actionable(core_ref.tree(), id, self.scene.viewport.width)
     }
 
     /// Ask the window for one more frame.
@@ -4787,6 +4791,8 @@ impl WgpuApp {
         }
         self.comboboxes.press = None;
         self.pointer.cancel();
+        #[cfg(native_shell)]
+        self.cancel_finger_look();
         self.interaction.text_field_drag = None;
         self.interaction.text_field_click_gesture = None;
         self.text_gesture = None;
@@ -5470,6 +5476,7 @@ impl WgpuApp {
             }
             None => self.clear_tab_focus(),
         };
+        self.hover_card_focused_by_tab();
         closed_anchor
             || changed
             || previous != self.interaction.focused_node
@@ -10367,6 +10374,8 @@ impl WgpuApp {
             self.toasts.suspend();
             self.skipped_frames.reset();
             self.reset_resizable_input();
+            #[cfg(native_shell)]
+            self.forget_fingers();
             if self
                 .menubars
                 .lose_window_focus(self.interaction.focused_node)
