@@ -231,8 +231,10 @@ example differs at rest when wrong pixels below the 24 px title space exceed
 that Calendar and Date Picker do not change from one day to the next, and the
 Carousel does not play by itself (`verify-carousel.mjs` checks that it does).
 In the two DOM panes, pictures are painted again once all are decoded and the
-page has its full height: the rounded corners of their boxes otherwise differ by
-a few pixels between runs ([still-page.mjs](still-page.mjs)).
+page has its full height: the rounded corners of their boxes otherwise often
+differ by a few pixels between runs. This makes it rare, it does not end it: in
+3 of 144 runs the four corners of one picture still came out up to 4 levels
+apart, and why is not known ([still-page.mjs](still-page.mjs)).
 
 **States**, driven with real pointer and keyboard input, on controls sampled from
 the reference: hover on up to two of different kind, focus-visible on the first

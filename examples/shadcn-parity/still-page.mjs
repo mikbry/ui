@@ -37,9 +37,10 @@ export const stillScripts = component => component === 'carousel' ? [DAY_SCRIPT,
 
 /**
  * Paints the pictures of a DOM page again, once all are decoded. Run it when the page has its full
- * height. How Chrome draws the rounded corners of a picture's box for the first time depends on
- * when the picture arrives: a few pixels a corner come out up to 4 levels apart, from one run to
- * the next.
+ * height. Without it, Chrome often draws the rounded corners of a picture's box in another way from
+ * one run to the next: a few pixels a corner come out up to 4 levels apart. With it this is rare,
+ * but not gone: one picture in 3 of 144 runs. Painting again before every capture did not end it
+ * either, and the cause is not known.
  */
 export const REPAINT_IMAGES = `(async () => {
   const frames = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
