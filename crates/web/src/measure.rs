@@ -297,7 +297,7 @@ impl LeafMeasure for WebMeasure {
 const UNCONSTRAINED_HEIGHT_PX: f32 = 10_000.0;
 
 /// The column widths of a Table that has a column plan (`render.rs`): the
-/// whole tree goes through `compute_layout` with [`WebMeasure`], then the
+/// whole tree goes through `compute_layout` with `WebMeasure`, then the
 /// Table's width through [`table_column_widths`]. Empty where `table_id` is no
 /// Table. It needs no browser, so it also runs natively.
 pub fn table_column_pixel_widths(
