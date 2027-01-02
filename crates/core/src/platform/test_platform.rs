@@ -96,6 +96,8 @@ pub struct TestPlatform {
     source: WakeSource,
     /// The last turn of the loop that was not an event delivered a wake.
     after_wake: bool,
+    /// A handler asked for the end of the loop.
+    stopped: bool,
     /// A redraw was served since the last timer: timers go first.
     after_redraw: bool,
     signal: Arc<Signal>,
@@ -137,6 +139,7 @@ impl TestPlatform {
                 waker.changed.notify_all();
             }),
             after_wake: false,
+            stopped: false,
             after_redraw: false,
             signal,
             #[cfg(not(target_arch = "wasm32"))]
@@ -292,7 +295,7 @@ impl TestPlatform {
     fn drive(&mut self, app: &mut ApplicationState) -> Result<(), PlatformError> {
         #[cfg(not(target_arch = "wasm32"))]
         let deadline = self.block.map(|limit| std::time::Instant::now() + limit);
-        if app.deliver(self, PlatformEvent::Started).is_break() {
+        if app.deliver(self, PlatformEvent::Started).is_break() || self.take_stop() {
             return Ok(());
         }
         loop {
@@ -320,10 +323,14 @@ impl TestPlatform {
                 }
                 return Ok(());
             };
-            if app.deliver(self, event).is_break() {
+            if app.deliver(self, event).is_break() || self.take_stop() {
                 return Ok(());
             }
         }
+    }
+
+    fn take_stop(&mut self) -> bool {
+        std::mem::take(&mut self.stopped)
     }
 
     // A wake that asks for another one must not starve other work.
@@ -427,6 +434,10 @@ impl Platform for TestPlatform {
     fn share(&mut self, request: &ShareRequest) -> Result<(), PlatformError> {
         self.shares.push(request.clone());
         self.share_results.pop_front().unwrap_or(Ok(()))
+    }
+
+    fn stop(&mut self) {
+        self.stopped = true;
     }
 
     fn request_redraw(&mut self, id: WindowId) {

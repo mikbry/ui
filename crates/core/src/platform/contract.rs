@@ -51,6 +51,9 @@ pub trait Platform {
     fn request_redraw(&mut self, id: WindowId) {
         let _ = id;
     }
+    /// End [`run`](Self::run) after the event at hand, for a handler that
+    /// cannot go on. Nothing on a platform whose loop ends without it.
+    fn stop(&mut self) {}
     /// Take the full report of the window system behind the event that is
     /// being delivered, which says more than the event does: where the
     /// pointer is, which key, what the input method composed. `None` when the

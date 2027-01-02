@@ -438,13 +438,14 @@ fn set_effects(&mut self, id: WindowId, effects: &[EffectRequest]) -> Result<Vec
 
 ### What a window system reported, and the window itself
 
-Two more methods of the platform trait, both with a default that gives
-nothing, so a platform without a window system does not implement them
+Three more methods of the platform trait, each with a default that does or
+gives nothing, so a platform without a window system does not implement them
 ([#1166](https://github.com/mikbry/ui/issues/1166)):
 
 ```rust
 fn take_window_report(&mut self) -> Option<WindowReport> { None }
 fn host_window(&self, id: WindowId) -> Option<Rc<dyn HostWindow>> { None }
+fn stop(&mut self) {}
 ```
 
 - `take_window_report` gives what is behind the event that is being delivered:
@@ -456,5 +457,8 @@ fn host_window(&self, id: WindowId) -> Option<Rc<dyn HostWindow>> { None }
 - `host_window` gives the window as `HostWindow`, for whoever draws in it. No
   type of a window system crosses the trait; the platform that made the window
   finds its own type again through `HostWindow::as_any`.
+- `stop` ends `run` after the event at hand. The handler of an application
+  returns nothing, so a host that cannot go on (no window, no renderer) keeps
+  its error, asks for the end and returns the error when `run` has ended.
 - Cost: a host that wants the full report must ask the platform inside the
   handler of the event, not later.

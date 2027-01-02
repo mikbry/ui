@@ -111,6 +111,8 @@ struct State {
     measure: Option<Measure>,
     /// Windows whose input method is on.
     ime_on: Vec<WindowId>,
+    /// A handler asked for the end of the loop.
+    stopped: bool,
 }
 
 impl State {
@@ -254,6 +256,7 @@ impl WinitPlatform {
                 host: None,
                 measure: None,
                 ime_on: Vec::new(),
+                stopped: false,
             },
             source: Some(source),
         }
@@ -383,6 +386,10 @@ impl Platform for WinitPlatform {
         self.state.request_redraw(id);
     }
 
+    fn stop(&mut self) {
+        self.state.stopped = true;
+    }
+
     fn take_window_report(&mut self) -> Option<WindowReport> {
         self.state.take_window_report()
     }
@@ -481,6 +488,10 @@ impl Platform for Running<'_> {
         self.state.request_redraw(id);
     }
 
+    fn stop(&mut self) {
+        self.state.stopped = true;
+    }
+
     fn take_window_report(&mut self) -> Option<WindowReport> {
         self.state.take_window_report()
     }
@@ -513,7 +524,7 @@ impl Driver<'_> {
         if let Some(timed) = timed {
             self.report(timed);
         }
-        if flow.is_break() || self.state.shared.borrow().failure.is_some() {
+        if flow.is_break() || self.state.stopped || self.state.shared.borrow().failure.is_some() {
             self.done = true;
             event_loop.exit();
         }

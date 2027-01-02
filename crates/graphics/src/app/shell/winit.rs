@@ -392,7 +392,7 @@ pub fn __debug_run_application(
 
 fn run_shell(
     mut application: Application,
-    platform: &mut WinitPlatform,
+    platform: &mut dyn Platform,
     mut observe: impl FnMut(&mut EventContext<'_>, &WgpuApp) + 'static,
 ) -> Result<(), MikuiError> {
     let mut host = WinitHost::new()?;
@@ -406,20 +406,21 @@ fn run_shell(
             wgpu::Instance::new(descriptor)
         });
     }
-    let shared = platform.shared();
+    let failure = Rc::new(RefCell::new(None));
+    let left = Rc::clone(&failure);
     let mut shell = Shell::with_host(host);
-    let on_loop = Rc::clone(&shared);
     let result = application.run_on(platform, move |mut context| {
         // The host asks the platform for what the window system reported.
-        // An error the host left goes to the loop, which ends on it.
+        // On an error that the host left the loop ends.
         shell.deliver(&mut context);
-        let failure = shell.host.shared.borrow_mut().failure.take();
-        if let Some(failure) = failure {
-            on_loop.borrow_mut().failure = Some(failure);
+        let failed = shell.host.shared.borrow_mut().failure.take();
+        if let Some(failed) = failed {
+            *left.borrow_mut() = Some(failed);
+            context.platform.stop();
         }
         observe(&mut context, &shell.host.app);
     });
-    let failure = shared.borrow_mut().failure.take();
+    let failure = failure.borrow_mut().take();
     match failure {
         Some(failure) => Err(failure),
         None => result,
