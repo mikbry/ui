@@ -34,3 +34,19 @@ const NO_AUTOPLAY_SCRIPT = `for (const name of ['setTimeout', 'setInterval']) {
 
 /** The scripts for the page of `component`. */
 export const stillScripts = component => component === 'carousel' ? [DAY_SCRIPT, NO_AUTOPLAY_SCRIPT] : [DAY_SCRIPT];
+
+/**
+ * Paints the pictures of a page again, once all are decoded. How Chrome draws the rounded corners
+ * of a picture's box for the first time depends on when the picture arrives: a few pixels a
+ * corner come out up to 4 levels apart, from one run to the next.
+ */
+export const REPAINT_IMAGES = `(async () => {
+  const frames = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const images = [...document.images].map(el => ({ el, style: el.getAttribute('style') }));
+  if (images.length === 0) return;
+  // Without its transition, which would show the picture for a while yet.
+  for (const { el } of images) el.style.cssText += ';transition:none!important;visibility:hidden!important';
+  await frames();
+  for (const { el, style } of images) style === null ? el.removeAttribute('style') : el.setAttribute('style', style);
+  await frames();
+})()`;

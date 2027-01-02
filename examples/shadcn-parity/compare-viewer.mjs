@@ -17,7 +17,7 @@ import {
   RENDERERS, renderRecords, renderTable, runKey, sideBySide, THRESHOLDS, UNREAD, WIDTH,
 } from './viewer-diff.mjs';
 import { bundleIdentity, readBuildStamp } from './provenance.mjs';
-import { stillScripts } from './still-page.mjs';
+import { REPAINT_IMAGES, stillScripts } from './still-page.mjs';
 import { documented, paneUrls } from './viewer.mjs';
 import { CANVAS_HIDDEN, CANVAS_PANEL, domRows, readPage } from './structure-read.mjs';
 import { PANEL_MARK, panelOf, panelSnap } from './panel-read.mjs';
@@ -62,6 +62,7 @@ const LOADED = `(async () => {
   for (let i = 0; i < 40 && window.__timers?.size; i++) await limit(50);
   await Promise.race([document.fonts.ready, limit(5000)]);
   await Promise.race([Promise.all([...document.images].map(i => i.decode().catch(() => {}))), limit(5000)]);
+  await ${REPAINT_IMAGES};
   // Base UI does not measure its bars again when an image widens what they scroll: their length would depend
   // on the order in which images load. Only the reference is told to, a stale bar of ours is a fault to report.
   if (/\\/viewer-reference\\/|\\/shadcn\\.html$/.test(location.pathname)) {
