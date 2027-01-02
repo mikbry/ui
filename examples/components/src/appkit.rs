@@ -1,7 +1,19 @@
 //! Opt-in host for the same retained catalogue as the default desktop loop.
 #[path = "../../appkit-surface-probe/examples/accessibility/ax.rs"]
 mod ax;
+#[path = "../tests/accessibility_tree/reader.rs"]
+mod reader;
+#[path = "../tests/accessibility_tree/rest.rs"]
+mod rest;
 mod smoke;
+#[path = "../tests/accessibility_tree/steps.rs"]
+mod steps;
+mod tree;
+// A test helper: not all of it is used here, and its `objc` declarations
+// differ from those of `ax` in the constness of a pointer.
+#[allow(dead_code, clashing_extern_declarations)]
+#[path = "../../../crates/graphics/tests/common/visible.rs"]
+mod visible;
 
 use crate::catalogue::{Catalogue, Entry, Event};
 use mikui_graphics::app::{AppKitAccessibility, AppKitFrame, AppKitRetainedInput};
@@ -20,7 +32,8 @@ use std::rc::Rc;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 /// Owned AppKit is the ordinary macOS window. `MIKUI_APPKIT=smoke` adds
-/// the foreground proof; `0` or `winit` selects the compatibility loop.
+/// the foreground proof and `tree` the accessibility dump; `0` or `winit`
+/// selects the compatibility loop.
 pub(super) fn selection(value: Option<&str>) -> Option<bool> {
     match value {
         Some("0" | "winit") => None,
@@ -53,6 +66,13 @@ pub(super) fn run(entry: &'static Entry, smoke: bool) -> Result<()> {
     let mut app = crate::desktop::renderer(core)?;
     catalogue.select(&mut app, entry)?;
     let proof = smoke.then(|| smoke::Proof::new(entry, &app));
+    let dump = (std::env::var("MIKUI_APPKIT").as_deref() == Ok("tree"))
+        .then(|| {
+            let path = std::env::var_os("MIKUI_APPKIT_TREE_PATH")
+                .ok_or("MIKUI_APPKIT=tree needs MIKUI_APPKIT_TREE_PATH")?;
+            Ok::<_, &str>(tree::Dump::new(path.into(), &window))
+        })
+        .transpose()?;
     let mut owner = AppKitAccessibility::new(&window, app);
     if !owner.set_enabled(true) {
         return Err("could not attach Components accessibility".into());
@@ -67,6 +87,7 @@ pub(super) fn run(entry: &'static Entry, smoke: bool) -> Result<()> {
         input: Vec::new(),
         retry: false,
         proof,
+        dump,
     };
     let mut result = Ok(());
     application.run(&window, |event| {
@@ -79,6 +100,9 @@ pub(super) fn run(entry: &'static Entry, smoke: bool) -> Result<()> {
     });
     result?;
     host.owner.set_enabled(false);
+    if host.dump.is_some() {
+        return Err("the window closed before the tree was written".into());
+    }
     if let Some(proof) = host.proof {
         proof.finish(&window);
     }
@@ -95,11 +119,15 @@ struct Host<'a> {
     input: Vec<Option<AppKitInputSnapshot>>,
     retry: bool,
     proof: Option<smoke::Proof>,
+    dump: Option<tree::Dump>,
 }
 
 impl Host<'_> {
     fn handle(&mut self, event: AppKitEvent<'_>) -> Result<()> {
-        if matches!(event, AppKitEvent::ResignedKey) || !self.window.is_key() {
+        // A dump keeps its window as one that takes input, whatever the
+        // processes beside it do.
+        let resigned = matches!(event, AppKitEvent::ResignedKey) && self.dump.is_none();
+        if resigned || !self.window.is_key() {
             if self.keyboard.session().is_active() {
                 self.keyboard.focus_lost();
                 self.input.clear();
@@ -119,7 +147,12 @@ impl Host<'_> {
                     self.window.request_redraw();
                     self.draw()?;
                 }
-                if let Some(snapshot) = native.snapshot(self.keyboard.session()) {
+                // A dump takes no input but the keys of its own steps: a
+                // pointer over the window would change what it reads.
+                let snapshot = native.snapshot(self.keyboard.session());
+                let dump = self.dump.as_ref();
+                let wanted = |s: &AppKitInputSnapshot| dump.is_none_or(|d| d.takes(&s.input()));
+                if let Some(snapshot) = snapshot.filter(wanted) {
                     if matches!(
                         snapshot.input(),
                         AppKitInput::Key {
@@ -207,6 +240,34 @@ impl Host<'_> {
                 proof.observe(self.window);
             }
         }
+        if frame.published && self.events.borrow().is_empty() {
+            let read = self.dump.as_mut().map(|d| d.observe(self.window));
+            if let Some(tree) = read.transpose()?.flatten() {
+                self.finish_dump(&tree)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish_dump(&mut self, tree: &str) -> Result<()> {
+        // A clipped pane would leave elements out without a sign of it.
+        let mut clipped = false;
+        self.owner.update(
+            |app| {
+                // The navigation, then the preview.
+                for pane in app.scroll_area_ids().into_iter().take(2) {
+                    clipped |= app.scroll_area_by(pane, 1.0);
+                }
+            },
+            |_| false,
+        );
+        if clipped {
+            return Err("the window is too low to show all of this component".into());
+        }
+        if let Some(dump) = self.dump.take() {
+            dump.write(tree)?;
+        }
+        self.window.close();
         Ok(())
     }
 
@@ -272,5 +333,6 @@ mod tests {
             assert_eq!(super::selection(value), Some(false));
         }
         assert_eq!(super::selection(Some("smoke")), Some(true));
+        assert_eq!(super::selection(Some("tree")), Some(false));
     }
 }

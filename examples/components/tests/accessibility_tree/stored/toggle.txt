@@ -1,0 +1,7 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Toggle" value=number:1
+    AXButton label="Bold" value=number:0 actions=press,set-focus
+    AXButton label="Italic" value=number:1 disabled

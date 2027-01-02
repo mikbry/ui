@@ -1,0 +1,17 @@
+> press AXMenuBarItem "File": allowed yes, returned true
+>   on AXMenuBarItem label="File" actions=press,set-focus
+>   tree: changed
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Menubar" value=number:1
+    AXMenuBar label="Document commands"
+      AXMenuBarItem label="File" expanded actions=press,set-focus
+        AXMenu label="File"
+          AXMenuItem label="New" focused actions=press,set-focus
+          AXMenuItem label="Open" actions=press,set-focus
+          AXMenuItem label="Save" disabled
+      AXMenuBarItem label="Edit" actions=press,set-focus
+      AXMenuBarItem label="Share" disabled
+      AXMenuBarItem label="View" actions=press,set-focus

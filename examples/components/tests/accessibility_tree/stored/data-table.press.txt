@@ -1,0 +1,20 @@
+> press AXButton "Next >": allowed yes, returned true
+>   on AXButton label="Next >" actions=press,set-focus
+>   tree: changed
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Data Table" value=number:1
+    AXTextField label="Filter emails..." value=text:"" selection="" actions=set-focus,set-value,set-selection,set-range
+    AXStaticText value=text:"Status" selection=""
+    AXStaticText value=text:"Amount" selection=""
+    AXStaticText value=text:"Success" selection=""
+    AXStaticText value=text:"silas22@example.com" selection=""
+    AXStaticText value=text:"$874.00" selection=""
+    AXStaticText value=text:"Failed" selection=""
+    AXStaticText value=text:"carmella@example.com" selection=""
+    AXStaticText value=text:"$721.00" selection=""
+    AXStaticText value=text:"0 of 5 rows selected"
+    AXButton label="< Previous" actions=press,set-focus
+    AXButton label="1" actions=press,set-focus

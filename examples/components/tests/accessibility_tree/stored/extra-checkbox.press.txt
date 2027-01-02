@@ -1,0 +1,5 @@
+> press AXCheckBox "Select all": allowed yes, returned true
+>   on AXCheckBox label="Select all" value=number:2 actions=press,set-focus
+>   tree: changed
+AXGroup
+  AXCheckBox label="Select all" value=number:1 focused actions=press,set-focus

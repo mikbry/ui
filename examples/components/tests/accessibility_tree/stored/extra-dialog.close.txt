@@ -1,0 +1,9 @@
+> press AXButton "Edit profile": allowed yes, returned true
+>   on AXButton label="Edit profile" actions=press,set-focus
+>   tree: changed
+> press AXButton "Discard": allowed yes, returned true
+>   on AXButton label="Discard" focused actions=press,set-focus
+>   tree: changed
+AXGroup
+  AXGroup
+    AXButton label="Edit profile" focused actions=press,set-focus

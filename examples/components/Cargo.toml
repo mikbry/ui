@@ -36,3 +36,11 @@ mikui-graphics = { path = "../../crates/graphics", default-features = false, fea
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 mikui-a11y = { path = "../../crates/a11y" }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# One accessibility case runs the live table of `mikui`'s examples.
+mikui = { path = "../../crates/mikui", default-features = false, features = ["wgpu"] }
+
+[[test]]
+name = "accessibility_tree"
+harness = false

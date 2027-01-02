@@ -1,0 +1,15 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Direction" value=number:1
+    AXHeading label="LTR · Order 2048" value=number:3
+    AXStaticText value=text:"INV-2048"
+    AXStaticText value=text:"EUR 72.00"
+    AXButton label="Edit order" actions=press,set-focus
+    AXButton label="Confirm" actions=press,set-focus
+    AXHeading label="RTL · طلب 2048" value=number:3
+    AXStaticText value=text:"INV-2048"
+    AXStaticText value=text:"EUR 72.00"
+    AXButton label="Edit order" actions=press,set-focus
+    AXButton label="Confirm" actions=press,set-focus

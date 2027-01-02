@@ -115,7 +115,19 @@ extern "C" fn needs_redraw(_observer: Id, _selector: Sel, notification: Id) {
     let name: Id = unsafe { send0(notification, sel("name")) };
     let moved =
         unsafe { from_objc_bool(send1(name, sel("isEqual:"), NSWindowDidMoveNotification)) };
+    let occlusion = unsafe {
+        from_objc_bool(send1(
+            name,
+            sel("isEqual:"),
+            NSWindowDidChangeOcclusionStateNotification,
+        ))
+    };
     with_window_events(notification, |events| {
+        // It counts as visible for the whole test: a window that covers it
+        // must not discard an accessibility action that waits for its turn.
+        if occlusion && events.assume_shown.get() {
+            return;
+        }
         events.invalidate_text_coordinates();
         if !moved || events.accessibility.borrow().strong_count() != 0 {
             events.redraw.set(true);

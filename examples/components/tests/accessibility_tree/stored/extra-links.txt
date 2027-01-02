@@ -1,0 +1,7 @@
+AXGroup
+  AXGroup/AXLandmarkNavigation label="Site"
+    AXGroup
+      AXGroup
+        AXLink label="Home" selected actions=set-focus
+      AXGroup
+        AXLink label="Guides" actions=set-focus

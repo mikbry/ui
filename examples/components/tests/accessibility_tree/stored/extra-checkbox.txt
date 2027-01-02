@@ -1,0 +1,2 @@
+AXGroup
+  AXCheckBox label="Select all" value=number:2 actions=press,set-focus

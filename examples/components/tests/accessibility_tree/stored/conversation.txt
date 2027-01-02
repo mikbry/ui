@@ -1,0 +1,38 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Conversation" value=number:1
+    AXStaticText value=text:"Today"
+    AXStaticText value=text:"AL"
+    AXStaticText value=text:"Alex Lee"
+    AXStaticText value=text:"Can you review the route?"
+    AXStaticText value=text:"I marked the stops near the river."
+    AXStaticText value=text:"+1"
+    AXStaticText value=text:"PDF"
+    AXStaticText value=text:"Route.pdf"
+    AXStaticText value=text:"2 pages"
+    AXButton label="Open Route.pdf" actions=press,set-focus
+    AXButton label="Save" actions=press,set-focus
+    AXStaticText value=text:"Swatches.png"
+    AXStaticText value=text:"Processing"
+    AXStaticText value=text:"09:41"
+    AXStaticText value=text:"ME"
+    AXStaticText value=text:"You"
+    AXStaticText value=text:"Yes, I can take a look."
+    AXStaticText value=text:"Is the last stop by the bridge?"
+    AXStaticText value=text:"09:42 · Read"
+    AXStaticText value=text:"New messages"
+    AXStaticText value=text:"Alex Lee"
+    AXStaticText value=text:"Yes. Here is the full stop name."
+    AXStaticText value=text:"Rivière–東京–PontdesArts–PromenadedesQuais–PasserelleduParc"
+    AXStaticText value=text:"2 votes"
+    AXStaticText value=text:"Stops.csv"
+    AXStaticText value=text:"Waiting"
+    AXStaticText value=text:"Map.png"
+    AXStaticText value=text:"Uploading"
+    AXStaticText value=text:"Error"
+    AXStaticText value=text:"Notes.txt"
+    AXStaticText value=text:"Unavailable"
+    AXStaticText value=text:"The notes could not be shared."
+    AXStaticText value=text:"End of conversation"

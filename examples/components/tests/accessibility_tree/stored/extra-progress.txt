@@ -1,0 +1,3 @@
+AXGroup
+  AXProgressIndicator label="Upload" value=number:2 help="40%" min=number:0 max=number:5
+  AXProgressIndicator label="Search" help="In progress"

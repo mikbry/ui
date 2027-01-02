@@ -1,0 +1,20 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Data Table" value=number:1
+    AXTextField label="Filter emails..." value=text:"" selection="" actions=set-focus,set-value,set-selection,set-range
+    AXStaticText value=text:"Status" selection=""
+    AXStaticText value=text:"Amount" selection=""
+    AXStaticText value=text:"Success" selection=""
+    AXStaticText value=text:"ken99@example.com" selection=""
+    AXStaticText value=text:"$316.00" selection=""
+    AXStaticText value=text:"Success" selection=""
+    AXStaticText value=text:"abe45@example.com" selection=""
+    AXStaticText value=text:"$242.00" selection=""
+    AXStaticText value=text:"Processing" selection=""
+    AXStaticText value=text:"monserrat44@example.com" selection=""
+    AXStaticText value=text:"$837.00" selection=""
+    AXStaticText value=text:"0 of 5 rows selected"
+    AXButton label="2" actions=press,set-focus
+    AXButton label="Next >" actions=press,set-focus

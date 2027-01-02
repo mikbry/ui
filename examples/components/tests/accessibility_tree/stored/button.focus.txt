@@ -1,0 +1,9 @@
+> focus AXButton "Keyboard focus": allowed yes, returned void
+>   on AXButton label="Keyboard focus" actions=press,set-focus
+>   tree: changed
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Button" value=number:1
+    AXButton label="Keyboard focus" focused actions=press,set-focus

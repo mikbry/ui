@@ -1,0 +1,9 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Checkbox" value=number:1
+    AXCheckBox value=number:0 actions=press,set-focus
+    AXCheckBox value=number:1 actions=press,set-focus
+    AXCheckBox value=number:2 actions=press,set-focus
+    AXCheckBox value=number:0 disabled

@@ -1,0 +1,8 @@
+AXGroup
+  AXHeading label="Delivery" value=number:2
+  AXGroup
+    AXGroup
+      AXStaticText value=text:"Speed"
+      AXStaticText value=text:"How fast the parcel goes"
+    AXStaticText value=text:"Standard"
+    AXStaticText value=text:"Express"

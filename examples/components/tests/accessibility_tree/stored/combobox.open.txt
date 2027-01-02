@@ -1,0 +1,18 @@
+> set-value AXComboBox "Project framework" with "e": allowed yes, returned void
+>   on AXComboBox label="Project framework" value=text:"Yew" help="Yew" characters=3 selection="" range=3+0 actions=set-focus,set-value,set-selection,set-range
+>   tree: changed
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Combobox" value=number:1
+    AXStaticText value=text:"Project framework"
+    AXComboBox label="Project framework" value=text:"e" help="e · Leptos" expanded characters=1 selection="" range=1+0 actions=set-focus,set-value,set-selection,set-range
+    AXList label="Project framework"
+      AXStaticText label="Leptos" actions=press,set-focus
+      AXStaticText label="Yew" selected actions=press,set-focus
+      AXStaticText label="Sycamore" actions=press,set-focus
+      AXStaticText label="React" actions=press,set-focus
+      AXStaticText label="Svelte" actions=press,set-focus
+      AXStaticText label="Vue" actions=press,set-focus
+    AXComboBox label="Unavailable" value=text:"" help="Disabled" disabled selection=""

@@ -1,0 +1,15 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Item" value=number:1
+    AXStaticText value=text:"Project files"
+    AXStaticText value=text:"Three files ready for review."
+    AXButton label="Open" actions=press,set-focus
+    AXStaticText value=text:"Offline copy"
+    AXStaticText value=text:"Saved on this device."
+    AXStaticText value=text:"24h"
+    AXStaticText value=text:"Activity"
+    AXStaticText value=text:"Changes since yesterday."
+    AXButton label="Refresh" actions=press,set-focus
+    AXStaticText value=text:"No actions yet"

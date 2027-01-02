@@ -1,0 +1,43 @@
+    AXStaticText value=text:"Actions"
+    AXButton label="Button" actions=press,set-focus
+    AXButton label="Button Group" actions=press,set-focus
+    AXButton label="Toggle" actions=press,set-focus
+    AXButton label="Toggle Group" actions=press,set-focus
+    AXButton label="Popover" actions=press,set-focus
+    AXButton label="Context Menu" actions=press,set-focus
+    AXButton label="Menubar" actions=press,set-focus
+    AXStaticText value=text:"Inputs"
+    AXButton label="Input" actions=press,set-focus
+    AXButton label="Field" actions=press,set-focus
+    AXButton label="Input Group" actions=press,set-focus
+    AXButton label="Checkbox" actions=press,set-focus
+    AXButton label="Radio Group" actions=press,set-focus
+    AXButton label="Select" actions=press,set-focus
+    AXButton label="Native Select" actions=press,set-focus
+    AXButton label="Combobox" actions=press,set-focus
+    AXButton label="Slider" actions=press,set-focus
+    AXButton label="Textarea" actions=press,set-focus
+    AXStaticText value=text:"Layout"
+    AXButton label="Card" actions=press,set-focus
+    AXButton label="Direction" actions=press,set-focus
+    AXButton label="Scroll Area" actions=press,set-focus
+    AXButton label="Separator" actions=press,set-focus
+    AXButton label="Resizable" actions=press,set-focus
+    AXStaticText value=text:"Data display"
+    AXButton label="Badge" actions=press,set-focus
+    AXButton label="Conversation" actions=press,set-focus
+    AXButton label="Table" actions=press,set-focus
+    AXButton label="Data Table" actions=press,set-focus
+    AXButton label="Kbd" actions=press,set-focus
+    AXButton label="Item" actions=press,set-focus
+    AXButton label="Hover Card" actions=press,set-focus
+    AXButton label="Typography" actions=press,set-focus
+    AXButton label="Avatar" actions=press,set-focus
+    AXButton label="Chart" actions=press,set-focus
+    AXStaticText value=text:"Feedback"
+    AXButton label="Alert" actions=press,set-focus
+    AXButton label="Empty" actions=press,set-focus
+    AXButton label="Progress" actions=press,set-focus
+    AXButton label="Skeleton" actions=press,set-focus
+    AXButton label="Spinner" actions=press,set-focus
+    AXButton label="Toast" actions=press,set-focus

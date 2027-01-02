@@ -1,0 +1,7 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Select" value=number:1
+    AXPopUpButton value=text:"Light" actions=press,set-focus
+    AXPopUpButton value=text:"Dark" disabled

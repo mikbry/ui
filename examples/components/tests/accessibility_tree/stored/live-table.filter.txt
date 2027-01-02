@@ -1,0 +1,23 @@
+> change: done once by the host on the state, not through accessibility
+>   tree: changed
+> set-value AXTextField "Filter" with "77": allowed yes, returned void
+>   on AXTextField label="Filter" value=text:"" selection="" actions=set-focus,set-value,set-selection,set-range
+>   tree: changed
+AXGroup
+  AXTextField label="Filter" value=text:"77" characters=2 selection="" range=2+0 actions=set-focus,set-value,set-selection,set-range
+  AXStaticText value=text:"Name"
+  AXStaticText value=text:"Price"
+  AXStaticText value=text:"Updates"
+  AXStaticText value=text:"Id"
+  AXStaticText value=text:"Item 077"
+  AXStaticText value=text:"179"
+  AXStaticText value=text:"1"
+  AXStaticText value=text:"77"
+  AXStaticText value=text:"Item 177"
+  AXStaticText value=text:"277"
+  AXStaticText value=text:"1"
+  AXStaticText value=text:"177"
+  AXStaticText value=text:"Item 277"
+  AXStaticText value=text:"378"
+  AXStaticText value=text:"1"
+  AXStaticText value=text:"277"

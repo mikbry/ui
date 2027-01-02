@@ -1,0 +1,8 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Textarea" value=number:1
+    AXTextArea value=text:"Type your message here." characters=23 selection="" range=23+0 actions=set-focus,set-value,set-selection,set-range
+    AXTextArea label="Type your message here." value=text:"" selection="" actions=set-focus,set-value,set-selection,set-range
+    AXTextArea value=text:"Disabled" disabled characters=8 selection="" range=8+0

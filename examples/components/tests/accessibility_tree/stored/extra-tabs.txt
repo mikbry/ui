@@ -1,0 +1,8 @@
+AXGroup
+  AXGroup
+    AXTabGroup
+      AXRadioButton/AXTabButton label="Account" value=number:1 actions=press,set-focus
+      AXRadioButton/AXTabButton label="Billing" value=number:0 actions=press,set-focus
+      AXRadioButton/AXTabButton label="Team" value=number:0 disabled actions=set-focus
+    AXGroup label="Account" actions=set-focus
+      AXStaticText value=text:"Account panel"

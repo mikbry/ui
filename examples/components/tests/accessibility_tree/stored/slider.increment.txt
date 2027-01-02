@@ -1,0 +1,10 @@
+> increment AXSlider #1: allowed yes, returned true
+>   on AXSlider value=number:60 min=number:0 max=number:100 orientation=2 actions=increment,decrement,set-focus
+>   tree: changed
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Slider" value=number:1
+    AXSlider value=number:61 min=number:0 max=number:100 orientation=2 actions=increment,decrement,set-focus
+    AXSlider value=number:30 disabled min=number:0 max=number:100 orientation=2

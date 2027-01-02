@@ -1,0 +1,11 @@
+> press AXRadioButton "Billing": allowed yes, returned true
+>   on AXRadioButton/AXTabButton label="Billing" value=number:0 actions=press,set-focus
+>   tree: changed
+AXGroup
+  AXGroup
+    AXTabGroup
+      AXRadioButton/AXTabButton label="Account" value=number:0 actions=press,set-focus
+      AXRadioButton/AXTabButton label="Billing" value=number:1 focused actions=press,set-focus
+      AXRadioButton/AXTabButton label="Team" value=number:0 disabled actions=set-focus
+    AXGroup label="Billing" actions=set-focus
+      AXStaticText value=text:"Billing panel"

@@ -1,0 +1,27 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Field" value=number:1
+    AXStaticText value=text:"Profile"
+    AXStaticText value=text:"Display name"
+    AXStaticText value=text:"This name appears on your public profile."
+    AXTextField label="Display name" value=text:"" help="This name appears on your public profile." selection="" actions=set-focus,set-value,set-selection,set-range
+    AXStaticText value=text:"Email"
+    AXTextField label="Email" value=text:"ada" help="Used for account recovery. Include an at sign. Enter a domain." characters=3 selection="" range=3+0 actions=set-focus,set-value,set-selection,set-range
+    AXStaticText value=text:"Used for account recovery."
+    AXStaticText value=text:"Include an at sign."
+    AXStaticText value=text:"Enter a domain."
+    AXStaticText value=text:"Plan"
+    AXTextField label="Plan" value=text:"Personal" disabled characters=8 selection="" range=8+0
+    AXStaticText value=text:"Bio"
+    AXTextArea label="Bio" value=text:"" help="Write a short introduction." selection="" actions=set-focus,set-value,set-selection,set-range
+    AXStaticText value=text:"Write a short introduction."
+    AXStaticText value=text:"Language"
+    AXPopUpButton label="Language" value=text:"English" help="Used for notifications." actions=press,set-focus
+    AXStaticText value=text:"Used for notifications."
+    AXStaticText value=text:"Visibility"
+    AXStaticText value=text:"Choose who can see your bio."
+    AXCheckBox label="Weekly digest" value=number:0 help="Receive a summary every Monday." actions=press,set-focus
+    AXStaticText value=text:"Weekly digest"
+    AXStaticText value=text:"Receive a summary every Monday."

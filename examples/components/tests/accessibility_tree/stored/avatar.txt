@@ -1,0 +1,7 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Avatar" value=number:1
+    AXStaticText value=text:"CN"
+    AXStaticText value=text:"JD"

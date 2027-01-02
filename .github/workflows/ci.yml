@@ -379,6 +379,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libatspi2.0-dev dbus-daemon
       - name: Run the test legs of this group
+        # On macOS the accessibility tree test must not skip its windows. It
+        # has a variable of its own: other tests of the leg may skip here.
+        env:
+          MIKUI_ACCESSIBILITY_TREE_REQUIRE_DISPLAY: ${{ runner.os == 'macOS' && matrix.group == 'workspace' && '1' || '' }}
         run: node .github/scripts/run-test-legs.mjs --group ${{ matrix.group }}
       - name: Test the winit platform with a display
         if: ${{ !cancelled() && runner.os == 'Linux' && matrix.group == 'graphics' }}

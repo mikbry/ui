@@ -1,0 +1,7 @@
+AXGroup
+  AXGroup
+    AXGroup
+      AXGroup
+        AXGroup
+      AXSlider label="Lowest" value=number:20 min=number:0 max=number:100 orientation=1 description="20 start range" actions=increment,decrement,set-focus
+      AXSlider label="Highest" value=number:80 min=number:0 max=number:100 orientation=1 description="80 end range" actions=increment,decrement,set-focus

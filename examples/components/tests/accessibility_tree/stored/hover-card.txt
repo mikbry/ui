@@ -1,0 +1,7 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Hover Card" value=number:1
+    AXButton label="@nextjs" actions=set-focus
+    AXButton label="@vercel" actions=set-focus

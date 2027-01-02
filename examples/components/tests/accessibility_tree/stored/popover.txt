@@ -1,0 +1,6 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Popover" value=number:1
+    AXButton label="Open popover" actions=press,set-focus

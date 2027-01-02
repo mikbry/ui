@@ -1,0 +1,3 @@
+AXGroup
+  AXHeading label="First level" value=number:1
+  AXHeading label="Third level" value=number:3
