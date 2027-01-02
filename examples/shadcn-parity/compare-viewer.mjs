@@ -17,6 +17,7 @@ import {
   RENDERERS, renderRecords, renderTable, runKey, sideBySide, THRESHOLDS, UNREAD, WIDTH,
 } from './viewer-diff.mjs';
 import { bundleIdentity, readBuildStamp } from './provenance.mjs';
+import { stillScripts } from './still-page.mjs';
 import { documented, paneUrls } from './viewer.mjs';
 import { CANVAS_HIDDEN, CANVAS_PANEL, domRows, readPage } from './structure-read.mjs';
 import { PANEL_MARK, panelOf, panelSnap } from './panel-read.mjs';
@@ -305,7 +306,7 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
   const path = override.url?.(component, theme) ?? { reference, dom, webgpu }[pane];
   for (const identifier of page.scripts.splice(0)) await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   const sources = canvas ? [CANVAS_BACKDROP, `if (globalThis.GPUDevice) (${trackMessagePaint})();`, RECORD_ADAPTER] : [NO_CARET];
-  sources.push(TRACK_TIMERS);
+  sources.push(...stillScripts(component), TRACK_TIMERS);
   if (bars) sources.push(NO_PAGE_BAR);
   if (clock && canvas) sources.push(CLOCK);
   if (override.script) sources.push(override.script);
@@ -1370,7 +1371,7 @@ async function loadViewer(context, page, component, theme) {
   if (context.expired()) throw new PaneError(BUDGET);
   for (const identifier of page.scripts.splice(0)) await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   const only = (id, source) => `if (window.frameElement?.id === '${id}') {\n${source}\n}`;
-  const sources = [TRACK_TIMERS];
+  const sources = [...stillScripts(component), TRACK_TIMERS];
   for (const [pane, id] of VIEWER_FRAMES) {
     for (const source of pane === 'webgpu' ? [CANVAS_BACKDROP, `if (globalThis.GPUDevice) (${trackMessagePaint})();`] : [NO_CARET]) sources.push(only(id, source));
     if (options.panes?.[pane]?.script) sources.push(only(id, options.panes[pane].script));
