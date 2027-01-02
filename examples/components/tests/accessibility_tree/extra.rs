@@ -1,12 +1,14 @@
 //! Applications that publish what no component page does, one for each group
-//! of things, so that a stored file stays short. Only the public API of
-//! `mikui`. Nothing here builds a splitter: the API has no component for one.
+//! of things, so that a stored file stays short. The views use only the public
+//! API of `mikui`. Nothing here builds a splitter: the API has no component for one.
 
 use mikui::{
-    AlertDialog, Application, Button, Checkbox, Dialog, DropdownMenu, Image, MenuEntry, MikuiError,
+    AlertDialog, Button, Checkbox, Dialog, DropdownMenu, Image, MenuEntry, MikuiError,
     NavigationMenu, NavigationMenuLink, Progress, RadioGroup, RadioItem, Slider, SliderOrientation,
     TabItem, Tabs, Text, TextField, TextFieldKind, TextVariant, Tooltip, View, Window,
 };
+
+use mikui_core::application::Application;
 
 /// What the password field holds before a step writes to it. Made up.
 pub const PASSWORD_AT_START: &str = "Jm4&rT8";
@@ -151,5 +153,5 @@ pub fn application(name: &str) -> Result<Application, MikuiError> {
         "extra-image" => image,
         _ => panic!("no application has the name {name:?}"),
     };
-    Ok(Application::new()?.window(Window::new().view(move |_| view())))
+    Ok(Application::new().window(Window::new().view(move |_| view())))
 }
