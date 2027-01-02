@@ -210,7 +210,7 @@ impl Rest {
     }
 }
 
-unsafe fn pooled<R>(work: impl FnOnce() -> R) -> R {
+pub(super) unsafe fn pooled<R>(work: impl FnOnce() -> R) -> R {
     let pool: Id = send0(objc_getClass(c"NSAutoreleasePool".as_ptr()), c"new");
     let result = work();
     send0::<()>(pool, c"drain");

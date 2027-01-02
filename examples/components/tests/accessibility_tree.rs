@@ -9,6 +9,9 @@
 //! `CASES` are the openings and actions: `stored/<component>.<case>.txt`
 //! holds what each step returned and the tree afterwards.
 //!
+//! First, on the main thread, `accessibility_tree/format.rs` checks how the
+//! reader writes elements made there. The name `format` runs that alone.
+//!
 //! Last, `accessibility_tree/complete.rs` reads the stored files and demands
 //! what the bridge can publish. The name `completeness` runs that alone, with
 //! no display.
@@ -27,6 +30,9 @@ mod complete;
 #[cfg(target_os = "macos")]
 #[path = "accessibility_tree/extra.rs"]
 mod extra;
+#[cfg(target_os = "macos")]
+#[path = "accessibility_tree/format.rs"]
+mod format;
 #[cfg(target_os = "macos")]
 #[path = "accessibility_tree/host.rs"]
 mod host;
@@ -57,7 +63,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod cases {
-    use super::{complete, extra, host};
+    use super::{complete, extra, format, host};
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -426,8 +432,16 @@ mod cases {
         if filter.as_deref() == Some(complete::NAME) {
             std::process::exit(i32::from(!complete::check(&stored(), &passwords())));
         }
+        if filter.as_deref() == Some(format::NAME) {
+            let (ran, failed) = format::check();
+            println!("accessibility_tree: {ran} format checks ran, {failed} failures");
+            std::process::exit(i32::from(failed > 0));
+        }
+        let (checks, mut failed) = match filter {
+            None => format::check(),
+            Some(_) => (0, 0),
+        };
         let all = catalogue();
-        let mut failed = 0;
 
         let files: BTreeSet<String> = std::fs::read_dir(stored())
             .map(|folder| {
@@ -572,15 +586,16 @@ mod cases {
             failed += 1;
         }
 
-        let verb = if update { "written" } else { "compared" };
-        println!(
-            "accessibility_tree: {compared} of {} cases {verb}, {skipped} skipped, {failed} failures",
-            ids.len()
-        );
         if results.len() != ids.len() {
             println!("a case did not run");
             failed += 1;
         }
+        let verb = if update { "written" } else { "compared" };
+        println!(
+            "accessibility_tree: {compared} of {} cases {verb}, {skipped} skipped, \
+             {checks} format checks ran, {failed} failures",
+            ids.len()
+        );
         let display = std::env::var("MIKUI_REQUIRE_DISPLAY").as_deref() == Ok("1");
         if failed > 0 || (display && skipped > 0) {
             std::process::exit(1);
