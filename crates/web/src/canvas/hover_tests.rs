@@ -5,28 +5,24 @@ use wasm_bindgen_test::wasm_bindgen_test;
 
 use super::*;
 
+#[path = "../../tests/canvas_mount/mod.rs"]
+mod canvas_mount;
+
 /// A control at the top of a Scroll Area, the pointer on it: the canvas, its
 /// handle, the control and the pointer's place.
-async fn hovering(control: View) -> (HtmlCanvasElement, CanvasHandle, NodeId, Point) {
+async fn hovering(control: impl Fn() -> View) -> (HtmlCanvasElement, CanvasHandle, NodeId, Point) {
     let document = crate::utils::document();
     let canvas: HtmlCanvasElement = document.create_element("canvas").unwrap().unchecked_into();
     canvas
         .style()
         .set_css_text("position:fixed;top:0;left:0;width:400px;height:400px");
     document.body().unwrap().append_child(&canvas).unwrap();
-    let rows = control.child(View::new().class("w-10 h-150 shrink-0"));
-    let handle = mount(
-        canvas.clone(),
-        CoreMikui::new().child(ScrollArea::new().class("w-48 h-36").child(rows)),
-        WgpuRendererRegistry::with_defaults(),
-        WgpuTheme::default(),
-        Box::new(mikui_text::BitmapTextSystem::new()),
-        None,
-        None,
-        None,
-    )
-    .await
-    .unwrap();
+    let build = || {
+        let rows = control().child(View::new().class("w-10 h-150 shrink-0"));
+        let area = ScrollArea::new().class("w-48 h-36").child(rows);
+        (CoreMikui::new().child(area), ())
+    };
+    let (handle, ()) = canvas_mount::mount(&canvas, build).await;
     let (node, at) = {
         let mut app = handle.inner.borrow_mut();
         let tree = app.core.tree();
@@ -58,7 +54,7 @@ fn wheel(app: &mut CanvasApp, at: Point, down: f64) {
 
 #[wasm_bindgen_test]
 async fn a_wheel_under_a_still_pointer_takes_a_buttons_hover_and_gives_it_back() {
-    let (canvas, handle, node, at) = hovering(View::new().child(Button::new("New"))).await;
+    let (canvas, handle, node, at) = hovering(|| View::new().child(Button::new("New"))).await;
     let mut app = handle.inner.borrow_mut();
     assert_eq!(app.interaction.hovered_node, Some(node));
     wheel(&mut app, at, 200.0);
@@ -70,8 +66,8 @@ async fn a_wheel_under_a_still_pointer_takes_a_buttons_hover_and_gives_it_back()
 
 #[wasm_bindgen_test]
 async fn a_wheel_under_a_still_pointer_takes_a_badges_hover_and_gives_it_back() {
-    let badge = Badge::new("New").variant(BadgeVariant::Ghost).nova();
-    let (canvas, handle, _, at) = hovering(View::new().child(badge)).await;
+    let badge = || Badge::new("New").variant(BadgeVariant::Ghost).nova();
+    let (canvas, handle, _, at) = hovering(|| View::new().child(badge())).await;
     let mut app = handle.inner.borrow_mut();
     // No walk is owed when the registry hovers what is under `cursor` already.
     let hovers = |app: &CanvasApp, cursor: Option<Point>| {

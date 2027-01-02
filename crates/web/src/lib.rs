@@ -62,6 +62,10 @@ pub const HIGH_CONTRAST_CSS: &str = include_str!("../high-contrast.css");
 /// application font scope change when [`FontMode::Plain`] is selected.
 pub const PLAIN_FONT_CSS: &str = include_str!("../plain-font.css");
 
+// A helper that the files of `tests/` share names this crate as they do.
+#[cfg(all(test, target_arch = "wasm32", feature = "webgpu"))]
+extern crate self as mikui_web;
+
 pub mod app;
 pub mod calendar;
 #[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
