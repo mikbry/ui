@@ -5,6 +5,7 @@
     "renderers": ["dom", "webgpu"],
     "control": "{specimen} button",
     "canvasCheck": "button-cells.mjs",
+    "canvas": { "width": 320, "height": 6400 },
     "border": { "component": "button-size", "part": "button-size/root" },
     "family": "data-specimen-variant",
     "node": "{variant} {disabled} {invalid} {popup} {expanded}",

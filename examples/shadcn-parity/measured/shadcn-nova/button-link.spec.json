@@ -5,6 +5,7 @@
     "renderers": ["dom", "webgpu"],
     "control": "{specimen} a",
     "canvasCheck": "button-cells.mjs",
+    "canvas": { "width": 320, "height": 3200 },
     "border": { "component": "button-link-size", "part": "button-link-size/root" },
     "family": "data-link-variant",
     "node": "{variant} {invalid} {popup} {expanded}",

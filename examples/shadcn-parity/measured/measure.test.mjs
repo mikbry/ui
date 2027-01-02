@@ -12,7 +12,7 @@ import {
   STATES, angleApart, angleOf, boxes, cellValues, drive, expand, fixedPoint, pageParts, round, verifiedPages,
 } from './measure.mjs';
 import { besideBox, pixelFault } from '../tabs-cells.mjs';
-import { apart, bytes, fadedBorder } from './verify-canvas.mjs';
+import { apart, bytes, fadedBorder, onCanvas } from './verify-canvas.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const temporary = mkdtempSync(join(tmpdir(), 'mikui-measured-'));
@@ -826,6 +826,16 @@ test('the parts of CI compare every page once, and take about the same time', ()
   const mean = entries.reduce((sum, entry) => sum + entry.seconds, 0) / count;
   const longest = Math.max(...parts.map(part => part.seconds));
   assert.ok(longest <= 1.25 * mean, `the longest part has ${longest} s, the mean is ${mean} s`);
+});
+
+test('pixels beyond an edge of the canvas are not taken for read', () => {
+  const canvas = { x: 0, y: 0, width: 320, height: 3200 };
+  const clip = { x: 14, y: 14, width: 84, height: 56 };
+  assert.ok(onCanvas(clip, canvas));
+  assert.ok(onCanvas({ ...clip, x: 236, y: 3144 }, canvas));
+  for (const moved of [{ x: 237 }, { y: 3145 }, { x: -1 }, { y: -1 }]) {
+    assert.ok(!onCanvas({ ...clip, ...moved }, canvas), JSON.stringify(moved));
+  }
 });
 
 test('a faded border is held to what its CSS says where the browser rounds twice', () => {
