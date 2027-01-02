@@ -1,7 +1,8 @@
 name: parity-setup
 description: >-
   What a shadcn-parity job needs before its checks: Node, the blocked reference
-  hosts, the Vulkan driver, Chrome and the build of `shadcn-parity-build`.
+  hosts, the Vulkan driver, the pinned Chrome, the build of `shadcn-parity-build`
+  and a first start of Chrome with WebGPU.
   The job checks out the repository first.
 
 runs:
@@ -30,23 +31,8 @@ runs:
           exit 1
         fi
         echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
-    # ubuntu-latest is expected to ship Google Chrome: verify rather than assume
-    # (#411), and put whichever name is there into CHROME_BIN, which every
-    # script here reads.
-    - name: Resolve and verify the headless Chrome binary
-      shell: bash
-      run: |
-        set -euo pipefail
-        if command -v google-chrome >/dev/null; then
-          bin="$(command -v google-chrome)"
-        elif command -v google-chrome-stable >/dev/null; then
-          bin="$(command -v google-chrome-stable)"
-        else
-          echo "::error::Neither google-chrome nor google-chrome-stable found on PATH"
-          exit 1
-        fi
-        "$bin" --version
-        echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
+    # The pinned Chrome, in CHROME_BIN, which every script here reads.
+    - uses: ./.github/actions/chrome
     - uses: actions/download-artifact@v4
       with:
         name: parity-build
@@ -54,3 +40,6 @@ runs:
     - name: Unpack the build
       shell: bash
       run: .github/actions/parity-setup/artifact.sh unpack "$RUNNER_TEMP/parity-build/build.tar.gz"
+    - name: Start Chrome until it gets a WebGPU adapter
+      shell: bash
+      run: node examples/shadcn-parity/webgpu-warm-up.mjs

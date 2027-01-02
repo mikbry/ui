@@ -1,0 +1,105 @@
+name: chrome
+description: >-
+  Installs the Chrome and the chromedriver of `.github/chrome-version`, on
+  Linux, and checks that a browser session gets that version. Sets CHROME_BIN
+  and CHROMEWEBDRIVER. The job checks out the repository first.
+
+runs:
+  using: composite
+  steps:
+    # The image of the runner has a Chrome too, but two images of one run can
+    # have different versions. Nothing here falls back to that one.
+    - name: Install the pinned Chrome
+      shell: bash
+      run: |
+        set -euo pipefail
+        file=.github/chrome-version
+        value() { awk -v key="$1" '$1 == key { print $2 }' "$file"; }
+        version="$(value version)"
+        chrome_sum="$(value chrome-linux64)"
+        driver_sum="$(value chromedriver-linux64)"
+        if [ -z "$version" ] || [ -z "$chrome_sum" ] || [ -z "$driver_sum" ]; then
+          echo "::error::$file names no version or lacks a checksum"
+          exit 1
+        fi
+        dir="$RUNNER_TEMP/chrome-$version"
+        mkdir -p "$dir/bin"
+
+        # A download can fail on the network.
+        fetch() {
+          for attempt in 1 2 3 4; do
+            if curl -sSfL --max-time 300 -o "$dir/$1.zip" "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/$1.zip"; then
+              return 0
+            fi
+            if [ "$attempt" = 4 ]; then
+              echo "::error::$1 $version could not be downloaded in $attempt attempts"
+              return 1
+            fi
+            echo "::warning::Attempt $attempt to download $1 $version failed. Trying again."
+            sleep $((attempt * 15))
+          done
+        }
+        fetch chrome-linux64 &
+        first=$!
+        fetch chromedriver-linux64 &
+        second=$!
+        failed=0
+        wait "$first" || failed=1
+        wait "$second" || failed=1
+        [ "$failed" = 0 ] || exit 1
+
+        unpack() {
+          if ! echo "$2  $dir/$1.zip" | shasum -a 256 -c - >/dev/null; then
+            echo "::error::$1.zip does not have the SHA-256 of $file"
+            exit 1
+          fi
+          unzip -q -o "$dir/$1.zip" -d "$dir"
+        }
+        unpack chrome-linux64 "$chrome_sum"
+        unpack chromedriver-linux64 "$driver_sum"
+        chrome="$dir/chrome-linux64/chrome"
+        chromedriver="$dir/chromedriver-linux64/chromedriver"
+
+        # `wasm-pack` takes the first `chromedriver` on PATH. chromedriver does
+        # not read CHROME_BIN: it looks for the name `chrome`, then
+        # `google-chrome`, in /usr/local/bin before /usr/bin.
+        for name in chrome google-chrome google-chrome-stable; do
+          sudo ln -sfn "$chrome" "/usr/local/bin/$name"
+          ln -sfn "$chrome" "$dir/bin/$name"
+        done
+        sudo ln -sfn "$chromedriver" /usr/local/bin/chromedriver
+        ln -sfn "$chromedriver" "$dir/bin/chromedriver"
+
+        "$dir/bin/chrome" --version
+        "$dir/bin/chromedriver" --version
+        # The speed of a job depends on the processor it got.
+        model="$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo 2>/dev/null || true)"
+        echo "Processor: ${model:-unknown}, $(getconf _NPROCESSORS_ONLN) processors"
+
+        # A session without a path to Chrome, as `wasm-pack` opens one.
+        "$dir/bin/chromedriver" --port=9515 >"$dir/driver.log" 2>&1 &
+        pid=$!
+        trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+        url=http://127.0.0.1:9515
+        if ! curl -sSf --max-time 10 --retry 20 --retry-delay 1 --retry-connrefused "$url/status" >/dev/null; then
+          cat "$dir/driver.log"
+          echo "::error::chromedriver did not start"
+          exit 1
+        fi
+        answer="$(curl -sS --max-time 120 -H 'content-type: application/json' -d '{"capabilities":{"alwaysMatch":{"browserName":"chrome","goog:chromeOptions":{"args":["--headless","--no-sandbox"]}}}}' "$url/session" || true)"
+        got="$(node -e 'const { value } = JSON.parse(process.argv[1]); console.log(value.sessionId ?? "", value.capabilities?.browserVersion ?? "")' "$answer" 2>/dev/null || true)"
+        read -r session actual <<< "$got"
+        if [ -n "$session" ]; then
+          curl -sS --max-time 30 -X DELETE "$url/session/$session" >/dev/null || true
+        fi
+        if [ "$actual" != "$version" ]; then
+          echo "$answer"
+          cat "$dir/driver.log"
+          echo "::error::Expected a session with Chrome $version, got '${actual:-none}'"
+          exit 1
+        fi
+        echo "A session got Chrome $actual"
+
+        echo "CHROME_BIN=$chrome" >> "$GITHUB_ENV"
+        echo "CHROMEWEBDRIVER=$dir/chromedriver-linux64" >> "$GITHUB_ENV"
+        echo "$dir/bin" >> "$GITHUB_PATH"
