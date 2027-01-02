@@ -1,5 +1,7 @@
 # Every check that CI runs. Do not edit: node .github/scripts/ci-checks.mjs --write
 run changes: node .github/scripts/changes.mjs
+run changes: node .github/scripts/tested.mjs record
+run changes: echo "$GITHUB_SHA" > "$RUNNER_TEMP/tested.txt"
 run fmt: cargo fmt --all -- --check
 run clippy: set -euo pipefail
 run clippy: excludes="--exclude console-showcase --exclude web-showcase --exclude native-showcase"
@@ -290,6 +292,11 @@ run shadcn-parity-reference: tabs | tabs-icon | tabs-trigger) part=4 ;;
 run shadcn-parity-reference: *) part=3 ;;
 run shadcn-parity-reference: esac
 run shadcn-parity-reference: [ "$part" = "${{ matrix.part }}" ] || continue
+run shadcn-parity-reference: answer="$(node "$GITHUB_WORKSPACE/.github/scripts/reference.mjs" wants "$system/$component" || true)"
+run shadcn-parity-reference: if [ "$answer" = no ]; then
+run shadcn-parity-reference: echo "Left out, as no change reaches it: $system/$component"
+run shadcn-parity-reference: continue
+run shadcn-parity-reference: fi
 run shadcn-parity-reference: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json"
 run shadcn-parity-reference: node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json" --check
 run shadcn-parity-reference: done

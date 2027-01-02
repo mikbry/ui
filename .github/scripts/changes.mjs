@@ -1,11 +1,22 @@
-// Decides what a CI run has to do. Writes `code`, `full-matrix`, `scripts` and
-// `packages` (each `true` or `false`) to $GITHUB_OUTPUT and logs why. A push to
-// `main` gets `true` for the first three; `packages` follows its diff.
+// Decides what a CI run has to do, logs why, and writes to $GITHUB_OUTPUT:
+//   code, full-matrix, scripts, packages  `true` or `false`
+//   tested     `|job|job|`: browser jobs that a push to `main` leaves out, as the
+//              run of its pull request passed them on the same tree; or empty
+//   reference  what `shadcn-parity-reference` has to do (`reference.mjs`)
+// A push to `main` gets `true` for the first three; `packages` and `reference`
+// follow its diff. A pull request leaves `tested` empty. Every other event (the
+// night run, a run by hand) is the full state of `main`: all `true`, `tested`
+// empty, `reference` `all`.
 //
-// Every doubt answers `true`: more CI than needed is safe, less is not.
+// Every doubt answers with more CI: that is safe, less is not.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+// `reference.mjs` imports `covers` from here. The cycle is safe as long as these
+// are not loaded with `await import`: the command line below would wait for
+// itself.
+import { decideReference } from './reference.mjs';
+import { decideTested } from './tested.mjs';
 
 // Files that look like documents and are inputs of a build, test or script.
 // An entry that ends in `/` covers everything below that folder, and `*` stands
@@ -122,35 +133,67 @@ function listFiles(base, head, options, log) {
     log(`Changed files:\n${paths.map(path => `  ${quoted(path)}`).join('\n')}`);
     return paths;
   } catch (error) {
-    log(`::warning::cannot list the changed files, so every output of the diff is true: ${error.message.replaceAll('\n', ' ')}`);
+    log(`::warning::cannot list the changed files, so every output of the diff asks for everything: ${error.message.replaceAll('\n', ' ')}`);
     return undefined;
   }
 }
 
+const everything = () => (
+  { code: true, 'full-matrix': true, scripts: true, packages: true, tested: '', reference: 'all' });
+
+function referenceFor(paths, { cwd, log }) {
+  const { reference, why } = decideReference(paths, { cwd });
+  log(`reference=${reference}: ${why}`);
+  return reference;
+}
+
 // `before` is the commit of the branch before the push. A first push has only
 // zeros there.
-function decidePush(env, { cwd, log }) {
+async function decidePush(env, { cwd, fetch, wait, log }) {
   log('A push: code, full-matrix and scripts are true.');
   const before = /^0+$/.test(env.PUSH_BEFORE ?? '') ? '' : env.PUSH_BEFORE;
   const paths = listFiles(before, env.PUSH_SHA, { cwd, dots: '..' }, log);
-  const { packages, why } = paths ? decidePackages(paths) : { packages: true, why: 'the diff of the push is unknown' };
+  if (!paths) {
+    log('packages=true: the diff of the push is unknown');
+    log('tested is empty and reference=all: the diff of the push is unknown');
+    return everything();
+  }
+  const { packages, why } = decidePackages(paths);
   log(`packages=${packages}: ${why}`);
-  return packages;
+  const reference = referenceFor(paths, { cwd, log });
+  const jobs = await decideTested({
+    api: env.GITHUB_API_URL,
+    repository: env.GITHUB_REPOSITORY,
+    token: env.GH_TOKEN,
+    before: env.PUSH_BEFORE,
+    sha: env.PUSH_SHA,
+    paths,
+    cwd,
+    off: reference === 'none' ? ['shadcn-parity-reference'] : [],
+    fetch,
+    wait,
+    log,
+  });
+  const tested = jobs.length ? `|${jobs.join('|')}|` : '';
+  log(`tested=${tested}: ${jobs.length ? 'the reasons are above' : 'no job is left out, see above'}`);
+  return { ...everything(), packages, tested, reference };
 }
 
-export async function decide(env, { cwd, fetch, log = console.log } = {}) {
-  if (env.GITHUB_EVENT_NAME === 'push') {
-    return { code: true, 'full-matrix': true, scripts: true, packages: decidePush(env, { cwd, log }) };
-  }
+export async function decide(env, { cwd, fetch, wait, log = console.log } = {}) {
+  if (env.GITHUB_EVENT_NAME === 'push') return decidePush(env, { cwd, fetch, wait, log });
   if (env.GITHUB_EVENT_NAME !== 'pull_request') {
-    log(`Event "${env.GITHUB_EVENT_NAME}" is not known: everything runs.`);
-    return { code: true, 'full-matrix': true, scripts: true, packages: true };
+    log(`Event ${quoted(env.GITHUB_EVENT_NAME ?? null)}: everything runs, tested is empty and reference=all.`);
+    return everything();
   }
 
   let code = true;
   let packages = true;
+  let reference = 'all';
+  log('tested is empty: a pull request run leaves no job out.');
   const paths = listFiles(env.PR_BASE_SHA, env.PR_HEAD_SHA, { cwd }, log);
-  if (paths) {
+  if (!paths) log('reference=all: the diff of the pull request is unknown');
+  else {
+    reference = referenceFor(paths, { cwd, log });
     const decision = decideCode(paths);
     code = decision.code;
     log(`code=${code}: ${decision.why}`);
@@ -181,7 +224,7 @@ export async function decide(env, { cwd, fetch, log = console.log } = {}) {
     log(`::warning::cannot read the labels, so full-matrix=true, scripts=true and packages=true: ${error.message}`);
   }
 
-  return { code, 'full-matrix': fullMatrix, scripts, packages };
+  return { code, 'full-matrix': fullMatrix, scripts, packages, tested: '', reference };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

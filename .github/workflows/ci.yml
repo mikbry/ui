@@ -12,6 +12,11 @@ on:
     # `concurrency`). Jobs are not skipped for unrelated labels, since that
     # could show a green summary without tests.
     types: [opened, synchronize, reopened, labeled]
+  # The night run and a run by hand. Both are read as the full state of `main`:
+  # every job runs, so nothing may ever be left out of them.
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
 
 # One running run per pull request: a newer one cancels the older. Any other
 # run (a push to main) gets a group of its own through `run_id`, so it is never
@@ -88,16 +93,23 @@ jobs:
     # there is no job-level `paths:` key (only the workflow-level `on.*.paths`,
     # which would gate the WHOLE workflow and leave required checks stuck on
     # "Expected — Waiting for status to be reported"). So this tiny job runs
-    # `.github/scripts/changes.mjs` once and publishes booleans the other jobs
+    # `.github/scripts/changes.mjs` once and publishes what the other jobs
     # gate on with `needs: changes` + `if:`:
     #   code        false only when every changed path is a document
     #   full-matrix the `ci:full-matrix` label (#609, #605)
     #   scripts     the `ci:scripts` label (#1211)
     #   packages    a change that can change a package for crates.io, or the
     #               `ci:packages` label (#1445)
-    # A push to main always gets `true` for the first three: the post-merge run
-    # is the backstop and must never be skipped. `packages` follows the diff of
-    # the push, and is `true` when that diff is unknown.
+    #   tested      the browser jobs that a push to main leaves out, as the run
+    #               of its pull request passed them on the same tree (#1378)
+    #   reference   what `shadcn-parity-reference` has to measure (#1378)
+    # A push to main gets `true` for the first three; `packages` and `reference`
+    # follow the diff of the push. The night run and a run by hand get `true`,
+    # an empty `tested` and `all`: they leave nothing out.
+    #
+    # In a pull request run it also records the tree and the base that the run
+    # tests, in the name of an artifact. Without a record, the run on main
+    # leaves nothing out.
     #
     # Gates use `!cancelled() && ... != 'false'` (fail-closed): if this job
     # itself fails, its outputs are missing rather than 'false', and the gated
@@ -107,11 +119,15 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      # The runs, jobs and artifacts of the pull request of a push.
+      actions: read
     outputs:
       code: ${{ steps.decide.outputs.code }}
       full-matrix: ${{ steps.decide.outputs.full-matrix }}
       scripts: ${{ steps.decide.outputs.scripts }}
       packages: ${{ steps.decide.outputs.packages }}
+      tested: ${{ steps.decide.outputs.tested }}
+      reference: ${{ steps.decide.outputs.reference }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -125,6 +141,21 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_SHA: ${{ github.sha }}
         run: node .github/scripts/changes.mjs
+      - id: record
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          node .github/scripts/tested.mjs record
+          echo "$GITHUB_SHA" > "$RUNNER_TEMP/tested.txt"
+      # `outcome`, as `conclusion` is `success` under `continue-on-error`.
+      - if: github.event_name == 'pull_request' && steps.record.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.record.outputs.name }}
+          path: ${{ runner.temp }}/tested.txt
+          overwrite: true
+          retention-days: 90
 
   fmt:
     # macOS matrix (#23): `cargo fmt --check` doesn't compile anything, so
@@ -1117,7 +1148,7 @@ jobs:
     # path (#114) — this is a Linux-only lane, no macOS/Windows involved.
     name: wasm32-browser-tests
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && !contains(needs.changes.outputs.tested, '|wasm32-browser-tests|') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -1204,7 +1235,7 @@ jobs:
     # workflow match it.
     name: shadcn-parity-tools
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && !contains(needs.changes.outputs.tested, '|shadcn-parity-tools|') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1228,7 +1259,7 @@ jobs:
     # (.github/actions/parity-setup) and run only when it succeeded.
     name: shadcn-parity-build
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && !contains(needs.changes.outputs.tested, '|shadcn-parity-build|') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1277,7 +1308,7 @@ jobs:
     # headless Chrome.
     name: shadcn-parity-browser (${{ matrix.part }})
     needs: [changes, shadcn-parity-build]
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.shadcn-parity-build.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && !contains(needs.changes.outputs.tested, '|shadcn-parity-browser|') && needs.shadcn-parity-build.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1297,7 +1328,7 @@ jobs:
     # difference.
     name: shadcn-parity-measured (${{ matrix.part }})
     needs: [changes, shadcn-parity-build]
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.shadcn-parity-build.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && !contains(needs.changes.outputs.tested, '|shadcn-parity-measured|') && needs.shadcn-parity-build.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1320,7 +1351,7 @@ jobs:
     # #1367: the measuring tool and what it reads from the reference.
     name: shadcn-parity-reference (${{ matrix.part }})
     needs: [changes, shadcn-parity-build]
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.shadcn-parity-build.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && !contains(needs.changes.outputs.tested, '|shadcn-parity-reference|') && needs.changes.outputs.reference != 'none' && needs.shadcn-parity-build.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1350,6 +1381,9 @@ jobs:
       - name: Measuring the reference twice gives the same file
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
+          # Which specs the changes can reach (`reference.mjs`). Through the
+          # environment, as it is made of file names.
+          REFERENCE: ${{ needs.changes.outputs.reference }}
         run: |
           set -euo pipefail
           cd examples/shadcn-parity/measured
@@ -1364,6 +1398,12 @@ jobs:
               *) part=3 ;;
             esac
             [ "$part" = "${{ matrix.part }}" ] || continue
+            # Left out only on a clear `no`: an error measures the spec.
+            answer="$(node "$GITHUB_WORKSPACE/.github/scripts/reference.mjs" wants "$system/$component" || true)"
+            if [ "$answer" = no ]; then
+              echo "Left out, as no change reaches it: $system/$component"
+              continue
+            fi
             node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json"
             node measure.mjs "$system" "$component" --out "$RUNNER_TEMP/measured.json" --check
           done
@@ -1376,7 +1416,7 @@ jobs:
     # The tests of the tool are among the checks of `shadcn-parity-browser`.
     name: shadcn-parity-compare (${{ matrix.part }})
     needs: [changes, shadcn-parity-build]
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.shadcn-parity-build.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && !contains(needs.changes.outputs.tested, '|shadcn-parity-compare|') && needs.shadcn-parity-build.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1412,7 +1452,7 @@ jobs:
     # wrong finding in the structure of a protected example fails it.
     name: shadcn-parity-compare-table
     needs: [changes, shadcn-parity-build, shadcn-parity-compare]
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.shadcn-parity-build.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && !contains(needs.changes.outputs.tested, '|shadcn-parity-compare-table|') && needs.shadcn-parity-build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1452,7 +1492,7 @@ jobs:
     # tool are among the checks of `shadcn-parity-browser`.
     name: shadcn-parity-lock (${{ matrix.renderer }})
     needs: [changes, shadcn-parity-build]
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.shadcn-parity-build.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && !contains(needs.changes.outputs.tested, '|shadcn-parity-lock|') && needs.shadcn-parity-build.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1467,12 +1507,12 @@ jobs:
       - name: Check that the list only grew
         if: matrix.renderer == 'dom'
         env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
         run: node examples/shadcn-parity/viewer-lock.mjs growth --base "$BASE"
       - name: Check that the list of unfinished examples only shrank
         if: matrix.renderer == 'dom'
         env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
         run: node scripts/check-examples.mjs growth --base "$BASE"
       - name: Check the protected examples
         env:
@@ -1774,8 +1814,8 @@ jobs:
   browser-scripts:
     name: browser-scripts
     needs: changes
-    # Gated on the label alone: an opted-in PR runs them whatever paths it touches.
-    if: ${{ !cancelled() && needs.changes.outputs.scripts != 'false' }}
+    # In a pull request, gated on the label alone: an opted-in one runs them whatever paths it touches.
+    if: ${{ !cancelled() && needs.changes.outputs.scripts != 'false' && !contains(needs.changes.outputs.tested, '|browser-scripts|') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

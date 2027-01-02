@@ -67,6 +67,9 @@ notes: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
    build or test reads count as code. The one check to look at is `ci-result`.
    A green pull request without the label has not run the macOS tests, so it
    can still turn `main` red.
+   The run on `main` leaves out the browser jobs that the pull request passed,
+   without a rerun, on exactly the same files. Every night, and when started by
+   hand, the workflow runs every job.
    The two checks of [the crates for crates.io](#before-a-release) do not
    depend on this label.
 

@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { changedFiles, covers, decide, decideCode, decidePackages, EXCEPTIONS, isDocument, PACKAGE_PATHS } from './changes.mjs';
+import { evaluate, GATES } from './ci-result.mjs';
+import { recordName, TESTED_JOBS } from './tested.mjs';
 
 const script = fileURLToPath(new URL('./changes.mjs', import.meta.url));
 const temporary = [];
@@ -158,7 +160,7 @@ test('labels present and absent', async () => {
   repo.write('docs/a.md', 'more\n');
   const env = pullRequest(repo.base, repo.commit());
   const run = (...names) => decide(env, { cwd: repo.cwd, fetch: labelled(...names), log: quiet });
-  const none = { code: false, 'full-matrix': false, scripts: false, packages: false };
+  const none = { code: false, 'full-matrix': false, scripts: false, packages: false, tested: '', reference: 'none' };
   assert.deepEqual(await run(), none);
   assert.deepEqual(await run('ci:full-matrix', 'other'), { ...none, 'full-matrix': true });
   assert.deepEqual(await run('ci:scripts'), { ...none, scripts: true });
@@ -190,7 +192,7 @@ test('an API error turns the outputs of the labels on, with a warning', async ()
   for (const fetch of failures) {
     const lines = [];
     const outputs = await decide(env, { cwd: repo.cwd, fetch, log: line => lines.push(line) });
-    assert.deepEqual(outputs, { code: false, 'full-matrix': true, scripts: true, packages: true });
+    assert.deepEqual(outputs, { code: false, 'full-matrix': true, scripts: true, packages: true, tested: '', reference: 'none' });
     assert.ok(lines.some(line => line.startsWith('::warning::')));
   }
 });
@@ -240,17 +242,19 @@ test('a manifest in a pull request turns `packages` on', async () => {
   const repo = repository(['crates/a/Cargo.toml']);
   repo.write('crates/a/Cargo.toml', 'more\n');
   const outputs = await decide(pullRequest(repo.base, repo.commit()), { cwd: repo.cwd, fetch: labelled(), log: quiet });
-  assert.deepEqual(outputs, { code: true, 'full-matrix': false, scripts: false, packages: true });
+  assert.deepEqual(outputs, { code: true, 'full-matrix': false, scripts: false, packages: true, tested: '', reference: 'none' });
 });
 
 const push = (before, sha) => ({ GITHUB_EVENT_NAME: 'push', PUSH_BEFORE: before, PUSH_SHA: sha });
-const pushed = (env, cwd, log = quiet) => decide(env, { cwd, log, fetch: () => assert.fail('asked the API') });
+// The API says no, so a push leaves nothing out.
+const refused = async () => ({ ok: false, status: 403 });
+const pushed = (env, cwd, log = quiet) => decide(env, { cwd, log, fetch: refused });
 
 test('a push runs everything; `packages` follows its diff', async () => {
   const repo = repository(['Cargo.toml', 'docs/a.md']);
   repo.write('docs/a.md', 'more\n');
   const documents = repo.commit();
-  const all = { code: true, 'full-matrix': true, scripts: true };
+  const all = { code: true, 'full-matrix': true, scripts: true, tested: '', reference: 'none' };
   assert.deepEqual(await pushed(push(repo.base, documents), repo.cwd), { ...all, packages: false });
   repo.write('Cargo.toml', 'more\n');
   const manifest = repo.commit();
@@ -282,19 +286,110 @@ test('a push without a usable diff turns `packages` on, with a warning', async (
   assert.equal((await pushed(push(repo.base, repo.base), repo.cwd)).packages, true);
 });
 
-test('another event runs everything', async () => {
-  const outputs = await decide({ GITHUB_EVENT_NAME: 'workflow_dispatch' }, { fetch: () => assert.fail('asked the API'), log: quiet });
-  assert.deepEqual(outputs, { code: true, 'full-matrix': true, scripts: true, packages: true });
+const EVERYTHING = { code: true, 'full-matrix': true, scripts: true, packages: true, tested: '', reference: 'all' };
+
+test('the night run, a run by hand and any other event leave nothing out', async () => {
+  for (const event of ['schedule', 'workflow_dispatch', 'merge_group', '', undefined]) {
+    const env = { ...pullRequest('', ''), GITHUB_EVENT_NAME: event };
+    const outputs = await decide(env, { fetch: () => assert.fail('asked the API'), log: quiet });
+    assert.deepEqual(outputs, EVERYTHING, `${event}`);
+    assert.equal(judged(event, outputs).ok, true, `${event}`);
+    for (const job of Object.keys(GATES)) assert.equal(judged(event, outputs, [job]).ok, false, `${event}: ${job}`);
+  }
 });
 
-test('the command line writes the four outputs', () => {
+test('a push with an unknown diff leaves nothing out', async () => {
+  const repo = repository(['docs/a.md']);
+  const outputs = await decide(push('a'.repeat(40), repo.base),
+    { cwd: repo.cwd, fetch: () => assert.fail('asked the API'), log: quiet });
+  assert.deepEqual(outputs, EVERYTHING);
+});
+
+test('the reference follows the diff of a pull request', async () => {
+  const repo = repository(['docs/a.md']);
+  repo.write('crates/web/styles.css');
+  const outputs = await decide(pullRequest(repo.base, repo.commit()), { cwd: repo.cwd, fetch: labelled(), log: quiet });
+  assert.deepEqual([outputs.tested, outputs.reference], ['', '|tool|']);
+  const unknown = await decide(pullRequest('a'.repeat(40), repo.base), { cwd: repo.cwd, fetch: labelled(), log: quiet });
+  assert.deepEqual([unknown.tested, unknown.reference], ['', 'all']);
+});
+
+// What `ci-result` says when these jobs were skipped and all others succeeded.
+function judged(event, outputs, skipped = []) {
+  const needs = Object.fromEntries(Object.keys(GATES).map(job => [job, { result: skipped.includes(job) ? 'skipped' : 'success' }]));
+  // As `$GITHUB_OUTPUT` has them.
+  needs.changes.outputs = Object.fromEntries(Object.entries(outputs).map(([name, value]) => [name, `${value}`]));
+  return evaluate(JSON.stringify(needs), event);
+}
+
+// A push that squashed the one commit of a pull request onto an unmoved `main`,
+// and the run of that pull request, in which `skipped` did not run.
+async function merged(file, skipped, log = quiet) {
+  const repo = repository(['docs/a.md']);
+  repo.write(file);
+  const head = repo.commit();
+  const tree = repo.git('rev-parse', `${head}^{tree}`);
+  const merge = repo.git('commit-tree', tree, '-p', repo.base, '-p', head, '-m', 'merge');
+  repo.git('checkout', '-q', '--detach', merge);
+  const record = recordName({ cwd: repo.cwd });
+  const squash = repo.git('commit-tree', tree, '-p', repo.base, '-m', 'squash');
+  const jobs = TESTED_JOBS.map((name, i) => (
+    { id: i + 1, name, run_attempt: 1, status: 'completed', conclusion: skipped.includes(name) ? 'skipped' : 'success' }));
+  const fetch = async url => {
+    const { pathname } = new URL(url);
+    const body = pathname.endsWith('/pulls') ? [{
+      merged_at: 'then', base: { ref: 'main' }, merge_commit_sha: squash, head: { sha: head, repo: { full_name: 'o/r' } },
+    }] : pathname.endsWith('/runs') ? {
+      total_count: 1,
+      workflow_runs: [{ id: 2, status: 'completed', conclusion: 'success', path: '.github/workflows/ci.yml', run_number: 2, created_at: '2000-01-01T00:00:00Z' }],
+    } : pathname.endsWith('/artifacts') ? { total_count: 1, artifacts: [{ id: 3, name: record, expired: false }] }
+      : { total_count: jobs.length, jobs };
+    return { ok: true, json: async () => body };
+  };
+  const env = { ...push(repo.base, squash), GITHUB_API_URL: 'https://api.invalid', GITHUB_REPOSITORY: 'o/r', GH_TOKEN: 'token' };
+  return decide(env, { cwd: repo.cwd, fetch, log });
+}
+
+const names = value => value.split('|').filter(Boolean);
+
+test('a job that the pull request skipped runs on `main`', async () => {
+  // `browser-scripts` without its label, on the same tree.
+  const outputs = await merged('crates/a.rs', ['browser-scripts']);
+  assert.equal(outputs.scripts, true);
+  assert.deepEqual(names(outputs.tested), TESTED_JOBS.filter(job => !['browser-scripts', 'shadcn-parity-reference'].includes(job)));
+  assert.equal(judged('push', outputs, [...names(outputs.tested), 'shadcn-parity-reference']).ok, true);
+  assert.equal(judged('push', outputs, ['browser-scripts']).ok, false);
+});
+
+test('a push with nothing for the reference: skipped in the pull request, it does not make the build run', async () => {
+  const lines = [];
+  const outputs = await merged('crates/a.rs', ['shadcn-parity-reference'], line => lines.push(line));
+  assert.equal(outputs.reference, 'none');
+  assert.deepEqual(names(outputs.tested), TESTED_JOBS.filter(job => job !== 'shadcn-parity-reference'));
+  assert.equal(judged('push', outputs, [...names(outputs.tested), 'shadcn-parity-reference']).ok, true);
+  const log = lines.join('\n');
+  assert.match(log, /^reference=none: ./m);
+  assert.match(log, /^tested=\|wasm32-browser-tests\|.*: ./m);
+});
+
+test('a push whose diff the measuring reads: a skipped reference job runs, and the build with it', async () => {
+  const outputs = await merged('examples/shadcn-parity/tokens.css', ['shadcn-parity-reference']);
+  assert.equal(outputs.reference, 'all');
+  assert.deepEqual(names(outputs.tested),
+    TESTED_JOBS.filter(job => !['shadcn-parity-reference', 'shadcn-parity-build'].includes(job)));
+});
+
+test('the command line writes the outputs', () => {
   const directory = mkdtempSync(join(tmpdir(), 'ci-outputs-'));
   temporary.push(directory);
-  const file = join(directory, 'output');
-  const run = spawnSync(process.execPath, [script], {
-    encoding: 'utf8',
-    env: { ...process.env, GITHUB_EVENT_NAME: 'push', PUSH_BEFORE: '', GITHUB_OUTPUT: file },
-  });
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(readFileSync(file, 'utf8'), 'code=true\nfull-matrix=true\nscripts=true\npackages=true\n');
+  for (const event of ['push', 'schedule']) {
+    const file = join(directory, event);
+    const run = spawnSync(process.execPath, [script], {
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_EVENT_NAME: event, PUSH_BEFORE: '', GITHUB_OUTPUT: file },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(readFileSync(file, 'utf8'),
+      'code=true\nfull-matrix=true\nscripts=true\npackages=true\ntested=\nreference=all\n', event);
+  }
 });
