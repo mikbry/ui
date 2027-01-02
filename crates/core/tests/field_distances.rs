@@ -120,6 +120,18 @@ fn a_legend_stands_by_its_own_margin_not_the_gap() {
     assert_eq!(set(described().class("gap-8")), [0.0, 32.0]);
 }
 
+/// The caption of a radio group is parts of its own, but stands as the compact
+/// legend and the description of a set do.
+#[test]
+fn a_radio_groups_own_caption_stands_as_a_sets() {
+    let radios = RadioGroup::fields("L")
+        .fieldset("d")
+        .item(RadioItem::new("a", "A"));
+    let (tree, id) = lowered(Mikui::new().child(radios));
+    assert_eq!(distances(&tree, id), [12.0]);
+    assert_eq!(distances(&tree, children(&tree, id)[0]), [2.0]);
+}
+
 /// The reference's set has `gap-4`, and `gap-3` when a checkbox or radio group
 /// is its direct child, whatever the legend.
 #[test]
