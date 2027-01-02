@@ -248,6 +248,7 @@ breaking changes can land on minor bumps).
 - **Platform trait in `mikui-core` (#1235).** `mikui_core::platform` gains `Platform` (ADR 0022) with its neutral types, a cross-thread `WakeHandle` with a latest-value mailbox, a Cut helper that deletes only after the clipboard write succeeds, and `TestPlatform`, which needs no window system. `MikuiError` gains a `Platform` variant. No host is ported yet: `PlatformHost` stays until the last one is.
 
 ### Fixed
+- **Hover on the browser canvas follows a scroll, and long lists of `ghost` or `link` Badges draw fast again (#1369).** After a wheel scroll under a pointer that stands still, a Badge or a Button that had moved away stayed painted as hovered until the pointer moved. The work and the memory for the hover of Badges that are no links no longer grow with the square of the number of rows.
 - **A tap on the trigger of a `HoverCard` no longer opens its card in native windows (#1479).** The card opened after its delay although no pointer rested there. A mouse that rests, and the keyboard focus, open it as before.
 - **`sm:gap-*` and `md:gap-*` apply in rows, columns and tables on the canvas and in native windows (#1369),** as rows and columns do in the browser; a table in the DOM takes no `gap`. Equal-width columns still take no gap from a class there.
 - **A `Separator` that lies between two pixels is drawn on the one a browser chooses (#1369),** on the canvas and in native windows. It stood 1 px too high there.
