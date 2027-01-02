@@ -3139,7 +3139,7 @@ dependencies = [
  "mikui-svg",
  "mikui-text",
  "mikui-vector",
- "mikui-vector2d-wgpu",
+ "mikui-wgpu",
  "objc2-quartz-core 0.3.2",
  "ordered-float",
  "png 0.17.16",
@@ -3239,18 +3239,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mikui-vector2d-wgpu"
-version = "0.10.0"
-dependencies = [
- "bytemuck",
- "mikui-color",
- "mikui-svg",
- "mikui-vector",
- "ordered-float",
- "wgpu",
-]
-
-[[package]]
 name = "mikui-web"
 version = "0.10.0"
 dependencies = [
@@ -3271,6 +3259,18 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
+ "wgpu",
+]
+
+[[package]]
+name = "mikui-wgpu"
+version = "0.10.0"
+dependencies = [
+ "bytemuck",
+ "mikui-color",
+ "mikui-svg",
+ "mikui-vector",
+ "ordered-float",
  "wgpu",
 ]
 
@@ -5101,7 +5101,7 @@ dependencies = [
  "mikui-graphics",
  "mikui-svg",
  "mikui-vector",
- "mikui-vector2d-wgpu",
+ "mikui-wgpu",
  "wgpu",
  "winit",
 ]

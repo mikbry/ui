@@ -22,7 +22,7 @@ hits=$(grep -rnE "$PATTERN" \
 	. 2>/dev/null | sed 's|^\./||' | grep -v '^crates/color/' | sort -t: -k1,1 -k2,2n || true)
 
 echo "== Shader copies (pinned to mikui-color by crates/graphics/src/render/colour_transfer_pin.rs"
-echo "   and crates/vector2d-wgpu/tests/colour_transfer_pin.rs) =="
+echo "   and crates/wgpu/tests/colour_transfer_pin.rs) =="
 printf '%s\n' "$hits" | grep -E '^crates/[^:]*\.wgsl:' | cut -c1-150 || true
 echo
 echo "== Others =="

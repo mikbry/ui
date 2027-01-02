@@ -13,7 +13,7 @@
 //! backdrop is not known where coverage is computed, so it is assumed from
 //! the text colour: light text sits on a dark page and dark text on a light
 //! one. The constants
-//! below are mirrored by `slug.wgsl` in `mikui-vector2d-wgpu`, and a test
+//! below are mirrored by `slug.wgsl` in `mikui-wgpu`, and a test
 //! there compares the two.
 
 use crate::{linear_to_srgb, srgb_to_linear};

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 #[cfg(feature = "slug")]
 use mikui_vector::{SlugBlobCache, SlugConfig};
 #[cfg(feature = "slug")]
-use mikui_vector2d_wgpu::{SlugAdapter, SlugGeometry};
+use mikui_wgpu::{SlugAdapter, SlugGeometry};
 
 use super::backdrop::BackdropPipelines;
 use super::device_loss::DeviceState;

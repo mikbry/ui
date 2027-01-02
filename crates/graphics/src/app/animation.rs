@@ -798,7 +798,7 @@ mod tests {
     #[test]
     fn spinner_glyph_is_painted_in_its_box_and_turns_about_the_middle() {
         use crate::types::ActiveTransform;
-        use mikui_vector2d_wgpu::PathCommand;
+        use mikui_wgpu::PathCommand;
 
         let spinner = Spinner::new()
             .class("w-6 h-6 text-muted-foreground")

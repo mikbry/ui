@@ -4,7 +4,7 @@
 //! rounded, blurred panel over it.
 //!
 //! [`BackdropBlur`] is deliberately standalone, parallel to
-//! `mikui_vector2d_wgpu::SlugAdapter`: it owns only its own pipelines, bind
+//! `mikui_wgpu::SlugAdapter`: it owns only its own pipelines, bind
 //! group layout, sampler, and scratch texture, built against a borrowed
 //! `device` and the target's own color format. That is what lets it be
 //! driven directly against #106's surfaceless `super::offscreen::OffscreenRenderer`
