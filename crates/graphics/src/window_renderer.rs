@@ -61,3 +61,21 @@ pub trait WindowRenderer {
 pub trait OwnedWindowRenderer: WindowRenderer + Any + fmt::Debug {}
 
 impl<R: WindowRenderer + Any + fmt::Debug> OwnedWindowRenderer for R {}
+
+/// What makes the renderers of an app's windows and outlives each of them, so
+/// a later window uses what an earlier one built.
+#[cfg_attr(not(native_shell), allow(dead_code))]
+pub(crate) trait WindowRenderers: Any + fmt::Debug {
+    /// The renderer of `window`. `transparent` asks for a surface that lets
+    /// what is behind the window show.
+    ///
+    /// # Errors
+    ///
+    /// No renderer can be made for the window.
+    #[cfg(winit_shell)]
+    fn renderer_of(
+        &self,
+        window: std::sync::Arc<winit::window::Window>,
+        transparent: bool,
+    ) -> Result<Box<dyn OwnedWindowRenderer>, MikuiError>;
+}

@@ -198,3 +198,21 @@ mod capture {
 }
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use capture::{capture_scene_rgba, capture_scene_rgba_with_slug_weights};
+
+#[cfg(not(target_arch = "wasm32"))]
+impl crate::window_renderer::WindowRenderers for crate::render::ApplicationRenderer {
+    #[cfg(winit_shell)]
+    fn renderer_of(
+        &self,
+        window: std::sync::Arc<winit::window::Window>,
+        transparent: bool,
+    ) -> Result<Box<dyn crate::window_renderer::OwnedWindowRenderer>, mikui_core::error::MikuiError>
+    {
+        // pollster: deliberate sync init. Adapter and device are resolved
+        // once as a window is made, not for each frame, so blocking here is
+        // cheaper than an async runtime through the event loop (ADR 0004).
+        let renderer =
+            pollster::block_on(crate::render::Renderer::new_in(self, window, transparent))?;
+        Ok(Box::new(renderer))
+    }
+}

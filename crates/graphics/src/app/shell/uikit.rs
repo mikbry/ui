@@ -215,7 +215,7 @@ mod system {
             let renderer = match &mut self.0 {
                 Some(renderer) => renderer,
                 none => none.insert(UIKitRenderer::for_uikit_in(
-                    &app.application_renderer,
+                    app.application_renderer(),
                     window,
                     [width, height],
                     crate::render_defaults::default_page_colour(),

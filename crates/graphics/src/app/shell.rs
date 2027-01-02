@@ -120,11 +120,11 @@ mod debug {
     use super::WgpuApp;
 
     pub(super) fn lose_device(app: &WgpuApp) {
-        app.application_renderer.__debug_lose_device();
+        app.application_renderer().__debug_lose_device();
     }
 
     pub(super) fn refuse_devices(app: &WgpuApp, refuse: bool) {
-        app.application_renderer.__debug_refuse_devices(refuse);
+        app.application_renderer().__debug_refuse_devices(refuse);
     }
 
     pub(super) fn device_lost(app: &WgpuApp) -> bool {

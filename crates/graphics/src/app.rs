@@ -75,7 +75,7 @@ use crate::walker::{
     WalkOptions, WalkPaint, WalkSnapshot,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use crate::window_renderer::OwnedWindowRenderer;
+use crate::window_renderer::{OwnedWindowRenderer, WindowRenderers};
 #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
 use crate::{
     bidi_text::GuardedBidiText,
@@ -490,7 +490,7 @@ pub struct WgpuApp {
     surface_zero_sized: bool,
     /// Outlives every window in `state`, so a later one reuses its caches.
     #[cfg(not(target_arch = "wasm32"))]
-    application_renderer: crate::render::ApplicationRenderer,
+    window_renderers: Box<dyn WindowRenderers>,
     #[cfg(not(target_arch = "wasm32"))]
     state: Option<WgpuAppState>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1250,7 +1250,7 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             surface_zero_sized: false,
             #[cfg(not(target_arch = "wasm32"))]
-            application_renderer: Default::default(),
+            window_renderers: Box::new(crate::render::ApplicationRenderer::default()),
             #[cfg(not(target_arch = "wasm32"))]
             state: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1963,7 +1963,10 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     #[doc(hidden)]
     pub fn application_renderer(&self) -> &crate::render::ApplicationRenderer {
-        &self.application_renderer
+        let renderers: &dyn std::any::Any = &*self.window_renderers;
+        renderers
+            .downcast_ref()
+            .expect("an app of this crate makes its renderers with this crate's renderer")
     }
 
     /// Override the window title used on the next `resumed` event.
@@ -9794,46 +9797,24 @@ impl WgpuApp {
                 .resolve_dark(window.theme().map(|theme| theme == Theme::Dark));
             self.apply_theme_preset(dark);
         }
-        // pollster: deliberate sync init — wgpu adapter/device resolution is a
-        // one-shot at window creation, not a per-frame cost, so blocking the
-        // resumed-event handler here is cheaper than threading an async runtime
-        // through the winit `ApplicationHandler` (ADR 0004).
-        match pollster::block_on(Renderer::new_in(
-            &self.application_renderer,
-            window.clone(),
-            self.wants_transparent_surface(),
-        )) {
-            Ok(renderer) => {
-                // #311: thread the declarative bridge's selected Slug font
-                // (if any — `None` keeps the bitmap lane, the pre-#311
-                // default) into the freshly constructed renderer. This is
-                // the runtime half #324 left undone: that PR flipped the
-                // `slug` Cargo *feature* default through the bridge, but no
-                // code anywhere actually called `set_slug_font`, so
-                // component text stayed on the bitmap lane regardless.
-                // Mirrors `host-embed-wgpu`'s hand-wired
-                // `EmbeddedRenderer::set_slug_font` call in its own
-                // `resumed` (#259), but through the bridge instead of a
-                // host bypassing it.
+        match self
+            .window_renderers
+            .renderer_of(window.clone(), self.wants_transparent_surface())
+        {
+            Ok(mut renderer) => {
+                // The fonts the bridge chose for vector text, if any: `None`
+                // keeps the bitmap text (#311, #434). Once, as the renderer
+                // is made.
                 #[cfg(feature = "slug")]
-                let renderer = {
-                    let mut renderer = renderer;
-                    renderer.set_slug_font(self.slug_font_id);
-                    // #434: thread the bold/medium counterparts (if any)
-                    // alongside the regular face above — same one-shot,
-                    // `resumed`-construction-time timing.
-                    renderer.set_slug_font_bold(self.slug_font_id_bold);
-                    renderer.set_slug_font_medium(self.slug_font_id_medium);
-                    renderer
-                };
-                // #549 review: sync the freshly constructed renderer's clear
-                // color to this app's *own* theme right away — `Renderer::
-                // new`'s own un-overridden default is the library default
-                // theme's surface (#549 follow-up review), which won't
-                // match `self.theme` for any app that sets a non-default
-                // theme before its first window — see `Renderer::
-                // clear_color`'s own doc comment.
-                let mut renderer = renderer;
+                renderer.set_vector_fonts(
+                    self.slug_font_id,
+                    self.slug_font_id_bold,
+                    self.slug_font_id_medium,
+                );
+                // The clear colour of this app's own theme right away: the
+                // renderer starts on the library's default page colour,
+                // which is not the theme of an app that set one before its
+                // first window (#549).
                 renderer.set_clear_color(self.clear_color_for_theme(renderer.is_transparent()));
                 #[cfg(target_os = "linux")]
                 {
@@ -9845,7 +9826,7 @@ impl WgpuApp {
                 self.state = Some(WgpuAppState {
                     _vibrancy_handle: vibrancy_handle,
                     window,
-                    renderer: Box::new(renderer),
+                    renderer,
                 });
                 if self.core.is_some() {
                     // Re-derive the viewport from the window's real

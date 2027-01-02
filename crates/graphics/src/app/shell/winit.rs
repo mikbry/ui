@@ -291,7 +291,7 @@ impl DebugWindow<'_> {
 
     /// The window's device, while it has one.
     pub fn device(&self) -> Option<wgpu::Device> {
-        self.app.application_renderer.device()
+        self.app.application_renderer().device()
     }
 
     /// Deliver `input` once the loop has finished the event at hand.
@@ -347,7 +347,7 @@ fn run_shell(
         host.app = host.app.on_graphics_lost(handler);
     }
     if let Some(backends) = BACKENDS.take() {
-        host.app.application_renderer.instance(|| {
+        host.app.application_renderer().instance(|| {
             let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
             descriptor.backends = backends;
             wgpu::Instance::new(descriptor)
