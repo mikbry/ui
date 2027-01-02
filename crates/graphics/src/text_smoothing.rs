@@ -46,7 +46,7 @@ mod tests {
         HintingMode, LayoutRun, LayoutSpec, OutlineKey, SfntFace, TextError, TextSystem,
     };
     use mikui_vector::{SlugBlobCache, SlugConfig};
-    use mikui_vector2d_wgpu::PlacedSlugGlyph;
+    use mikui_wgpu::PlacedSlugGlyph;
 
     use super::*;
     use crate::slug_text::{expand_slug_text, expand_slug_text_in};

@@ -9,7 +9,7 @@ use mikui_core::components::Mikui;
 use mikui_runtime::{AppTree, NodeId, TextVariant};
 use mikui_text::{CompositeTextSystem, FontId, HintingMode};
 use mikui_vector::{SlugBlobCache, SlugConfig};
-use mikui_vector2d_wgpu::PlacedSlugGlyph;
+use mikui_wgpu::PlacedSlugGlyph;
 
 use super::{
     walk_app_tree, walk_app_tree_cached, walk_app_tree_windowed_with_presentation, WalkCache,
