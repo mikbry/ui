@@ -171,12 +171,13 @@ async function run(mode, expected, maxMs, { launches = 1, deadline = 0 } = {}) {
 // One script against real Chrome, whose first launch never opens its port when
 // `firstHangs` is set.
 async function runScript(name, source, { firstHangs = true, env = {} } = {}) {
-  const dir = join(root, name);
-  await mkdir(dir);
+  // Chrome puts a socket in here, and Linux takes 107 bytes for its whole path:
+  // a folder named after the script can be too long.
+  const dir = await mkdtemp(join(root, 's'));
   const child = spawn(process.execPath, ['--input-type=module', '-e', source], {
     env: { ...process.env, CHROME_BIN: recording, STAND_IN: fake, REAL_CHROME: realChrome,
       FIRST_HANGS: firstHangs ? '1' : '', CHROME_EXTRA_ARGS: '', PARITY_PORT: '', TMPDIR: dir,
-      LAUNCH_MARKER: markerOf(name), ...env },
+      LAUNCH_MARKER: join(dir, 'launch.json'), ...env },
     stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   child.stdout.on('data', chunk => { output += chunk; });
