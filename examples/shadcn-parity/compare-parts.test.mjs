@@ -273,6 +273,13 @@ test('every browser of a run is told when its time budget ended', () => {
   assert.match(source, /session = await openBrowser\(.*expired: context\.expired/);
 });
 
+test('the clock of a canvas stands before the first picture of a panel is taken', () => {
+  const source = readFileSync(new URL('./compare-viewer.mjs', import.meta.url), 'utf8');
+  const own = source.slice(source.indexOf('async function panelFramesOf('), source.indexOf('function panelRead('));
+  const held = own.indexOf('window.__clock.hold()'), first = own.indexOf('pane.capture(');
+  assert.ok(held > 0 && held < first, 'a canvas that never rests is ever further behind');
+});
+
 test('only the canvas panes that are slow to paint have a longer deadline', () => {
   for (const component of ['carousel', 'message-scroller', 'skeleton', 'spinner']) {
     assert.equal(callDeadline(component, 'webgpu', 60000), 180000, component);

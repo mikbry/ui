@@ -928,8 +928,14 @@ async function panelFramesOf(pane, control, by, after = null) {
   await park(page);
   await pane.settle();
   await page.evaluate(PANEL_MARK);
-  const rest = canvas ? await pane.capture(wholeOf(pane), true) : null;
   const wait = () => (canvas ? pane.settle() : page.evaluate(FRAMES));
+  // The clock stands before the first picture too: behind a canvas that never rests, as one with a
+  // Skeleton, a software adapter would have ever more frames to draw first.
+  if (canvas) {
+    await page.evaluate('window.__clock.hold()');
+    await wait();
+  }
+  const rest = canvas ? await pane.capture(wholeOf(pane), true) : null;
   const { window, beside, near, snap, shows } = panelWatch(pane, control, own, rest);
   const shot = async state => (canvas ? { ...state, image: await pane.capture(wholeOf(pane), true) } : state);
   const press = async () => {
@@ -938,7 +944,6 @@ async function panelFramesOf(pane, control, by, after = null) {
     await mouse(page, 'mouseReleased', x, y, { button, buttons: 0, clickCount: 1 });
   };
   try {
-    if (canvas) await page.evaluate('window.__clock.hold()');
     await page.send('Animation.setPlaybackRate', { playbackRate: 0 });
     await mouse(page, 'mouseMoved', x, y);
     if (by === 'press' || by === 'right') await press();
