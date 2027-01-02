@@ -425,16 +425,15 @@ test('it never throws', async () => {
 });
 
 test('the comparison and its table are one unit', async () => {
-  for (const [name, other] of [
-    ['shadcn-parity-compare (2)', 'shadcn-parity-compare-table'],
-    ['shadcn-parity-compare-table', 'shadcn-parity-compare'],
+  for (const [entry, failed, other] of [
+    ['shadcn-parity-compare (2)', 'shadcn-parity-compare', 'shadcn-parity-compare-table'],
+    ['shadcn-parity-compare-table', 'shadcn-parity-compare-table', 'shadcn-parity-compare'],
   ]) {
-    await runs(world({ jobs: { 2: withEntries(name, job(name, 'failure')) } }), {
-      'shadcn-parity-compare': /is "failure"|goes with shadcn-parity-compare-table/,
-      'shadcn-parity-compare-table': /is "failure"|goes with shadcn-parity-compare, which runs/,
+    await runs(world({ jobs: { 2: withEntries(entry, job(entry, 'failure')) } }), {
+      [failed]: /is "failure"/,
+      [other]: new RegExp(`goes with ${failed}, which runs`),
       ...needsBuild,
     });
-    assert.ok(TESTED_JOBS.includes(other));
   }
 });
 
