@@ -99,6 +99,7 @@ import { tabsExamples } from "./tabs-examples"
 import tabsRows from "../viewer-tabs-rows.json"
 import { ButtonSpecimens } from "./button-specimens"
 import { BadgeSpecimens } from "./badge-specimens"
+import { SpinnerSpecimens } from "./spinner-specimens"
 import switchRows from "../viewer-switch-rows.json"
 import { sliderExamples } from "./slider-examples"
 import sliderRows from "../viewer-slider-rows.json"
@@ -111,6 +112,7 @@ import { sheetExamples } from "./sheet-examples"
 import sheetRows from "../viewer-sheet-rows.json"
 import { separatorExamples } from "./separator-examples"
 import separatorRows from "../viewer-separator-rows.json"
+import { SeparatorSpecimens } from "./separator-specimens"
 import { selectExamples } from "./select-examples"
 import selectRows from "../viewer-select-rows.json"
 import { SelectPlaced, SelectSpecimens } from "./select-specimens"
@@ -370,6 +372,7 @@ const previews: ReadonlyMap<string, ReactNode> = new Map([
   // Measured by ../measured, and listed nowhere.
   ["button-specimens", <ButtonSpecimens />],
   ["badge-specimens", <BadgeSpecimens />],
+  ["spinner-specimens", <SpinnerSpecimens />],
   ["switch-specimens", <SwitchSpecimens />],
   ["card-specimens", <CardSpecimens />],
   ["card-placed", <CardPlaced />],
@@ -377,6 +380,7 @@ const previews: ReadonlyMap<string, ReactNode> = new Map([
   ["select-placed", <SelectPlaced />],
   ["slider-specimens", <SliderSpecimens />],
   ["slider-placed", <SliderPlaced />],
+  ["separator-specimens", <SeparatorSpecimens />],
   ["tabs-specimens", <TabsSpecimens />],
   ["tabs-placed", <TabsPlaced />],
 ])

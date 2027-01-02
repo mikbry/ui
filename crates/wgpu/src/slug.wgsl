@@ -368,14 +368,14 @@ fn stop_color(in_indices: bool, index: u32) -> vec4<f32> {
     return vec4<f32>(paint_row(in_indices, index + 1u), paint_word(in_indices, index + 4u));
 }
 
-// Mirrors mikui_color::srgb_to_linear (crates/color/src/srgb.rs); pinned by `wgsl_transfer_copies_match_mikui_color` (crates/vector2d-wgpu/tests/colour_transfer_pin.rs) and `wgsl_transfer_copies_agree_with_mikui_color_on_the_gpu` (crates/graphics/src/render/colour_transfer_pin.rs).
+// Mirrors mikui_color::srgb_to_linear (crates/color/src/srgb.rs); pinned by `wgsl_transfer_copies_match_mikui_color` (crates/wgpu/tests/colour_transfer_pin.rs) and `wgsl_transfer_copies_agree_with_mikui_color_on_the_gpu` (crates/graphics/src/render/colour_transfer_pin.rs).
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
 }
 
 // Text coverage on a linear-light blend. Mirrors
 // mikui_color::text_coverage_for_linear_blend (crates/color/src/text_coverage.rs);
-// pinned by `wgsl_text_coverage_matches_mikui_color` (crates/vector2d-wgpu/tests/text_coverage_pin.rs).
+// pinned by `wgsl_text_coverage_matches_mikui_color` (crates/wgpu/tests/text_coverage_pin.rs).
 const TEXT_COVERAGE_FLAG: u32 = 2u;
 const TEXT_COVERAGE_LIGHT_BACKDROP: f32 = 1.0;
 const TEXT_COVERAGE_DARK_BACKDROP: f32 = 0.09;
@@ -496,7 +496,7 @@ fn fs_slug_text(in: VsOut) -> @location(0) vec4<f32> {
 
 // linear -> sRGB OETF, matching `mikui-graphics`'s `ui_triangles.wgsl` function of
 // the same name and `present.wgsl`'s `linear_to_srgb`.
-// Mirrors mikui_color::linear_to_srgb (crates/color/src/srgb.rs); pinned by `wgsl_transfer_copies_match_mikui_color` (crates/vector2d-wgpu/tests/colour_transfer_pin.rs) and `wgsl_transfer_copies_agree_with_mikui_color_on_the_gpu` (crates/graphics/src/render/colour_transfer_pin.rs).
+// Mirrors mikui_color::linear_to_srgb (crates/color/src/srgb.rs); pinned by `wgsl_transfer_copies_match_mikui_color` (crates/wgpu/tests/colour_transfer_pin.rs) and `wgsl_transfer_copies_agree_with_mikui_color_on_the_gpu` (crates/graphics/src/render/colour_transfer_pin.rs).
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     let cutoff = c <= vec3<f32>(0.0031308);
     let lo = c * 12.92;

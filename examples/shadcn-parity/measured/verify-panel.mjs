@@ -48,8 +48,8 @@ function caught(selector, leaving, expected) {
     const found = [...document.querySelectorAll(selector)].flatMap(element => element.getAnimations())
       .filter(a => !(a instanceof CSSTransition));
     const timing = found.map(a => {
-      const { duration, iterations, delay } = a.effect.getTiming();
-      return { duration, delay, iterations, frames: a.effect.getKeyframes().map(k => [k.computedOffset, k.easing]) };
+      const { duration, iterations, delay, direction } = a.effect.getTiming();
+      return { duration, delay, iterations, direction, frames: a.effect.getKeyframes().map(k => [k.computedOffset, k.easing]) };
     });
     const values = found.flatMap((a, i) => {
       const { duration } = a.effect.getTiming();

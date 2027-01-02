@@ -1,8 +1,18 @@
 //! The five Separator examples: the public `Separator` between plain text
 //! blocks. Both hosts share this scene.
-use mikui_core::components::{Separator, SeparatorOrientation, Text, View};
+use mikui_core::components::{Separator, Text, View};
 
 use super::{viewer_rows::Rows, viewer_rtl::localized};
+
+mod demo;
+mod list;
+mod menu;
+mod vertical;
+
+use demo::demo;
+use list::list;
+use menu::menu;
+use vertical::vertical;
 
 fn muted(text: &str) -> Text {
     Text::new(text).class("text-muted-foreground")
@@ -19,74 +29,6 @@ fn introduction(title: &str, subtitle: &str, description: &str) -> View {
         )
         .child(Separator::new())
         .child(Text::new(description))
-}
-
-fn demo() -> View {
-    introduction(
-        "shadcn/ui",
-        "The Foundation for your Design System",
-        "A set of beautifully designed components that you can customize, extend, and build on.",
-    )
-}
-
-fn upright() -> Separator {
-    Separator::new().orientation(SeparatorOrientation::Vertical)
-}
-
-fn vertical() -> View {
-    View::new()
-        .class("flex h-5 items-center gap-4 text-sm")
-        .child(Text::new("Blog"))
-        .child(upright())
-        .child(Text::new("Docs"))
-        .child(upright())
-        .child(Text::new("Source"))
-}
-
-fn entry(class: &str, title: &str, hint: &str) -> View {
-    View::new()
-        .class(class)
-        .child(Text::new(title).class("font-medium"))
-        .child(muted(hint).class("text-xs text-muted-foreground"))
-}
-
-fn menu() -> View {
-    View::new()
-        .class("flex items-center gap-2 text-sm md:gap-4")
-        .child(entry(
-            "flex flex-col gap-1",
-            "Settings",
-            "Manage preferences",
-        ))
-        .child(upright())
-        .child(entry(
-            "flex flex-col gap-1",
-            "Account",
-            "Profile & security",
-        ))
-        .child(upright().class("hidden md:block"))
-        .child(entry(
-            "hidden flex-col gap-1 md:flex",
-            "Help",
-            "Support & docs",
-        ))
-}
-
-fn pair(term: &str, value: &str) -> View {
-    View::new()
-        .class("flex items-center justify-between")
-        .child(Text::new(term))
-        .child(muted(value))
-}
-
-fn list() -> View {
-    View::new()
-        .class("flex w-full max-w-96 flex-col gap-2 text-sm")
-        .child(pair("Item 1", "Value 1"))
-        .child(Separator::new())
-        .child(pair("Item 2", "Value 2"))
-        .child(Separator::new())
-        .child(pair("Item 3", "Value 3"))
 }
 
 fn rtl() -> View {

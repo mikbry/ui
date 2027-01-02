@@ -10,7 +10,7 @@
 //! can push into a [`Scene`](crate::Scene) as a
 //! [`Primitive::SlugGlyph`]. The font-unit→pixel
 //! scale and the y-up→y-down flip are applied downstream by
-//! `mikui-vector2d-wgpu`'s packing — this function only computes the pen origin
+//! `mikui-wgpu`'s packing — this function only computes the pen origin
 //! and the per-unit scale.
 //!
 //! [`expand_slug_text`] is #171 Part B.2's component call site: it is the
@@ -37,7 +37,7 @@ use mikui_vector::{
     extract_slug_glyph, glyph_outline_to_path, SlugBlobCache, SlugEncodeError, SlugGlyph,
     SlugGlyphKey,
 };
-use mikui_vector2d_wgpu::PlacedSlugGlyph;
+use mikui_wgpu::PlacedSlugGlyph;
 
 use crate::tessellation::map_align;
 use crate::text_smoothing::{self, Weighing};
@@ -140,7 +140,7 @@ const PICTURE_SIZES: [u32; 10] = [24, 32, 40, 64, 96, 128, 160, 256, 512, 1024];
 /// — #157 Phase 3's small-text baseline snap, and (#261 review follow-up)
 /// any hinted run's own unconditional baseline snap via `snap_baseline` —
 /// see that field's own doc — are both applied downstream in
-/// `mikui-vector2d-wgpu`'s `pack`, where the frame's fresh `device_pixel_ratio`
+/// `mikui-wgpu`'s `pack`, where the frame's fresh `device_pixel_ratio`
 /// is available every render (Codex round 1 of the Phase 3 PR review
 /// correctly rejected an earlier revision that baked a caller-supplied DPR in
 /// here, at scene-construction time, before the real per-frame DPR is known
@@ -1247,7 +1247,7 @@ mod tests {
     #[test]
     fn cap_height_px_reflects_the_run_font_size() {
         // #157 Phase 3: `place_slug_run` no longer snaps the baseline itself
-        // (that moved to `mikui-vector2d-wgpu::pack`, where the frame's fresh
+        // (that moved to `mikui-wgpu::pack`, where the frame's fresh
         // `device_pixel_ratio` is available) — it only tags each placed
         // glyph with the cap-height proxy the adapter gates on.
         let (sys, run) = registered_run(12.0);
@@ -1561,7 +1561,7 @@ mod tests {
     /// `device_pixel_ratio` parameter must reach the hint key (so the same
     /// logical size grid-fits differently at a different DPR, producing a
     /// distinct cached blob) while leaving `PlacedSlugGlyph::scale_px_per_unit`
-    /// — the render-time placement scale `mikui-vector2d-wgpu::pack` uses —
+    /// — the render-time placement scale `mikui-wgpu::pack` uses —
     /// untouched. Catches the exact silent-no-op failure mode where DPR
     /// changes the cache key but the hinting pass itself still reads a
     /// logical scale.

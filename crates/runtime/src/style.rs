@@ -38,6 +38,8 @@
 //! `w-full` and `w-a/b` set [`ResolvedStyle::width_fraction`], not
 //! `width`, which stays a length: the layout engine resolves the share once,
 //! against the parent's inner width. The last width utility wins.
+//! `size-N` sets width and height; a `w-*` or `h-*` utility wins over it for
+//! its own side, whatever the order. Whole units only.
 //! `aspect-video` makes the height follow the width of a `View` or a
 //! `Skeleton`; the tree drops and counts it on any other node.
 //!
@@ -128,8 +130,9 @@
 //! the general twin of `WgpuTheme::input_for_viewport`'s width-conditional
 //! resolution, generalized from Input to any node.
 //!
-//! Breakpoints can override visibility, flex direction and numeric container
-//! width. Each property is optional so a later tier can keep an earlier value.
+//! Breakpoints can override visibility, flex direction, numeric container
+//! width and `gap-*`. Each property is optional so a later tier can keep an
+//! earlier value.
 //! Layout resolves these properties using the same viewport for intrinsic
 //! measurement and final placement. Graphics uses it for visibility too.
 //!
@@ -221,11 +224,24 @@ impl StyleClass {
     pub fn parse(&self) -> Result<ResolvedStyle, ClassParseError> {
         let mut resolved = ResolvedStyle::default();
         let mut margin_y = None;
+        let mut size = None;
+        let mut width_max = false;
         for token in self.raw.split_whitespace() {
-            match scale_suffix(token, "my-") {
-                Some(n) => margin_y = Some(n),
-                None => apply_token(token, &mut resolved),
+            if let Some(n) = scale_suffix(token, "my-") {
+                margin_y = Some(n);
+            } else if let Some(n) = scale_suffix(token, "size-") {
+                size = Some(n);
+            } else {
+                width_max |= token == "w-max";
+                apply_token(token, &mut resolved);
             }
+        }
+        // `size-*` sets what no width or height utility does, in either order.
+        if resolved.width_fraction.is_none() && !width_max {
+            resolved.width = resolved.width.or(size);
+        }
+        if !resolved.height_auto {
+            resolved.height = resolved.height.or(size);
         }
         // As in Tailwind's stylesheet, `mt-*` and `mb-*` win over `my-*` in
         // either order.
@@ -286,6 +302,12 @@ pub struct ResponsiveOverride {
     /// `sm:flex-row` (`Some(false)`) or `sm:flex-col` (`Some(true)`) — main-
     /// axis direction override, read by `mikui_layout::flex::direction`.
     pub flex_column: Option<bool>,
+    /// `sm:gap-*`, in the same units as the base gap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap: Option<u32>,
+    /// The half step of `gap`; read only when `gap` is set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gap_half: bool,
 }
 
 impl ResponsiveOverride {
@@ -304,6 +326,10 @@ impl ResponsiveOverride {
         }
         if let Some(flex_column) = self.flex_column {
             out.flex_column = flex_column;
+        }
+        if let Some(gap) = self.gap {
+            out.gap = Some(gap);
+            out.gap_half = self.gap_half;
         }
     }
 }
@@ -916,32 +942,31 @@ fn apply_responsive_variant(
         slot.get_or_insert_with(ResponsiveOverride::default).width = Some(width);
         return;
     }
+    if let Some((gap, half)) = gap_scale(rest) {
+        let override_ = slot.get_or_insert_with(ResponsiveOverride::default);
+        override_.gap = Some(gap);
+        override_.gap_half = half;
+        return;
+    }
     let delta = match rest {
         "hidden" => ResponsiveOverride {
-            flex: None,
-            width: None,
             hidden: Some(true),
-            flex_column: None,
+            ..Default::default()
         },
         // A visible display utility cancels a base hidden class. Flex
         // also enables row layout when no base display was specified.
         "block" | "flex" => ResponsiveOverride {
             flex: (rest == "flex").then_some(true),
-            width: None,
             hidden: Some(false),
-            flex_column: None,
+            ..Default::default()
         },
         "flex-row" => ResponsiveOverride {
-            flex: None,
-            width: None,
-            hidden: None,
             flex_column: Some(false),
+            ..Default::default()
         },
         "flex-col" => ResponsiveOverride {
-            flex: None,
-            width: None,
-            hidden: None,
             flex_column: Some(true),
+            ..Default::default()
         },
         _ => {
             *unknown_count += 1;
@@ -988,10 +1013,9 @@ fn try_apply_scale(token: &str, out: &mut ResolvedStyle) -> bool {
         };
     }
 
-    let gap = token.strip_suffix(".5");
-    if let Some(n) = scale_suffix(gap.unwrap_or(token), "gap-") {
-        out.gap = Some(n);
-        out.gap_half = gap.is_some();
+    if let Some((gap, half)) = gap_scale(token) {
+        out.gap = Some(gap);
+        out.gap_half = half;
         return true;
     }
     if let Some(n) = scale_suffix(token, "space-x-") {
@@ -1059,6 +1083,13 @@ fn try_apply_scale(token: &str, out: &mut ResolvedStyle) -> bool {
     }
 
     false
+}
+
+/// `gap-N` or `gap-N.5`: the whole steps, and whether a half follows.
+fn gap_scale(token: &str) -> Option<(u32, bool)> {
+    let whole = token.strip_suffix(".5");
+    let steps = scale_suffix(whole.unwrap_or(token), "gap-")?;
+    Some((steps, whole.is_some()))
 }
 
 fn set_width_fraction(out: &mut ResolvedStyle, sixtieths: u8) {
@@ -1450,6 +1481,7 @@ mod tests {
                 width: None,
                 hidden: Some(false),
                 flex_column: None,
+                ..Default::default()
             })
         );
         assert_eq!(r.md, None);
@@ -1490,6 +1522,7 @@ mod tests {
                 width: None,
                 hidden: None,
                 flex_column: Some(false),
+                ..Default::default()
             })
         );
 
@@ -1534,6 +1567,42 @@ mod tests {
         assert_eq!(r.sm, None);
         assert_eq!(r.md, None);
         assert_eq!(r.unknown_count, 2);
+    }
+
+    #[test]
+    fn responsive_gap_overrides_the_base_gap_and_its_half_step() {
+        let gap = |class: &str, width: f32| {
+            let style = parsed(class);
+            assert_eq!(style.unknown_count, 0, "{class}");
+            let style = style.at_viewport(width);
+            (style.gap, style.gap_half)
+        };
+        for (tier, from) in [("sm", BREAKPOINT_SM_PX), ("md", BREAKPOINT_MD_PX)] {
+            let clears = format!("gap-2.5 {tier}:gap-4");
+            assert_eq!(gap(&clears, from - 0.01), (Some(2), true));
+            assert_eq!(gap(&clears, from), (Some(4), false));
+            let sets = format!("gap-2 {tier}:gap-2.5");
+            assert_eq!(gap(&sets, from - 0.01), (Some(2), false));
+            assert_eq!(gap(&sets, from), (Some(2), true));
+        }
+        let both = "md:gap-4 sm:gap-2.5 gap-1";
+        assert_eq!(gap(both, BREAKPOINT_SM_PX), (Some(2), true));
+        assert_eq!(gap(both, BREAKPOINT_MD_PX), (Some(4), false));
+        assert_eq!(
+            gap("sm:gap-3 md:hidden", BREAKPOINT_MD_PX),
+            (Some(3), false)
+        );
+        assert_eq!(
+            gap("md:gap-2.5 md:gap-4", BREAKPOINT_MD_PX),
+            (Some(4), false)
+        );
+    }
+
+    #[test]
+    fn responsive_gap_with_an_unknown_suffix_is_dropped() {
+        let style = parsed("md:gap-px sm:gap-x-2 md:gap-1.25");
+        assert_eq!((style.sm.as_ref(), style.md.as_ref()), (None, None));
+        assert_eq!(style.unknown_count, 3);
     }
 
     #[test]
@@ -1594,6 +1663,40 @@ mod tests {
         assert_eq!(parsed("max-w-xs max-w-20").max_width, Some(20));
         let both = parsed("max-w-4xl max-w-xs");
         assert!(both.max_w_4xl && both.max_width == Some(80));
+    }
+
+    #[test]
+    fn size_sets_both_sides_and_yields_to_width_and_height() {
+        let sides = |class: &str| {
+            let style = StyleClass::from_str(class).parse().unwrap();
+            (style.width, style.width_fraction, style.height)
+        };
+        // The units are the scale's, as for `w-` and `h-`.
+        assert_eq!(sides("size-8"), (Some(8), None, Some(8)));
+        assert_eq!(sides("size-4 size-8"), (Some(8), None, Some(8)));
+        for class in ["size-8 w-4", "w-4 size-8"] {
+            assert_eq!(sides(class), (Some(4), None, Some(8)), "{class}");
+        }
+        for class in ["size-8 h-4", "h-4 size-8"] {
+            assert_eq!(sides(class), (Some(8), None, Some(4)), "{class}");
+        }
+        for class in ["w-full size-8", "size-8 w-full"] {
+            assert_eq!(sides(class), (None, Some(60), Some(8)), "{class}");
+        }
+        for class in ["w-1/2 size-8", "size-8 w-1/2"] {
+            assert_eq!(sides(class), (None, Some(30), Some(8)), "{class}");
+        }
+        for class in ["h-auto size-8", "size-8 h-auto"] {
+            assert_eq!(sides(class), (Some(8), None, None), "{class}");
+        }
+        for class in ["w-max size-8", "size-8 w-max"] {
+            assert_eq!(sides(class), (None, None, Some(8)), "{class}");
+        }
+        for class in ["size-3.5", "size-full", "size-"] {
+            let style = StyleClass::from_str(class).parse().unwrap();
+            assert_eq!((style.width, style.height), (None, None), "{class}");
+            assert_eq!(style.unknown_count, 1, "{class}");
+        }
     }
 
     #[test]

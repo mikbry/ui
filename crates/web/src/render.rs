@@ -1195,7 +1195,7 @@ fn render_node(
         NodeKind::Custom { type_name, .. }
             if type_name == mikui_core::components::Spinner::TYPE_NAME =>
         {
-            render_spinner(node, document)?
+            render_spinner(tree, node, document)?
         }
         // "breadcrumb" also needs `owner` (not just `id`/`node`): its
         // non-current items carry a *fixed* per-item `ActionId` in
@@ -3014,9 +3014,10 @@ fn render_badge(
             }
         }
         let icon = mikui_style::badge::badge().icon;
-        add_button_adornment(document, &el, &details, Start, icon)?;
+        let spinner = icon as f32;
+        add_button_adornment(document, &el, &details, Start, icon, spinner)?;
         el.append_child(&document.create_text_node(label))?;
-        add_button_adornment(document, &el, &details, End, icon)?;
+        add_button_adornment(document, &el, &details, End, icon, spinner)?;
         return Ok(el);
     }
 
@@ -3110,39 +3111,66 @@ fn render_alert(
     Ok(el)
 }
 
-// Animate only the arc, leaving the node's own transform and accessible
-// name stable. The common ARIA pass supplies role and label from the tree.
-fn render_spinner(node: &mikui_runtime::Node, document: &Document) -> Result<Element, JsValue> {
+// Animate only what is inside the svg, leaving the node's own transform and
+// accessible name stable. The common ARIA pass supplies role and label from
+// the tree.
+fn render_spinner(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    document: &Document,
+) -> Result<Element, JsValue> {
     spinner_element(
         document,
         node.class.raw(),
         mikui_core::components::Spinner::SIZE,
+        tree.presentation::<mikui_runtime::IconDocument>(node.id),
     )
 }
 
-fn spinner_element(document: &Document, class: &str, size: f32) -> Result<Element, JsValue> {
-    use mikui_core::components::Spinner;
+fn spinner_element(
+    document: &Document,
+    class: &str,
+    size: f32,
+    glyph: Option<&mikui_runtime::IconDocument>,
+) -> Result<Element, JsValue> {
     const SVG: &str = "http://www.w3.org/2000/svg";
     let icon = document.create_element_ns(Some(SVG), "svg")?;
     icon.set_attribute("class", format!("mikui-spinner {class}").trim_end())?;
     icon.set_attribute("focusable", "false")?;
-    icon.set_attribute("viewBox", "0 0 24 24")?;
     for dimension in ["width", "height"] {
         icon.set_attribute(dimension, &size.to_string())?;
     }
+    if let Some(glyph) = glyph.map(|glyph| glyph.document()) {
+        let view = glyph
+            .view_box
+            .map(|v| (v.min_x, v.min_y, v.width, v.height))
+            .or_else(|| Some((0.0, 0.0, glyph.width?, glyph.height?)));
+        let turning = document.create_element_ns(Some(SVG), "g")?;
+        icon::append_shapes(document, &turning, glyph)?;
+        // `transform-origin: center` is half the view box's size from the
+        // user space's zero, wherever the box starts. So it starts there.
+        if let Some((x, y, width, height)) = view {
+            icon.set_attribute("viewBox", &format!("0 0 {width} {height}"))?;
+            if (x, y) != (0.0, 0.0) {
+                let shapes = turning.children();
+                for shape in (0..shapes.length()).filter_map(|i| shapes.item(i)) {
+                    shape.set_attribute("transform", &format!("translate({} {})", -x, -y))?;
+                }
+            }
+        }
+        icon.append_child(&turning)?;
+        // The reference turns its whole svg. Here the svg stands still, so it
+        // must not cut the turning ink at its corners.
+        icon.set_attribute("overflow", "visible")?;
+        return Ok(icon);
+    }
+    icon.set_attribute("viewBox", "0 0 24 24")?;
     let arc = document.create_element_ns(Some(SVG), "path")?;
     arc.set_attribute("d", "M21 12a9 9 0 1 1-6.219-8.56")?;
     arc.set_attribute("fill", "none")?;
     arc.set_attribute("stroke", "currentColor")?;
     arc.set_attribute("stroke-width", "2")?;
     arc.set_attribute("stroke-linecap", "round")?;
-    arc.set_attribute(
-        "style",
-        &format!(
-            "animation-duration: {}ms",
-            Spinner::animation().duration.as_millis()
-        ),
-    )?;
     icon.append_child(&arc)?;
     Ok(icon)
 }
@@ -6478,6 +6506,7 @@ fn paint_button_content(
     }
     // Adornments select a sized recipe even without an explicit size.
     let icon_size = metrics.map_or(0, |metrics| metrics.icon);
+    let spinner = button_spinner(explicit_size, icon_size);
     if details.has_start() {
         add_button_adornment(
             document,
@@ -6485,6 +6514,7 @@ fn paint_button_content(
             details,
             mikui_runtime::ButtonIconPosition::Start,
             icon_size,
+            spinner,
         )?;
     }
     if !b.label.is_empty() {
@@ -6504,6 +6534,7 @@ fn paint_button_content(
             details,
             mikui_runtime::ButtonIconPosition::End,
             icon_size,
+            spinner,
         )?;
     }
     Ok(())
@@ -6531,6 +6562,7 @@ fn apply_inline_button_style(
         return Ok(());
     }
     for (name, value) in [
+        ("spinner-size", metrics.icon as f32),
         ("height", metrics.height as f32),
         ("font-size", metrics.font_size),
         ("gap", metrics.gap as f32),
@@ -6614,12 +6646,19 @@ fn apply_inline_button_style(
     Ok(())
 }
 
+/// The stylesheet sizes the Spinner of a measured size; these are its
+/// attributes. An unmeasured one keeps the icon's size.
+fn button_spinner(size: Option<&str>, icon: u32) -> f32 {
+    mikui_style::button::spinner_size(size).map_or(icon as f32, |(width, _)| width)
+}
+
 fn add_button_adornment(
     document: &Document,
     element: &Element,
     details: &mikui_runtime::ButtonDetails,
     position: mikui_runtime::ButtonIconPosition,
     size: u32,
+    spinner: f32,
 ) -> Result<(), JsValue> {
     use mikui_runtime::ButtonIconPosition::{End, Start};
     let (placement, glyph) = match position {
@@ -6627,7 +6666,7 @@ fn add_button_adornment(
         End => ("inline-end", &details.trailing_icon),
     };
     let adornment = if details.loading == Some(position) {
-        spinner_element(document, "", size as f32)?
+        spinner_element(document, "", spinner, None)?
     } else if let Some(glyph) = glyph {
         icon::build_svg(document, size, glyph.document())?
     } else {

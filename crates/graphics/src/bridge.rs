@@ -321,6 +321,8 @@ pub struct WgpuRendererRegistry {
     pub(crate) editor: std::cell::RefCell<crate::walker::EditorPaint>,
     /// Filled only between the two `debug_*_field_paint` calls.
     field_paint: std::cell::RefCell<Option<Vec<(NodeId, crate::walker::FieldPaint)>>>,
+    /// Filled only between the two `debug_*_turns` calls.
+    turns: std::cell::RefCell<Option<Vec<(crate::types::NodeTransform, crate::types::Rect)>>>,
     #[cfg(native_shell)]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     visible_viewport: Option<crate::types::Rect>,
@@ -430,10 +432,12 @@ impl WgpuRendererRegistry {
     pub fn set_animation_time(&mut self, seconds: Option<f32>) {
         self.animation_seconds = seconds.filter(|s| s.is_finite());
         #[cfg(target_arch = "wasm32")]
-        // One turn a second.
-        self.set_spinner_rotation(
-            self.animation_seconds.unwrap_or_default().fract() * std::f32::consts::TAU,
-        );
+        {
+            let elapsed =
+                std::time::Duration::try_from_secs_f32(self.animation_seconds.unwrap_or_default())
+                    .unwrap_or_default();
+            self.set_spinner_rotation(crate::components::spinner::rotation(elapsed));
+        }
     }
 
     /// Browser hosts drive animation from their own frame clock. Native
@@ -461,6 +465,7 @@ impl WgpuRendererRegistry {
             painted_tooltips: Default::default(),
             editor: Default::default(),
             field_paint: Default::default(),
+            turns: Default::default(),
             #[cfg(native_shell)]
             resizable: Default::default(),
             visible_viewport: None,
@@ -616,6 +621,29 @@ impl WgpuRendererRegistry {
         self.field_paint.borrow_mut().take().unwrap_or_default()
     }
 
+    /// Starts to record what is painted turning.
+    #[doc(hidden)]
+    pub fn debug_record_turns(&self) {
+        *self.turns.borrow_mut() = Some(Vec::new());
+    }
+
+    /// Each turning transform pushed, with the rect of what it turns, in paint
+    /// order; recording stops.
+    #[doc(hidden)]
+    pub fn debug_take_turns(&self) -> Vec<(crate::types::NodeTransform, crate::types::Rect)> {
+        self.turns.borrow_mut().take().unwrap_or_default()
+    }
+
+    pub(crate) fn note_turn(
+        &self,
+        transform: crate::types::NodeTransform,
+        turned: crate::types::Rect,
+    ) {
+        if let Some(list) = self.turns.borrow_mut().as_mut() {
+            list.push((transform, turned));
+        }
+    }
+
     pub(crate) fn records_field_paint(&self) -> bool {
         self.field_paint.borrow().is_some()
     }
@@ -728,6 +756,9 @@ pub mod builtins {
     use crate::walker::HitTestEntry;
     use crate::widgets::emit_focus_ring;
     use mikui_runtime::ButtonVariant;
+    use mikui_style::measured::shadcn_nova::separator::{
+        HORIZONTAL_FILL, HORIZONTAL_HEIGHT, VERTICAL_FILL, VERTICAL_WIDTH,
+    };
 
     /// Built-in `Badge` renderer. Props:
     ///
@@ -1889,9 +1920,9 @@ pub mod builtins {
     ///   walker's current `(content_x, cursor_y)`
     /// - `width`, `height` (number, optional) — the node's own size. The
     ///   layout gives the box: without a size of its own, a horizontal line is
-    ///   as wide as its parent and a vertical one as high as its row or
-    ///   definite column. Only a call without a resolved size falls back to a
-    ///   100px line.
+    ///   as wide as its parent and a vertical one as high as its row, with none
+    ///   in a column. Only a call without a resolved size falls back to a 100px
+    ///   line.
     pub struct SeparatorRenderer;
 
     impl WgpuRenderable for SeparatorRenderer {
@@ -1910,8 +1941,11 @@ pub mod builtins {
                 .and_then(|v| v.as_str())
                 .map(|s| s == "vertical")
                 .unwrap_or(false);
-            let (default_width, default_height) =
-                if vertical { (1.0, 100.0) } else { (100.0, 1.0) };
+            let (paint, default_width, default_height) = if vertical {
+                (VERTICAL_FILL, VERTICAL_WIDTH, 100.0)
+            } else {
+                (HORIZONTAL_FILL, 100.0, HORIZONTAL_HEIGHT)
+            };
             let width = ctx
                 .resolved_size
                 .map(|s| s.width)
@@ -1944,18 +1978,24 @@ pub mod builtins {
                 .unwrap_or(ctx.cursor_y);
             let rect = Rect::new(Point::new(x, y), Size::new(width, height));
 
-            ctx.scene.quad(crate::types::Quad {
-                rect,
-                // #1240: the translucent `--border`, solved for this target.
-                fill: crate::theme::stroke_for_blend_space(
-                    ctx.theme.tokens.border,
-                    crate::types::Color::TRANSPARENT,
-                    ctx.current_background,
-                    ctx.blend_space,
-                ),
-                corner_radii: CornerRadii::all(0.0),
-                stroke: None,
-            });
+            // A line without a length, as in a column, draws nothing.
+            if width > 0.0 && height > 0.0 {
+                // A browser paints a box on whole device pixels.
+                let ratio = ctx.registry.device_pixel_ratio;
+                let rect = crate::tessellation::snap_box(rect, ratio, ratio).unwrap_or(rect);
+                ctx.scene.quad(crate::types::Quad {
+                    rect,
+                    // #1240: the translucent `--border`, solved for this target.
+                    fill: crate::theme::stroke_for_blend_space(
+                        crate::walker::preformatted::color(paint, ctx.theme),
+                        crate::types::Color::TRANSPARENT,
+                        ctx.current_background,
+                        ctx.blend_space,
+                    ),
+                    corner_radii: CornerRadii::all(0.0),
+                    stroke: None,
+                });
+            }
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }

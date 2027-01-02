@@ -189,6 +189,7 @@ impl WgpuApp {
             self.rebuild_scene_from_tree();
         }
         self.handle_mouse_release(point);
+        self.focused_by_finger();
         self.finger_left();
         // A mouse that rests elsewhere clicks there, not where the finger was.
         self.pointer.restore_position(mouse);

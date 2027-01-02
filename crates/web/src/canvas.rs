@@ -143,7 +143,7 @@
 //! / [`mikui_graphics::WgpuApp::set_slug_font_id`] pair — a caller that only
 //! wants the pre-#374 bitmap-only behavior passes
 //! [`mikui_text::BitmapTextSystem::new()`] and `None`. The Slug lane itself
-//! has no browser-specific restriction (`mikui-vector2d-wgpu` has no
+//! has no browser-specific restriction (`mikui-wgpu` has no
 //! platform-specific dependencies), so a caller that registers a real SFNT
 //! face gets the same sharp, correctly-shaped glyphs the native backend
 //! does — see `examples/shadcn-parity`'s `canvas_demo` module for the Abel
@@ -159,7 +159,7 @@ use mikui_core::interaction::InteractionState;
 use mikui_graphics::components::{word_range_at, ScrollAreaViewport};
 use mikui_graphics::confirm_dialog::ConfirmDialogController;
 use mikui_graphics::render::browser_present::OpaqueSrgbPresent;
-use mikui_graphics::types::ActiveTransform;
+use mikui_graphics::types::{ActiveTransform, NodeTransform};
 use mikui_graphics::{
     clamped_physical_size, dispatch_custom_click, growth_target, hit_test, rect_contains,
     text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit_for_viewport,
@@ -285,6 +285,61 @@ fn painted_quads(primitives: &[Primitive], within: Rect) -> Vec<serde_json::Valu
 }
 
 mod tabs_report;
+
+/// See [`CanvasHandle::debug_painted_turns`]. A recorded turn the scene does
+/// not push is left out.
+fn painted_turns(
+    primitives: &[Primitive],
+    turns: &[(NodeTransform, Rect)],
+) -> Vec<serde_json::Value> {
+    let mut transforms = vec![ActiveTransform::IDENTITY];
+    let mut turns = turns.iter().peekable();
+    // The depth of each turn that still waits for its colour.
+    let mut open = None;
+    let mut painted: Vec<serde_json::Value> = Vec::new();
+    for primitive in primitives {
+        let active = transforms[transforms.len() - 1];
+        match primitive {
+            Primitive::PushTransform(local) => {
+                let composed = active.compose_local(*local);
+                if let Some((_, turned)) = turns.next_if(|(turn, _)| turn == local) {
+                    let m = active.affine;
+                    let placed =
+                        |p: Point| [m.a * p.x + m.c * p.y + m.tx, m.b * p.x + m.d * p.y + m.ty];
+                    let scale = composed.affine.a.hypot(composed.affine.b);
+                    painted.push(serde_json::json!({
+                        "pivot": placed(local.pivot),
+                        "middle": placed(turned.center()),
+                        "angle": composed.affine.b.atan2(composed.affine.a).to_degrees(),
+                        "size": [turned.size.width * scale, turned.size.height * scale],
+                        "color": null,
+                    }));
+                    open = Some(transforms.len());
+                }
+                transforms.push(composed);
+            }
+            Primitive::PopTransform => {
+                transforms.pop();
+                if open == Some(transforms.len()) {
+                    open = None;
+                }
+            }
+            Primitive::VectorPath(path) if open.is_some() => {
+                let c = if path.stroke.is_some() {
+                    Some(path.stroke_color)
+                } else {
+                    path.fill_color
+                };
+                if let (Some(c), Some(turn)) = (c, painted.last_mut()) {
+                    turn["color"] = serde_json::json!([c.r, c.g, c.b, c.a]);
+                    open = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    painted
+}
 
 /// How far outside its node a shape still counts as the node's, as a ring does.
 const PAINT_REACH: f32 = 8.0;
@@ -8174,6 +8229,21 @@ impl CanvasHandle {
                 .map(|layout| (layout.node, painted_quads(&scene.primitives, layout.rect)))
                 .collect();
             (linear, nodes)
+        })
+    }
+
+    /// Test/debug: each turning transform the painter was given, in paint
+    /// order: its pivot and angle after the transforms around it, the middle
+    /// and side lengths of what it turns and the colour of its first path.
+    #[doc(hidden)]
+    pub fn debug_painted_turns(&self) -> Vec<serde_json::Value> {
+        CanvasApp::update(&self.inner, |app| {
+            app.registry.debug_record_turns();
+            let scene = app.rebuild_scene();
+            let turns = app.registry.debug_take_turns();
+            scene.map_or_else(Vec::new, |(scene, _)| {
+                painted_turns(&scene.primitives, &turns)
+            })
         })
     }
 

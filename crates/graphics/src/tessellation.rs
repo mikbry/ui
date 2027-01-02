@@ -34,7 +34,7 @@ pub(crate) const QUAD_AA_FEATHER_PX: f32 = 1.0;
 
 /// Round `value_px` to the nearest physical pixel at `device_pixel_ratio`,
 /// then convert back to logical pixels. A local copy of the same snap used
-/// by `mikui-vector2d-wgpu`'s Slug lane (Phase 3) — duplicated rather than
+/// by `mikui-wgpu`'s Slug lane (Phase 3) — duplicated rather than
 /// shared across crates because this module has no `slug`-feature
 /// dependency on that crate, and the function is two lines.
 fn snap_to_physical_pixel(value_px: f32, device_pixel_ratio: f32) -> f32 {

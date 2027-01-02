@@ -77,7 +77,7 @@ test('each published crate that always needs wgpu holds ordered-float back', () 
     assert.match(text, /^\[target\.'cfg\(any\(\)\)'\.dependencies\]\nordered-float = \{ version = ">=5\.3, <5\.5"/m, folder);
     return true;
   });
-  assert.deepEqual(found.sort(), ['graphics', 'vector2d-wgpu']);
+  assert.deepEqual(found.sort(), ['graphics', 'wgpu']);
 });
 
 const tree = (...features) => [

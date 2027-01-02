@@ -431,7 +431,7 @@ pub(super) mod tests {
             let p = path
                 .path
                 .transform
-                .transform_point(mikui_vector2d_wgpu::Vec2::new(x, y));
+                .transform_point(mikui_wgpu::Vec2::new(x, y));
             (
                 path.origin_px[0] + p.x * path.scale_px_per_unit,
                 path.origin_px[1] - p.y * path.scale_px_per_unit,
@@ -634,8 +634,8 @@ pub(super) mod tests {
         let core = icon_fixture_tree();
         let out = walk_with(&core, WgpuTheme::light());
         let stroke = vector_paths(&out)[0].stroke.clone().unwrap();
-        assert_eq!(stroke.cap, mikui_vector2d_wgpu::LineCap::Round);
-        assert_eq!(stroke.join, mikui_vector2d_wgpu::LineJoin::Round);
+        assert_eq!(stroke.cap, mikui_wgpu::LineCap::Round);
+        assert_eq!(stroke.join, mikui_wgpu::LineJoin::Round);
         assert_eq!(stroke.width_px, 2.0);
     }
 

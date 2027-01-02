@@ -1050,7 +1050,7 @@ mod tests {
         ///
         /// `#[cfg(feature = "slug")]`: unlike this module's other `gpu`
         /// tests, this one specifically exercises the real Slug GPU lane
-        /// (`mikui-vector2d-wgpu`'s `SlugAdapter`, reached through
+        /// (`mikui-wgpu`'s `SlugAdapter`, reached through
         /// `EmbeddedRenderer::render_into`) via a registered SFNT face —
         /// without this crate's own `slug` feature there is no Slug lane
         /// to route "j" through at all, so this would silently fall back

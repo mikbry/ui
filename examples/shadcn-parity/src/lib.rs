@@ -148,6 +148,8 @@ mod viewer_select_specimens;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_separator;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_separator_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_sheet;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_sidebar;
@@ -159,6 +161,8 @@ mod viewer_slider;
 mod viewer_slider_specimens;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_spinner;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_spinner_specimens;
 #[cfg(test)]
 mod viewer_stand_ins;
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -1493,6 +1497,8 @@ mod web {
                 super::viewer_button_specimens::mount()?;
             } else if id == "badge-specimens" {
                 super::viewer_badge_specimens::mount()?;
+            } else if id == "spinner-specimens" {
+                super::viewer_spinner_specimens::mount()?;
             } else if id == "switch-specimens" {
                 super::viewer_switch_specimens::mount()?;
             } else if id == "breadcrumb" {
@@ -2338,6 +2344,20 @@ mod canvas_demo {
             top_to_bottom(|canvas| canvas.debug_painted_badges()),
             super::viewer_badge_specimens::shown_names(),
         )
+    }
+
+    /// What is painted turning, and the Buttons and Badges that hold it.
+    #[wasm_bindgen]
+    pub fn debug_painted_turns() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else {
+                return "null".into();
+            };
+            let mut holders = canvas.debug_painted_buttons();
+            holders.extend(canvas.debug_painted_badges());
+            serde_json::json!({ "turns": canvas.debug_painted_turns(), "holders": holders })
+                .to_string()
+        })
     }
 
     /// Each view with the class `class`, as `debug_painted_shapes` reports a

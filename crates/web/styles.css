@@ -1361,23 +1361,6 @@
   }
   :where(.input-group-disabled :is([data-slot="input-group-addon"], [data-input-group-addon])) { opacity: 0.5; }
 
-  /* `Separator` (#581): a single hairline divider, themed with the same
-     `--border` token `.card`/`.scroll-area` already use above. */
-  :where(.separator) {
-    flex-shrink: 0;
-    background-color: var(--border, oklch(0.922 0 0));
-  }
-
-  :where(.separator-horizontal) {
-    width: 100%;
-    height: 1px;
-  }
-
-  :where(.separator-vertical) {
-    width: 1px;
-    height: 100%;
-  }
-
   /* `Select` (#581): a real `<select>`, same chrome recipe as
      `.text-field` above (border/radius/focus-ring/disabled-opacity
      tokens all reused — shadcn's own `select.tsx` trigger shares
@@ -1559,24 +1542,6 @@
      panel-hiding (or any other `hidden`-classed node) for free. */
   :where(.hidden) {
     display: none;
-  }
-
-  @keyframes mikui-spin {
-    to { transform: rotate(1turn); }
-  }
-
-  :where([data-mikui-root] .mikui-spinner) {
-    flex-shrink: 0;
-    vertical-align: middle;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    :where(:root:not([data-mikui-reduced-motion]) [data-mikui-root] .mikui-spinner > path) {
-      transform-origin: center;
-      animation-name: mikui-spin;
-      animation-timing-function: linear;
-      animation-iteration-count: infinite;
-    }
   }
 
   /* Removing the transition properties also cancels transitions already running. */
@@ -2101,15 +2066,6 @@
   :where([data-slot="button-group"][data-orientation="vertical"]) {
     flex-direction: column;
   }
-
-  :where([data-slot="button-group-separator"]) {
-    align-self: stretch;
-    margin: 0;
-    background-color: var(--input, oklch(0.922 0 0));
-  }
-
-  :where([data-slot="button-group-separator"].separator-vertical) { height: auto; }
-  :where([data-slot="button-group-separator"].separator-horizontal) { width: auto; }
 }
 
 /* The wrapper takes the trigger's position as a direct group child. */
@@ -3880,7 +3836,6 @@
   }
   :where(.input-group > div > button.btn) { justify-content: center; }
   :where(.btn[data-size][data-focus-border="ring"]:not([aria-invalid="true"]):focus-visible) { border-color: var(--ring, oklch(0.708 0 0)); }
-  :where(.btn[data-icon-size] > :is([data-icon], [data-button-icon])) { width: var(--button-icon-size); height: var(--button-icon-size); }
   :where(.btn[data-size] > [data-button-end]) { flex: none; pointer-events: none; }
   /* End content takes its own width, past the square of an icon size. */
   :where(.btn[data-size]:has(> [data-button-end])) {
@@ -4783,6 +4738,97 @@
   }
 }
 /* generated: badge-size, end */
+
+/* generated: spinner, start */
+/* From shadcn-nova/spinner.json, sha256 66e31833efb2cd7c508ec443272aaac9eeb6a445e267ad1a1512e3e0cf28e3cf. Do not edit. */
+@layer mikui-defaults {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .mikui-spinner) {
+    color: inherit;
+    display: block;
+    vertical-align: middle;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .mikui-spinner:not(:is([data-slot=badge] > *), :is(.btn[data-size=default]:not([data-slot=button-group] > *) > *), :is([data-slot=field] > *), :is([data-slot=button-group] > .btn > *), :is(.btn[data-size=icon]:not([data-slot=button-group] > *) > *), :is(.btn[data-size=icon-lg]:not([data-slot=button-group] > *) > *), :is(.btn[data-size=icon-sm]:not([data-slot=button-group] > *) > *), :is(.btn[data-size=icon-xs]:not([data-slot=button-group] > *) > *), :is(.btn[data-size=lg]:not([data-slot=button-group] > *) > *), :is(.btn[data-size=sm]:not([data-slot=button-group] > *) > *), :is(.btn[data-size=xs]:not([data-slot=button-group] > *) > *))) {
+    flex-shrink: 1;
+    height: 16px;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .mikui-spinner:is([data-slot=badge] > *)) {
+    flex-shrink: 1;
+    height: 12px;
+    width: 12px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .mikui-spinner:is(.btn[data-size=default]:not([data-slot=button-group] > *) > *)) {
+    flex-shrink: 0;
+    height: 16px;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .mikui-spinner:is([data-slot=field] > *)) {
+    flex-shrink: 1;
+    height: 16px;
+    width: auto;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .mikui-spinner:is([data-slot=button-group] > .btn > *)) {
+    flex-shrink: 0;
+    height: 16px;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .mikui-spinner:is(.btn[data-size=icon]:not([data-slot=button-group] > *) > *)) {
+    flex-shrink: 0;
+    height: 16px;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .mikui-spinner:is(.btn[data-size=icon-lg]:not([data-slot=button-group] > *) > *)) {
+    flex-shrink: 0;
+    height: 16px;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .mikui-spinner:is(.btn[data-size=icon-sm]:not([data-slot=button-group] > *) > *)) {
+    flex-shrink: 0;
+    height: 16px;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .mikui-spinner:is(.btn[data-size=icon-xs]:not([data-slot=button-group] > *) > *)) {
+    flex-shrink: 0;
+    height: 16px;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .mikui-spinner:is(.btn[data-size=lg]:not([data-slot=button-group] > *) > *)) {
+    flex-shrink: 0;
+    height: 16px;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .mikui-spinner:is(.btn[data-size=sm]:not([data-slot=button-group] > *) > *)) {
+    flex-shrink: 0;
+    height: 16px;
+    width: 16px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .mikui-spinner:is(.btn[data-size=xs]:not([data-slot=button-group] > *) > *)) {
+    flex-shrink: 0;
+    height: 16px;
+    width: 16px;
+  }
+
+  @keyframes mikui-spinner {
+    100% { transform: rotate(360deg); animation-timing-function: cubic-bezier(0, 0, 1, 1); }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :where(:root:not([data-mikui-reduced-motion]) :is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .mikui-spinner > *) {
+      transform-origin: center;
+      animation: mikui-spinner 1000ms cubic-bezier(0, 0, 1, 1) infinite;
+    }
+  }
+}
+/* generated: spinner, end */
+
+/* After the Spinner's generated rules, which weigh the same. */
+@layer mikui-defaults {
+  :where(.mikui-spinner:is(.hidden, [hidden])) { display: none; }
+  /* The inline size is not measured. */
+  :where(.btn[data-size=inline] > .mikui-spinner) { flex: none; width: var(--button-spinner-size); height: var(--button-spinner-size); }
+  /* A size the caller chose for the icons of a Button. */
+  :where(.btn[data-icon-size] > :is([data-icon], [data-button-icon])) { width: var(--button-icon-size); height: var(--button-icon-size); }
+}
 
 /* What the measured Badge rules above do not say: its width in a column, its
    font, and an application's palette, which wins over the variant's fill and
@@ -5938,6 +5984,59 @@
   }
 }
 /* generated: skeleton, end */
+
+/* `Separator` (#581): a hairline drawn from the measured reference. The rules of
+   the Button Group's own separator follow it and win. */
+/* generated: separator, start */
+/* From shadcn-nova/separator.json, sha256 3f04bfc9ebf0faa863847a81c8ae5748a2e85577544aa9caffeeb290ab022fbf. Do not edit. */
+@layer mikui-defaults {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .separator-horizontal) {
+    background-color: var(--border, oklch(0.922 0 0));
+    border-bottom-style: solid;
+    border-color: var(--border, oklch(0.922 0 0));
+    border-left-style: solid;
+    border-right-style: solid;
+    border-top-style: solid;
+    border-width: 0px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    height: 1px;
+    outline-color: color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .separator-vertical) {
+    align-self: stretch;
+    background-color: var(--border, oklch(0.922 0 0));
+    border-bottom-style: solid;
+    border-color: var(--border, oklch(0.922 0 0));
+    border-left-style: solid;
+    border-right-style: solid;
+    border-top-style: solid;
+    border-width: 0px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    outline-color: color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    width: 1px;
+  }
+}
+/* generated: separator, end */
+
+@layer mikui-defaults {
+  /* The one value by hand: a horizontal line is as wide as its parent, which
+     layout decides and no measurement says. */
+  :where(.separator-horizontal) {
+    width: 100%;
+  }
+
+  :where([data-slot="button-group-separator"]) {
+    align-self: stretch;
+    margin: 0;
+    background-color: var(--input, oklch(0.922 0 0));
+  }
+
+  :where([data-slot="button-group-separator"].separator-vertical) { height: auto; }
+  :where([data-slot="button-group-separator"].separator-horizontal) { width: auto; }
+}
 
 /* generated: choice-card, start */
 /* From shadcn-nova/choice-card.json, sha256 bad8e1a47042e0b4ba1765081f88ea99a9f8d604f1736bb18f41a20c88e22506. Do not edit. */

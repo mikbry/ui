@@ -75,6 +75,17 @@ fn a_horizontal_one_is_painted_across_its_column() {
 }
 
 #[test]
+fn one_that_lies_on_half_a_pixel_is_painted_on_the_next_whole_one() {
+    // 1 px in the middle of 40 px lies at 19.5; a browser paints it at 20.
+    let (quads, _) = painted(
+        View::new()
+            .class("flex flex-col justify-center h-10 w-96")
+            .child(Separator::new()),
+    );
+    assert_eq!(quads, [[0.0, 20.0, 384.0, 1.0]]);
+}
+
+#[test]
 fn a_vertical_one_is_painted_over_the_height_of_its_row() {
     for (class, height) in [("flex h-5 items-center", 20.0), ("flex items-center", 40.0)] {
         let (quads, outer) = painted(
@@ -101,15 +112,20 @@ fn a_capped_vertical_one_is_painted_within_the_cap() {
         (
             "flex h-10 items-center",
             "max-h-4",
-            [12.0, 16.0],
+            Some([0.0, 16.0]),
             [10.0, 20.0],
         ),
-        ("flex flex-col h-40 max-h-10", "", [0.0, 40.0], [40.0, 20.0]),
-        ("flex flex-wrap h-40 max-h-10", "", [0.0, 40.0], [0.0, 20.0]),
+        ("flex flex-col h-40 max-h-10", "", None, [0.0, 20.0]),
+        (
+            "flex flex-wrap h-40 max-h-10",
+            "",
+            Some([0.0, 40.0]),
+            [0.0, 20.0],
+        ),
         (
             "flex flex-wrap items-center h-40 max-h-10",
             "",
-            [0.0, 40.0],
+            Some([0.0, 40.0]),
             [10.0, 20.0],
         ),
     ] {
@@ -131,7 +147,7 @@ fn a_capped_vertical_one_is_painted_within_the_cap() {
                 .map(|quad| [quad[1], quad[3]])
                 .collect()
         };
-        assert_eq!(spans(1.0), [separator], "{class}");
+        assert_eq!(spans(1.0), Vec::from_iter(separator), "{class}");
         assert_eq!(spans(16.0), [beside], "{class}");
     }
 }

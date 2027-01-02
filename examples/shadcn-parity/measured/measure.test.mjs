@@ -8,7 +8,9 @@ import test, { after, suite } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
 import { generate } from './generate.mjs';
-import { STATES, boxes, cellValues, drive, expand, pageParts, round, verifiedPages } from './measure.mjs';
+import {
+  STATES, angleApart, angleOf, boxes, cellValues, drive, expand, fixedPoint, pageParts, round, verifiedPages,
+} from './measure.mjs';
 import { besideBox, pixelFault } from '../tabs-cells.mjs';
 import { apart, bytes, fadedBorder } from './verify-canvas.mjs';
 
@@ -132,6 +134,31 @@ together('a keyframe the reference does not set is stored as the own value', asy
   assert.match(css, /0% \{ opacity: calc\(var\(--mikui-node-opacity, 1\) \* 1\);/);
   assert.match(css, /50% \{ opacity: calc\(var\(--mikui-node-opacity, 1\) \* 0\.2\);/);
   assert.doesNotMatch(css, /100% \{/);
+});
+
+together('a turn is one number, its angle, and puts what is inside in motion', async () => {
+  const { specs, tool } = invented();
+  const measured = await tool('wheel');
+  assert.equal(measured.status, 0, measured.stderr);
+  const part = read(join(specs, 'acme/wheel.json')).parts['wheel/root'];
+  const { animations, box } = part.cells[part.base.light];
+  assert.deepEqual(animations[0].keyframes.map(frame => frame.properties.transform), [{ own: 'none' }, 'rotate(180deg)']);
+  // Read with nothing moving: a turned box is larger one way and smaller the other.
+  assert.deepEqual([box.width, box.height], [40, 20]);
+
+  const files = generate(specs, stylesheetFor('wheel'));
+  assert.match(files.get('crates/style/src/measured/acme/wheel.rs'),
+    /pub const ROOT_ANGLE: Animation[^]*value: None[^]*value: Some\(180\.0\)/);
+  const css = files.get('crates/web/styles.css');
+  assert.match(css, /100% \{ transform: rotate\(180deg\);/);
+  assert.match(css, /\[data-mikui-root\] \.wheel > \*\) \{\n +transform-origin: center;\n +animation: mikui-wheel 200ms/);
+});
+
+together('a transform other than a turn is not one number', async () => {
+  const { specs, tool } = invented();
+  const measured = await tool('slide');
+  assert.equal(measured.status, 0, measured.stderr);
+  assert.throws(() => generate(specs, stylesheetFor('slide')), /slide\/root: an animation that is not of one number/);
 });
 
 together('what is inherited, mixed or unequal by side is said so, and held back until it is rendered', async () => {
@@ -845,4 +872,24 @@ test('a pixel of the Tabs is held to what its CSS says where a software browser 
   assert.ok(pixelFault(grey(242), grey(243), { tail: true }));
   assert.ok(pixelFault(grey(242), grey(242), tail));
   assert.ok(pixelFault(grey(240), grey(243), tail));
+});
+
+test('angleOf reads the turn of a computed transform', () => {
+  assert.equal(angleOf('none'), 0);
+  assert.equal(angleOf('matrix(0, 1, -1, 0, 0, 0)'), 90);
+  assert.equal(angleOf('matrix(0, -1, 1, 0, 0, 0)'), 270);
+  assert.ok(Number.isNaN(angleOf('matrix3d(1, 0, 0, 0)')));
+});
+
+test('angleApart is the shorter way round', () => {
+  assert.equal(angleApart(0, 360), 0);
+  assert.equal(angleApart(359, 1), 2);
+  assert.equal(angleApart(45, 315), 90);
+});
+
+test('fixedPoint is the pivot of the turn between two screen matrices', () => {
+  // A quarter turn about (10, 20), of an element placed at (3, 4).
+  const [x, y] = fixedPoint([1, 0, 0, 1, 3, 4], [0, 1, -1, 0, 26, 13]);
+  assert.ok(Math.abs(x - 10) < 1e-9 && Math.abs(y - 20) < 1e-9, `${x} ${y}`);
+  assert.equal(fixedPoint([1, 0, 0, 1, 3, 4], [1, 0, 0, 1, 3, 4]), undefined);
 });

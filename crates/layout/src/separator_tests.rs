@@ -1,5 +1,5 @@
-//! A `Separator` takes the size of its row or column, with the boxes a
-//! browser gives for `width: 100%` and `height: 100%`.
+//! A `Separator` takes the width of its column or the height of its row, with
+//! the boxes a browser gives for `width: 100%` and `align-self: stretch`.
 
 use mikui_runtime::{AppTree, ButtonVariant, NodeId, NodeKind, ResolvedStyle, TextVariant};
 use serde_json::json;
@@ -150,13 +150,13 @@ fn a_vertical_one_keeps_its_own_height() {
     let narrow = tree.push_custom(column, "separator", props, "").unwrap();
     assert_eq!(
         spans(&tree, &[classed, numeric]),
-        [(12.0, 16.0), (14.0, 12.0)]
+        [(0.0, 16.0), (0.0, 12.0)]
     );
     assert_eq!(widths(&tree, &[narrow]), [40.0]);
 }
 
 #[test]
-fn a_vertical_one_outside_a_row_needs_a_definite_height() {
+fn a_column_gives_a_vertical_one_no_height() {
     let mut tree = AppTree::new();
     let root = tree.root();
     let auto = view(&mut tree, root, "flex flex-col w-80");
@@ -165,7 +165,7 @@ fn a_vertical_one_outside_a_row_needs_a_definite_height() {
     let definite = view(&mut tree, root, "flex flex-col w-80 h-40");
     let tall = upright(&mut tree, definite, "");
     let bare = upright(&mut tree, root, "");
-    assert_eq!(spans(&tree, &[flat, tall]), [(20.0, 0.0), (0.0, 160.0)]);
+    assert_eq!(spans(&tree, &[flat, tall]), [(20.0, 0.0), (0.0, 0.0)]);
     assert_eq!(spans(&tree, &[auto])[0].1, 20.0);
     assert_eq!(spans(&tree, &[bare])[0].1, 0.0);
 }
@@ -183,7 +183,7 @@ fn a_vertical_one_follows_the_final_height_of_its_row() {
     let in_column = upright(&mut tree, capped_column, "");
     assert_eq!(
         spans(&tree, &[stretched, in_row, in_column]),
-        [(0.0, 40.0); 3]
+        [(0.0, 40.0), (0.0, 40.0), (0.0, 0.0)]
     );
 }
 
@@ -351,7 +351,7 @@ fn in_a_column(class: &str, sep: &str) -> (Vec<(f32, f32)>, f32) {
 fn its_own_cap_holds_in_a_row_of_definite_height() {
     assert_eq!(
         in_a_row("flex h-10 items-center w-80", None, "max-h-4"),
-        (vec![(12.0, 16.0)], 40.0)
+        (vec![(0.0, 16.0)], 40.0)
     );
     assert_eq!(
         in_a_row("flex h-10 w-80", None, "max-h-4"),
@@ -361,10 +361,9 @@ fn its_own_cap_holds_in_a_row_of_definite_height() {
 
 #[test]
 fn its_own_cap_holds_in_a_row_of_automatic_height() {
-    // A browser gives these 0; here a separator takes the line.
     assert_eq!(
         in_a_row("flex items-center w-80", Some("w-4 h-10"), "max-h-4"),
-        (vec![(12.0, 16.0), (0.0, 40.0)], 40.0)
+        (vec![(0.0, 16.0), (0.0, 40.0)], 40.0)
     );
     assert_eq!(
         in_a_row("flex w-80", Some("w-4 h-10"), "max-h-4"),
@@ -376,7 +375,7 @@ fn its_own_cap_holds_in_a_row_of_automatic_height() {
 fn its_own_cap_limits_an_authored_height() {
     assert_eq!(
         in_a_row("flex items-center w-80", Some("w-4 h-10"), "h-4 max-h-2"),
-        (vec![(16.0, 8.0), (0.0, 40.0)], 40.0)
+        (vec![(0.0, 8.0), (0.0, 40.0)], 40.0)
     );
 
     let mut tree = AppTree::new();
@@ -386,15 +385,16 @@ fn its_own_cap_limits_an_authored_height() {
     let numeric = tree
         .push_custom(row, "separator", props, "max-h-4")
         .unwrap();
-    assert_eq!(capped(&tree, row, &[numeric]), (vec![(12.0, 16.0)], 40.0));
+    assert_eq!(capped(&tree, row, &[numeric]), (vec![(0.0, 16.0)], 40.0));
 }
 
 #[test]
 fn its_own_cap_holds_in_a_column() {
-    for sep in ["max-h-4", "flex-1 max-h-4"] {
+    // Only a growing one has a height there.
+    for (sep, height) in [("max-h-4", 0.0), ("flex-1 max-h-4", 16.0)] {
         assert_eq!(
             in_a_column("flex flex-col h-40 w-80", sep),
-            (vec![(0.0, 16.0), (16.0, 20.0)], 160.0),
+            (vec![(0.0, height), (height, 20.0)], 160.0),
             "{sep}"
         );
     }
@@ -405,7 +405,7 @@ fn the_cap_of_a_column_is_applied_before_its_children_are_placed() {
     let class = "flex flex-col h-40 max-h-10 w-80";
     assert_eq!(
         in_a_column(class, ""),
-        (vec![(0.0, 40.0), (40.0, 20.0)], 40.0)
+        (vec![(0.0, 0.0), (0.0, 20.0)], 40.0)
     );
     assert_eq!(
         in_a_column(class, "flex-1"),
@@ -413,7 +413,7 @@ fn the_cap_of_a_column_is_applied_before_its_children_are_placed() {
     );
     assert_eq!(
         in_a_column("flex flex-col h-40 max-h-10 p-2 w-80", ""),
-        (vec![(8.0, 24.0), (32.0, 20.0)], 40.0)
+        (vec![(8.0, 0.0), (8.0, 20.0)], 40.0)
     );
 }
 
@@ -433,7 +433,7 @@ fn the_cap_of_a_row_is_applied_before_its_children_are_placed() {
         (
             "flex flex-wrap items-center h-40 max-h-10 w-80",
             "max-h-4",
-            [(12.0, 16.0), (10.0, 20.0)],
+            [(0.0, 16.0), (10.0, 20.0)],
         ),
         (
             "flex items-center h-40 max-h-10 w-80",
@@ -467,7 +467,7 @@ fn its_own_cap_holds_in_a_row_stretched_by_its_parent() {
     let outer = view(&mut tree, root, "flex h-10 w-80");
     let row = view(&mut tree, outer, "flex items-center");
     let sep = upright(&mut tree, row, "max-h-4");
-    assert_eq!(capped(&tree, row, &[sep]), (vec![(12.0, 16.0)], 40.0));
+    assert_eq!(capped(&tree, row, &[sep]), (vec![(0.0, 16.0)], 40.0));
 }
 
 #[test]
@@ -484,7 +484,7 @@ fn its_own_cap_holds_in_a_row_that_learns_its_height_late() {
     );
     let sep = upright(&mut tree, row, "max-h-4");
     view(&mut tree, row, "h-10");
-    assert_eq!(capped(&tree, row, &[sep]), (vec![(12.0, 16.0)], 40.0));
+    assert_eq!(capped(&tree, row, &[sep]), (vec![(0.0, 16.0)], 40.0));
 }
 
 #[test]

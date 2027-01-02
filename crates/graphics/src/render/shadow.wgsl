@@ -125,7 +125,7 @@ fn shadow_color(input: VertexOutput) -> vec4<f32> {
     // ratio is — so scaling the fringe by it keeps the ramp exactly one
     // physical pixel wide at any scale, with no device-pixel-ratio value
     // threaded in from the CPU side at all. Already proven to work on
-    // this crate's CI Lavapipe/Vulkan backend by `mikui-vector2d-wgpu`'s
+    // this crate's CI Lavapipe/Vulkan backend by `mikui-wgpu`'s
     // `slug.wgsl`, which derives its own glyph-coverage AA the same way.
     // `max(..., 1e-4)` only guards the division below against a
     // theoretical zero-gradient fragment; `sd_round_box`'s gradient

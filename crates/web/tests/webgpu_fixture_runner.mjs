@@ -31,10 +31,12 @@ export async function withWebGpuFixture(directory, test, { mount = 'issue_601_mo
   };
   let session;
   try {
+    // A fixed window: the default viewport is 413 px high in Google Chrome and 356 px in
+    // Chrome for Testing, and the scripts move the pointer below that.
     const options = process.env.CHROME_DEBUGGER_ADDRESS
       ? { debuggerAddress: process.env.CHROME_DEBUGGER_ADDRESS }
       : { binary: process.env.CHROME_BIN || undefined,
-        args: ['--headless', '--disable-component-update', '--disable-background-networking', '--no-sandbox', '--enable-unsafe-webgpu',
+        args: ['--headless', '--window-size=1280,1000', '--disable-component-update', '--disable-background-networking', '--no-sandbox', '--enable-unsafe-webgpu',
           ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean)] };
     const info = await request('/session', 'POST', {
       capabilities: { alwaysMatch: { browserName: 'chrome', 'goog:chromeOptions': options } },
