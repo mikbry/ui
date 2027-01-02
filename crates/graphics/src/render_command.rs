@@ -203,6 +203,9 @@ pub fn classify_primitive(primitive: &Primitive) -> RenderLane {
         // analytic signed-distance pipeline, no vector-pipeline dependency
         // and no triangulation — see `RenderLane::Shadow`'s own doc.
         Primitive::Shadow(_) => RenderLane::Shadow,
+        // No geometry, and no run of their own: they only mean something to
+        // the text expansion.
+        Primitive::PushTextSmoothing(_) | Primitive::PopTextSmoothing => RenderLane::UiTriangles,
         // Clip markers (#336) are never tessellated or drawn — they only
         // drive the renderer's active scissor rect — so they get their own
         // lane rather than silently riding along with `UiTriangles`.

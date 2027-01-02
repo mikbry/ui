@@ -45,6 +45,8 @@ struct Frame {
 struct Gpu {
     target: OffscreenRenderer,
     renderer: EmbeddedRenderer,
+    /// `auto` or `antialiased`.
+    smoothing: &'static str,
 }
 
 impl Gpu {
@@ -58,15 +60,40 @@ impl Gpu {
         #[allow(unused_mut)]
         let mut renderer =
             EmbeddedRenderer::new(target.device(), target.format(), EmbeddedColorSpace::Linear);
+        #[allow(unused_mut)]
+        let mut smoothing = "antialiased";
         #[cfg(feature = "slug")]
         {
+            use mikui_graphics::TextSmoothing;
+            // As the native window draws, unless asked for the plain outline.
+            let chosen = match std::env::var("MIKUI_TEXT_SMOOTHING").as_deref() {
+                Ok("antialiased") => TextSmoothing::Antialiased,
+                Err(std::env::VarError::NotPresent) | Ok("auto") => app.text_smoothing(),
+                _ => return Err("MIKUI_TEXT_SMOOTHING is `auto` or `antialiased`".into()),
+            };
+            if chosen == TextSmoothing::Auto {
+                smoothing = "auto";
+            }
+            renderer.set_text_smoothing(chosen);
             renderer.set_slug_font(app.slug_font_id());
             renderer.set_slug_font_bold(app.slug_font_id_bold());
             renderer.set_slug_font_medium(app.slug_font_id_medium());
         }
         #[cfg(not(feature = "slug"))]
         let _ = app;
-        Ok(Self { target, renderer })
+        Ok(Self {
+            target,
+            renderer,
+            smoothing,
+        })
+    }
+
+    /// The glyph outlines stored now and built since the start.
+    fn outlines(&self) -> Option<(usize, u64)> {
+        #[cfg(feature = "slug")]
+        return Some(self.renderer.slug_outline_counts());
+        #[cfg(not(feature = "slug"))]
+        None
     }
 
     /// One frame: input, scene update, one submission, wait for that
@@ -168,6 +195,14 @@ fn frame_memory(m: EmbeddedFrameMemory) -> Value {
     })
 }
 
+/// `built` counts from `before`.
+fn outlines(counts: Option<(usize, u64)>, before: Option<u64>) -> Value {
+    counts.map_or(
+        Value::Null,
+        |(stored, built)| json!({ "stored": stored, "built": built - before.unwrap_or(0) }),
+    )
+}
+
 /// Nearest-rank percentiles.
 fn stats(samples: &[f64]) -> Value {
     let mut sorted = samples.to_vec();
@@ -191,6 +226,7 @@ fn phase(
     input: &mut Input,
 ) -> Result<Value, Failure> {
     gpu.idle_frames(app, SETTLE_FRAMES)?;
+    let built_before = gpu.outlines().map(|(_, built)| built);
     let mut frames = Vec::with_capacity(PHASE_FRAMES);
     for index in 0..PHASE_FRAMES {
         let frame = gpu.frame(app, input)?;
@@ -225,6 +261,8 @@ fn phase(
         samples.insert(key.into(), values.into());
     }
 
+    let outlines = outlines(gpu.outlines(), built_before);
+
     // What the last scene holds that `render_into` does not draw in full.
     let primitives = &app.scene().primitives;
     let count = |wanted: fn(&Primitive) -> bool| primitives.iter().filter(|p| wanted(p)).count();
@@ -232,6 +270,7 @@ fn phase(
         "name": name,
         "frames": frames.len(),
         "stats_us": summary,
+        "glyph_outlines": outlines,
         "last_frame": {
             "primitives": primitives.len(),
             "layer_markers": count(|p| matches!(p, Primitive::PushLayer(_))),
@@ -264,6 +303,7 @@ pub fn run(
     }
     let mut gpu = Gpu::new(&app)?;
     gpu.idle_frames(&mut app, WARM_UP_FRAMES)?;
+    let warm_up_outlines = outlines(gpu.outlines(), None);
     let after_warm_up = footprint()?;
 
     let idle = phase(&mut gpu, &mut app, "idle", Some(false), &mut |_| Ok(()))?;
@@ -320,6 +360,8 @@ pub fn run(
     let adapter = gpu.target.adapter_info();
     let report = json!({
         "screen": screen,
+        "text_smoothing": gpu.smoothing,
+        "warm_up_glyph_outlines": warm_up_outlines,
         "build_profile": if cfg!(debug_assertions) { "debug" } else { "release" },
         "viewport": {
             "logical": [LOGICAL.0, LOGICAL.1],

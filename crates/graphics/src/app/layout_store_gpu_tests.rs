@@ -296,6 +296,30 @@ fn kept_text_gives_the_same_picture() {
     );
 }
 
+/// The box a hidden text was judged by may be of another colour, and so of
+/// another weight.
+#[cfg(feature = "slug")]
+#[test]
+fn hidden_text_stays_unexpanded_with_the_weight() {
+    let mut scene = scene();
+    let mut frame = DebugFrame::new(WIDTH, HEIGHT).expect("these tests need a GPU");
+    let plain = scene.picture(&mut frame);
+    frame.switches().weigh_text = true;
+    let heavy = scene.picture(&mut frame);
+    assert!(heavy != plain, "the weight shows");
+    assert!(frame.switches().unexpanded >= 8);
+    // Other colours, with the boxes of the ones before.
+    scene.app.toggle_theme();
+    for offset in [10.0, 130.0] {
+        scene.app.scroll_offsets.insert(scene.area, offset);
+        let short = scene.picture(&mut frame);
+        assert!(frame.switches().unexpanded >= 8);
+        frame.switches().keep_hidden = true;
+        assert!(scene.picture(&mut frame) == short, "at {offset}");
+        frame.switches().keep_hidden = false;
+    }
+}
+
 #[test]
 fn left_out_draws_and_shared_masks_give_the_same_picture() {
     let mut scene = scene();

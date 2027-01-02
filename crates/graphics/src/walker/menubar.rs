@@ -1,7 +1,7 @@
 use mikui_core::components::menubar;
 use mikui_core::headless::{Menubar, MenubarFocus, MenubarSelection};
 use mikui_core::overlay::Side;
-use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_runtime::{AppTree, Node, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 
 use crate::bridge::WgpuRenderCtx;
@@ -12,7 +12,7 @@ use crate::scroll::{ScrollState, WheelDelta};
 use crate::types::{rect_contains_rounded, Color, CornerRadii, Point, Quad, Rect, Scene, Size};
 use crate::WgpuTheme;
 
-use super::HitTestEntry;
+use super::{text_smoothing, HitTestEntry};
 
 const TRIGGER_PADDING: f32 = 12.0;
 const POPUP_GAP: f32 = 4.0;
@@ -258,6 +258,7 @@ impl Popup {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // One popup's paint.
 pub(crate) fn render_popup(
     scene: &mut Scene,
     metrics: &Metrics<'_>,
@@ -266,6 +267,7 @@ pub(crate) fn render_popup(
     anchor: Rect,
     previous: Option<&Popup>,
     backdrop: Color,
+    part: Option<&Node>,
 ) -> Option<Popup> {
     let menu = model.open_menu()?;
     render_commands(
@@ -275,6 +277,7 @@ pub(crate) fn render_popup(
         Commands::Bar(model, menu, anchor),
         previous,
         backdrop,
+        part,
     )
 }
 
@@ -284,6 +287,7 @@ pub(crate) enum Commands<'a> {
 }
 
 /// Shared panel, clipping, row geometry and scroll window for both menu hosts.
+#[allow(clippy::too_many_arguments)] // One popup's paint.
 pub(crate) fn render_commands(
     scene: &mut Scene,
     metrics: &Metrics<'_>,
@@ -291,6 +295,7 @@ pub(crate) fn render_commands(
     commands: Commands<'_>,
     previous: Option<&Popup>,
     backdrop: Color,
+    part: Option<&Node>,
 ) -> Option<Popup> {
     let (items, menu, focus, anchor) = match commands {
         Commands::Bar(model, menu, anchor) => (
@@ -392,6 +397,7 @@ pub(crate) fn render_commands(
         })
         .collect();
     let at = scene.primitives.len();
+    let part = text_smoothing::open(scene, part);
     scene.push_clip(rect);
     let from = scene.primitives.len();
     let rows = menu_rows(scene, rect, None, &rows, metrics.theme);
@@ -407,6 +413,7 @@ pub(crate) fn render_commands(
         );
     }
     scene.pop_clip();
+    text_smoothing::close(scene, part);
     Some(Popup {
         node,
         menu,

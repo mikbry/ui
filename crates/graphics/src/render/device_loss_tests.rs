@@ -158,6 +158,28 @@ fn a_loss_at_any_buffer_of_a_frame_or_in_a_resize_does_not_panic() {
     assert!(owner.present().cell.is_lost());
 }
 
+#[cfg(feature = "slug")]
+#[test]
+fn the_text_smoothing_is_kept_over_a_lost_device() {
+    let application = ApplicationRenderer::default();
+    let fonts = fonts();
+    open(&application, ms(0));
+    let mut owner = Owner::new(false, &fonts);
+    assert_eq!(owner.kept.smoothing, None, "never set");
+    owner.kept.smoothing = Some(crate::TextSmoothing::Auto);
+    owner.draw(&application, ms(0), &fonts);
+    let old = owner.present().clone();
+
+    application.__debug_lose_device();
+    application.observe(ms(1_000));
+    let window = owner.window(&application, ms(1_000), &fonts).unwrap();
+    assert_eq!(
+        window.frame.text_smoothing,
+        Some(crate::TextSmoothing::Auto)
+    );
+    assert!(!Arc::ptr_eq(&old, owner.present()));
+}
+
 #[test]
 fn a_destroyed_device_is_found_without_being_polled() {
     let application = ApplicationRenderer::default();

@@ -9,10 +9,10 @@ use crate::{
     pointer::hit_test,
     scroll::WheelDelta,
     types::{CornerRadii, Point, Rect, Scene},
-    walker::{menubar as panel, trigger_visible, HitTestEntry, NodeLayout},
+    walker::{menubar as panel, text_smoothing, trigger_visible, HitTestEntry, NodeLayout},
 };
 use mikui_core::components::context_menu as menu;
-use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_runtime::{AppTree, Node, NodeId, NodeKind};
 
 /// The mouse, for the menu's press owner. A window has one.
 const MOUSE: i32 = 0;
@@ -23,6 +23,12 @@ pub(super) fn is_rich(tree: &AppTree, id: NodeId) -> bool {
         tree.get(id).map(|node| &node.kind),
         Some(NodeKind::Custom { type_name, .. }) if type_name == menu::RICH_CONTEXT_TRIGGER
     )
+}
+
+/// The node of the panel of a menu with `items`: the one after its trigger.
+fn panel_node(tree: &AppTree, trigger: NodeId) -> Option<&Node> {
+    let wrapper = tree.get(tree.get(trigger)?.parent?)?;
+    tree.get(*wrapper.children.get(1)?)
 }
 
 /// Whether a menu with `entries` can open on this trigger.
@@ -91,7 +97,9 @@ pub(super) fn paint(
         let from = scene.primitives.len();
         if shown {
             rich.sync_contexts(tree);
+            let part = text_smoothing::open(scene, tree.get(id));
             rich.paint(scene, metrics.theme, layouts, hits);
+            text_smoothing::close(scene, part);
         }
         let Some(open) = rich.open_context_menu(id).filter(|_| shown) else {
             rich.close();
@@ -131,6 +139,7 @@ pub(super) fn paint(
                 panel::Commands::Context(&model, point),
                 state.panel.as_ref(),
                 backdrop,
+                panel_node(tree, id),
             )
         });
     if let Some(panel) = painted {

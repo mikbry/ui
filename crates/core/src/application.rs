@@ -14,7 +14,7 @@ use std::future::Future;
 use std::ops::ControlFlow;
 use std::rc::Rc;
 
-use mikui_runtime::{ActionId, ActionValue, AppTree, NodeId, RuntimeCtx};
+use mikui_runtime::{ActionId, ActionValue, AppTree, NodeId, RuntimeCtx, TextSmoothing};
 
 use crate::components::{lower_tree, Component, LowerToTree, LoweringRegistry, Mikui};
 use crate::error::MikuiError;
@@ -99,6 +99,7 @@ impl std::fmt::Debug for Window {
 pub struct SharedState {
     registry: LoweringRegistry,
     appearance: ThemeMode,
+    text_smoothing: TextSmoothing,
     wake: Option<WakeHandle>,
     windows: Vec<WindowId>,
     scope: Scope,
@@ -118,6 +119,11 @@ impl SharedState {
     /// Light, dark or the system's choice.
     pub fn appearance(&self) -> ThemeMode {
         self.appearance
+    }
+
+    /// How heavy text is drawn.
+    pub fn text_smoothing(&self) -> TextSmoothing {
+        self.text_smoothing
     }
 
     pub fn set_appearance(&mut self, appearance: ThemeMode) {
@@ -332,6 +338,7 @@ impl Application {
             shared: SharedState {
                 registry: LoweringRegistry::with_defaults(),
                 appearance: ThemeMode::System,
+                text_smoothing: TextSmoothing::Auto,
                 wake: None,
                 windows: Vec::new(),
                 scope: engine.scope(),
@@ -351,6 +358,14 @@ impl Application {
     /// Graphics renderer uses it so far.
     pub fn appearance(mut self, mode: ThemeMode) -> Self {
         self.shared.appearance = mode;
+        self
+    }
+
+    /// How heavy text is drawn; [`TextSmoothing::Auto`] is the default. Only
+    /// the Graphics renderer uses it. A part of the application says otherwise
+    /// with the class `antialiased` or `subpixel-antialiased`.
+    pub fn text_smoothing(mut self, smoothing: TextSmoothing) -> Self {
+        self.shared.text_smoothing = smoothing;
         self
     }
 

@@ -467,6 +467,10 @@ pub struct ResolvedStyle {
     pub font_normal: bool,
     pub font_semibold: bool,
     pub font_bold: bool,
+    /// `antialiased` / `subpixel-antialiased`, for the node and its children.
+    /// `None` keeps what is around it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_smoothing: Option<TextSmoothing>,
     pub text_center: bool,
     pub tracking_tight: bool,
     /// `text-[0.8rem]`: 12.8 px text. It has no line height of its own, so
@@ -615,6 +619,20 @@ impl ResolvedStyle {
         }
         Cow::Owned(effective)
     }
+}
+
+/// How heavy text is drawn, like CSS `-webkit-font-smoothing`.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+#[serde(rename_all = "snake_case")]
+pub enum TextSmoothing {
+    /// `auto`: the weight the system gives text. macOS widens glyphs by up to
+    /// 0.6 device pixels, more for lighter colours; other systems draw the
+    /// plain outline.
+    #[default]
+    Auto,
+    /// `antialiased`: the plain outline.
+    Antialiased,
 }
 
 /// Subset of Tailwind text-size scale used in the showcase.
@@ -796,6 +814,8 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "font-normal" => out.font_normal = true,
         "font-semibold" => out.font_semibold = true,
         "font-bold" => out.font_bold = true,
+        "antialiased" => out.text_smoothing = Some(TextSmoothing::Antialiased),
+        "subpixel-antialiased" => out.text_smoothing = Some(TextSmoothing::Auto),
         "text-center" => out.text_center = true,
         "tracking-tight" => out.tracking_tight = true,
         "leading-none" => set_leading(out, Leading::None),
@@ -1205,6 +1225,23 @@ mod tests {
                     .unwrap();
             assert_eq!(style.text_size, Some(size));
             assert_eq!(style.unknown_count, 0);
+        }
+    }
+
+    #[test]
+    fn the_last_text_smoothing_class_wins() {
+        use TextSmoothing::{Antialiased, Auto};
+
+        for (class, smoothing) in [
+            ("p-1", None),
+            ("antialiased", Some(Antialiased)),
+            ("subpixel-antialiased", Some(Auto)),
+            ("subpixel-antialiased antialiased", Some(Antialiased)),
+            ("antialiased subpixel-antialiased", Some(Auto)),
+        ] {
+            let style = StyleClass::from_str(class).parse().unwrap();
+            assert_eq!(style.text_smoothing, smoothing, "{class}");
+            assert_eq!(style.unknown_count, 0, "{class}");
         }
     }
 

@@ -72,6 +72,7 @@ pub mod system_fonts;
 mod system_layout;
 #[doc(hidden)]
 pub use system_layout::{may_break_before, wrap_clusters};
+pub mod weight;
 pub mod wrap;
 
 pub use bitmap::{
@@ -98,3 +99,4 @@ pub use system_fonts::{
     MissingGlyph, MissingGlyphHook, SystemFaceKey, SystemFonts, SystemGlyph, SystemPicture,
     SystemRequest, SystemRun, SystemShaped,
 };
+pub use weight::{outset_outline, system_text_outset};

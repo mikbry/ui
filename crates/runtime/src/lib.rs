@@ -117,7 +117,7 @@ pub use semantics::{
 };
 pub use style::{
     ClassParseError, ColorRole, ResolvedStyle, ResponsiveOverride, StateStyle, StyleClass,
-    BREAKPOINT_MD_PX, BREAKPOINT_SM_PX,
+    TextSmoothing, BREAKPOINT_MD_PX, BREAKPOINT_SM_PX,
 };
 pub use tree::{
     AppTree, AspectRatioValue, ButtonProps, Direction, FieldOrientation, FieldSlot, HeldText,

@@ -7,6 +7,8 @@
 //!
 //! A lost device is never polled: that is fatal when its fence cannot be read.
 
+#[cfg(feature = "slug")]
+use crate::TextSmoothing;
 use std::fmt;
 use std::future::Future;
 use std::pin::pin;
@@ -459,6 +461,8 @@ pub(super) struct Kept {
     pub(super) fonts: [Option<FontId>; 3],
     #[cfg(feature = "slug")]
     pub(super) hinting: HintingMode,
+    #[cfg(feature = "slug")]
+    pub(super) smoothing: Option<TextSmoothing>,
 }
 
 impl Kept {
@@ -476,6 +480,8 @@ impl Kept {
             fonts: [None; 3],
             #[cfg(feature = "slug")]
             hinting: HintingMode::None,
+            #[cfg(feature = "slug")]
+            smoothing: None,
         }
     }
 
@@ -492,6 +498,7 @@ impl Kept {
                 frame.slug_font_id_medium,
             ] = self.fonts;
             frame.slug_hinting = self.hinting;
+            frame.text_smoothing = self.smoothing;
         }
     }
 }

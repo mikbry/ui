@@ -46,7 +46,9 @@
 
 use std::sync::Arc;
 
-use mikui_text::{hint_outline_with_zones, GlyphOutline, OutlineCommand, SfntError, SfntFace};
+use mikui_text::{
+    hint_outline_with_zones, outset_outline, GlyphOutline, OutlineCommand, SfntError, SfntFace,
+};
 
 use crate::path::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 use crate::slug::{SlugBlobCache, SlugEncodeError, SlugGlyph, SlugGlyphKey};
@@ -135,12 +137,15 @@ impl From<SlugEncodeError> for TextExtractionError {
 /// it is converted/encoded — `key` already folds the size into the cache
 /// identity (see [`SlugGlyphKey::hint`]), so a hinted miss at a new size
 /// never aliases onto an unhinted or differently-sized hinted blob.
-/// `key.hint == None` takes the exact pre-#261 path: no outline mutation,
-/// byte-identical output. `spec.mode == HintingMode::Autohint` (#261
+/// `key.hint == None` with no `key.outset` takes the exact pre-#261 path: no
+/// outline mutation, byte-identical output. `spec.mode == HintingMode::Autohint` (#261
 /// follow-up scope item 3) passes `face`'s own [`SfntFace::blue_zones`] —
 /// computed once per face and cached there — so Autohint's cross-glyph
 /// alignment actually has font-wide zones to work with; every other mode
 /// ignores them.
+///
+/// A `key.outset` above 0 then adds that weight to the outline, hinted or
+/// not ([`mikui_text::outset_outline`]).
 pub fn extract_slug_glyph(
     cache: &mut SlugBlobCache,
     key: SlugGlyphKey,
@@ -149,6 +154,7 @@ pub fn extract_slug_glyph(
     let glyph_id = u16::try_from(key.glyph_id)
         .map_err(|_| TextExtractionError::MissingOutlineData("glyph id exceeds u16 range"))?;
     let hint = key.hint;
+    let outset = key.outset;
     let units_per_em = face.units_per_em() as f32;
 
     cache.get_or_try_encode_with_units_per_em(key, units_per_em, || {
@@ -165,6 +171,10 @@ pub fn extract_slug_glyph(
                 )
             }
             None => outline,
+        };
+        let outline = match outset {
+            0 => outline,
+            outset => outset_outline(&outline, outset),
         };
         outline_to_vector_path(&outline)
     })

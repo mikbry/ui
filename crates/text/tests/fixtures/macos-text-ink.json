@@ -1,0 +1,46 @@
+{
+ "about": "Ink of the word Hamburgefonts in Lato Regular, drawn with font smoothing over drawn without. Measured with Core Text on macOS 15, 1 January 2027, in sRGB bitmaps.",
+ "word": "Hamburgefonts",
+ "samples": [
+  {
+   "level": 0.0,
+   "ppem": 14,
+   "ink": 1.175
+  },
+  {
+   "level": 1.0,
+   "ppem": 14,
+   "ink": 1.475
+  },
+  {
+   "level": 0.0,
+   "ppem": 20,
+   "ink": 1.175
+  },
+  {
+   "level": 1.0,
+   "ppem": 20,
+   "ink": 1.45
+  },
+  {
+   "level": 0.0,
+   "ppem": 28,
+   "ink": 1.176
+  },
+  {
+   "level": 1.0,
+   "ppem": 28,
+   "ink": 1.324
+  },
+  {
+   "level": 0.0,
+   "ppem": 36,
+   "ink": 1.176
+  },
+  {
+   "level": 1.0,
+   "ppem": 36,
+   "ink": 1.252
+  }
+ ]
+}

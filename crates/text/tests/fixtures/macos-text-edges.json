@@ -1,0 +1,68 @@
+{
+ "about": "How far the top and the bottom of an H move and how much thicker its bar gets with font smoothing, in device pixels. Measured with Core Text on macOS 15, 1 January 2027, in sRGB bitmaps (Geist, weight 600).",
+ "samples": [
+  {
+   "level": 0.0,
+   "ppem": 24,
+   "top_up_px": 0.278,
+   "bottom_up_px": 0.0,
+   "bar_added_px": 0.275
+  },
+  {
+   "level": 0.5,
+   "ppem": 24,
+   "top_up_px": 0.398,
+   "bottom_up_px": 0.0,
+   "bar_added_px": 0.4
+  },
+  {
+   "level": 1.0,
+   "ppem": 24,
+   "top_up_px": 0.6,
+   "bottom_up_px": 0.0,
+   "bar_added_px": 0.6
+  },
+  {
+   "level": 0.0,
+   "ppem": 36,
+   "top_up_px": 0.42,
+   "bottom_up_px": 0.0,
+   "bar_added_px": 0.416
+  },
+  {
+   "level": 0.5,
+   "ppem": 36,
+   "top_up_px": 0.602,
+   "bottom_up_px": 0.0,
+   "bar_added_px": 0.604
+  },
+  {
+   "level": 1.0,
+   "ppem": 36,
+   "top_up_px": 0.596,
+   "bottom_up_px": 0.0,
+   "bar_added_px": 0.6
+  },
+  {
+   "level": 0.0,
+   "ppem": 60,
+   "top_up_px": 0.6,
+   "bottom_up_px": 0.0,
+   "bar_added_px": 0.596
+  },
+  {
+   "level": 0.5,
+   "ppem": 60,
+   "top_up_px": 0.602,
+   "bottom_up_px": 0.0,
+   "bar_added_px": 0.604
+  },
+  {
+   "level": 1.0,
+   "ppem": 60,
+   "top_up_px": 0.6,
+   "bottom_up_px": 0.0,
+   "bar_added_px": 0.596
+  }
+ ]
+}

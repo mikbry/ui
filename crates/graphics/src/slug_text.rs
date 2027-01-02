@@ -29,9 +29,9 @@ use std::sync::{Mutex, PoisonError};
 
 use mikui_style::element::{DecorationLength, Underline};
 use mikui_text::{
-    bitmap::is_fallback_glyph, bitmap_glyph, hint_outline, normalize_bitmap_char, Affine2Fixed,
-    BitmapTextSystem, FontId, GlyphFormat, HintingMode, LayoutGlyph, LayoutRun, LayoutSpec,
-    OutlineKey, SfntFace, TextRenderClass, TextSystem, VariationSettings,
+    bitmap::is_fallback_glyph, bitmap_glyph, hint_outline, normalize_bitmap_char, outset_outline,
+    Affine2Fixed, BitmapTextSystem, FontId, GlyphFormat, HintingMode, LayoutGlyph, LayoutRun,
+    LayoutSpec, OutlineKey, SfntFace, TextRenderClass, TextSystem, VariationSettings,
 };
 use mikui_vector::{
     extract_slug_glyph, glyph_outline_to_path, SlugBlobCache, SlugEncodeError, SlugGlyph,
@@ -40,10 +40,12 @@ use mikui_vector::{
 use mikui_wgpu::PlacedSlugGlyph;
 
 use crate::tessellation::map_align;
+use crate::text_smoothing::{self, Weighing};
 use crate::types::{
     Affine2, Color, CornerRadii, ImageSource, PlacedImage, Point, Primitive, Rect, Size, Text,
     TextAlign, TextStyle,
 };
+use crate::TextSmoothing;
 
 /// One glyph within a Slug-class run whose extraction into a
 /// [`PlacedSlugGlyph`] failed — the SFNT-to-Slug bridge
@@ -194,6 +196,7 @@ pub fn place_slug_run(
         node_scale,
         box_origin_px,
         color,
+        false,
     )
 }
 
@@ -215,6 +218,7 @@ impl GlyphBlobs for &Mutex<SlugBlobCache> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn place_slug_run_in(
     text_system: &dyn TextSystem,
     cache: &mut impl GlyphBlobs,
@@ -223,6 +227,7 @@ fn place_slug_run_in(
     node_scale: f32,
     box_origin_px: [f32; 2],
     color: Color,
+    weigh: bool,
 ) -> SlugRunResult {
     if run.render_class != TextRenderClass::Slug {
         return SlugRunResult::default();
@@ -230,6 +235,11 @@ fn place_slug_run_in(
     let rgba = [color.r, color.g, color.b, color.a];
     let mut result = SlugRunResult::default();
     let sfnt_face = text_system.sfnt_face(run.font_id);
+    let outset = if weigh {
+        text_smoothing::outset(color, run.font_size_px * device_pixel_ratio * node_scale)
+    } else {
+        0
+    };
 
     for glyph in &run.glyphs {
         let blob_key = SlugGlyphKey::from_run(
@@ -237,7 +247,8 @@ fn place_slug_run_in(
             glyph.glyph_id,
             Affine2Fixed::IDENTITY,
             device_pixel_ratio * node_scale,
-        );
+        )
+        .with_outset(outset);
         // Pen origin in screen space: the glyph's font-unit (0, 0) maps to the
         // baseline point at the glyph's advance position. The adapter applies
         // `bounds * scale` and the y-flip from here.
@@ -378,12 +389,15 @@ fn outline_blob(
     // from, so there is no `BlueZones` to pass; `extract_slug_glyph`'s own
     // `SfntFace`-backed path is the only one blue zones actually reach (#261
     // follow-up scope item 3).
-    let path = match blob_key.hint {
-        Some(spec) => {
-            let scale = spec.scale_px_per_unit(units_per_em);
-            glyph_outline_to_path(&hint_outline(&outline, scale, spec.mode))
-        }
-        None => glyph_outline_to_path(&outline),
+    let hinted = blob_key.hint.map(|spec| {
+        let scale = spec.scale_px_per_unit(units_per_em);
+        hint_outline(&outline, scale, spec.mode)
+    });
+    let shaped = hinted.as_ref().unwrap_or(&outline);
+    // The weight goes on the hinted outline, as for an SFNT face.
+    let path = match blob_key.outset {
+        0 => glyph_outline_to_path(shaped),
+        outset => glyph_outline_to_path(&outset_outline(shaped, outset)),
     };
     cache.with(|cache| {
         match cache.encode_with_units_per_em(blob_key.clone(), &path, units_per_em) {
@@ -516,6 +530,7 @@ pub fn expand_slug_text(
         text_system,
         cache,
         &mut (),
+        Weighing::here(None),
     )
 }
 
@@ -546,9 +561,11 @@ pub(crate) fn expand_slug_text_in(
     text_system: &dyn TextSystem,
     cache: &mut impl GlyphBlobs,
     hidden: &mut dyn HiddenText,
+    weighing: Weighing,
 ) -> Vec<Primitive> {
     let mut out = Vec::with_capacity(primitives.len());
     let mut transform_stack: Vec<crate::types::ActiveTransform> = Vec::new();
+    let mut parts: Vec<TextSmoothing> = Vec::new();
     // Selectable, rich and prepared text comes laid out, a run at a time.
     let positioned = primitives.iter().filter_map(|primitive| match primitive {
         Primitive::PositionedText { run, origin, .. } => Some((&**run, *origin)),
@@ -562,10 +579,15 @@ pub(crate) fn expand_slug_text_in(
     );
     for primitive in primitives {
         hidden.see(primitive, transform_stack.last());
+        let weigh = weighing.weighs(parts.last().copied());
         match primitive {
             Primitive::PushTransform(_) | Primitive::PopTransform => {
                 crate::render::apply_transform_primitive(primitive, &mut transform_stack);
                 out.push(primitive.clone());
+            }
+            Primitive::PushTextSmoothing(part) => parts.push(*part),
+            Primitive::PopTextSmoothing => {
+                parts.pop();
             }
             Primitive::Text(text) => {
                 let still = transform_stack.is_empty();
@@ -585,6 +607,7 @@ pub(crate) fn expand_slug_text_in(
                         .is_none_or(|t| t.affine == Affine2::IDENTITY),
                     text_system,
                     cache,
+                    weigh,
                 );
                 if still {
                     hidden.drawn(text, &expanded);
@@ -612,6 +635,7 @@ pub(crate) fn expand_slug_text_in(
                     active_node_scale(&transform_stack),
                     [origin.x, origin.y],
                     *color,
+                    weigh,
                 );
                 for glyph in &mut result.glyphs {
                     glyph.snap_baseline |= painted.is_some();
@@ -874,6 +898,7 @@ fn expand_text_primitive(
     upright: bool,
     text_system: &dyn TextSystem,
     cache: &mut impl GlyphBlobs,
+    weigh: bool,
 ) -> Vec<Primitive> {
     if text.content.is_empty() {
         return vec![Primitive::Text(text.clone())];
@@ -938,6 +963,7 @@ fn expand_text_primitive(
                 node_scale,
                 [text.rect.origin.x, text.rect.origin.y],
                 text.style.color,
+                weigh,
             );
             out.extend(result.glyphs.into_iter().map(|mut glyph| {
                 // Large text too: a browser paints every baseline on a pixel.

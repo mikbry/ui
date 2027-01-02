@@ -185,6 +185,7 @@ impl Menubars {
         metrics: &paint::Metrics<'_>,
         focused: Option<NodeId>,
         backdrop: crate::types::Color,
+        tree: &mikui_runtime::AppTree,
     ) -> bool {
         let Some(id) = focused else { return false };
         let Some(mount) = self.mounts.get_mut(&id) else {
@@ -211,6 +212,7 @@ impl Menubars {
                 anchor,
                 self.popup.as_ref(),
                 backdrop,
+                tree.get(id),
             )
         }) else {
             self.close(Some(id));

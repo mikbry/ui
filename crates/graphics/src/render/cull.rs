@@ -15,6 +15,9 @@ pub(crate) struct DrawSwitches {
     pub(crate) mask_per_draw: bool,
     #[cfg(feature = "slug")]
     pub(crate) glyphs_per_draw: bool,
+    /// Give text the system's weight on every system.
+    #[cfg(feature = "slug")]
+    pub(crate) weigh_text: bool,
     /// Draws left out.
     pub(crate) skipped: u32,
     /// Texts left unexpanded.
@@ -271,13 +274,13 @@ mod text {
             ink.frame = frame;
             let [x0, y0, x1, y1] = ink.edges;
             let (at, [x, y]) = (text.rect.origin, self.pixel_ratios);
-            // Two pixels to spare: a baseline snaps to the pixels, and
-            // the sums here round.
+            // Three pixels to spare: a baseline snaps to the pixels, the
+            // sums here round, and the box may be of a lighter weight.
             let edges = [
-                (at.x + x0) * x - 2.0,
-                (at.y + y0) * y - 2.0,
-                (at.x + x1) * x + 2.0,
-                (at.y + y1) * y + 2.0,
+                (at.x + x0) * x - 3.0,
+                (at.y + y0) * y - 3.0,
+                (at.x + x1) * x + 3.0,
+                (at.y + y1) * y + 3.0,
             ];
             let hidden = !self.cull.overlaps(self.clips.last().copied(), edges);
             // Asked for all the same, so that the text system keeps the lines:

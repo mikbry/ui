@@ -1,7 +1,7 @@
 use super::{Snapshot, WgpuApp};
 use crate::components::{menu_rows, popover_rect, scrollbar, MenuRow};
 use crate::types::{rect_contains, CornerRadii, Point, Rect, Size};
-use crate::walker::HitTestEntry;
+use crate::walker::{text_smoothing, HitTestEntry};
 use mikui_core::overlay::Side;
 use mikui_runtime::{AppTree, NodeId};
 use std::sync::Weak;
@@ -202,6 +202,7 @@ impl Popup {
             });
         }
         popup.at = app.scene.primitives.len();
+        let part = text_smoothing::open(&mut app.scene, tree.get(owner));
         app.scene.push_clip(rect);
         let from = app.scene.primitives.len();
         menu_rows(&mut app.scene, rect, None, &rows, theme);
@@ -222,6 +223,7 @@ impl Popup {
             scrollbar(&mut app.scene, track, thumb, &theme.scrollbar());
         }
         app.scene.pop_clip();
+        text_smoothing::close(&mut app.scene, part);
         // Cover underlying controls even on padding, disabled rows and empty results.
         // Selection is resolved by the original index, never a positional ActionId.
         app.hit_tests.push(HitTestEntry {

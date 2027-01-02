@@ -419,6 +419,14 @@ pub enum Primitive {
     PushTransform(NodeTransform),
     /// End the most recently opened [`Primitive::PushTransform`] scope.
     PopTransform,
+    /// Text up to the matching [`Primitive::PopTextSmoothing`] is drawn with
+    /// this setting instead of the renderer's; the innermost wins. The walker
+    /// puts the pair around a node with the class `antialiased` or
+    /// `subpixel-antialiased`. It has no geometry, and expanding the text into
+    /// Slug glyphs takes it out of the scene.
+    PushTextSmoothing(crate::TextSmoothing),
+    /// End the most recently opened [`Primitive::PushTextSmoothing`] part.
+    PopTextSmoothing,
     /// Open an offscreen-layer-compositing scope (#533). See
     /// [`DisabledLayerMarker`]'s own doc for the full contract.
     PushLayer(DisabledLayerMarker),

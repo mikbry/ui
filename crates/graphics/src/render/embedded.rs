@@ -102,6 +102,8 @@ use crate::types::ActiveTransform;
 use crate::Scene;
 
 #[cfg(feature = "slug")]
+use crate::TextSmoothing;
+#[cfg(feature = "slug")]
 use mikui_vector::{SlugBlobCache, SlugConfig};
 #[cfg(feature = "slug")]
 use mikui_wgpu::{SlugAdapter, SlugDrawList, SlugRun};
@@ -386,6 +388,8 @@ impl TriangleGeometry {
                 | PopClip
                 | PushTransform(_)
                 | PopTransform
+                | PushTextSmoothing(_)
+                | PopTextSmoothing
                 | PushLayer(_)
                 | PopLayer
                 | Backdrop(_)
@@ -516,6 +520,8 @@ pub struct EmbeddedRenderer {
     /// default, so a host that never opts in keeps byte-identical output.
     #[cfg(feature = "slug")]
     slug_hinting: HintingMode,
+    #[cfg(feature = "slug")]
+    text_smoothing: Option<TextSmoothing>,
     /// Persistent Slug blob cache backing [`crate::slug_text::expand_slug_text`]
     /// — held across frames (like [`super::Renderer::slug_text_cache`]) so a
     /// warm cache never re-decodes or re-encodes an already-seen glyph.
@@ -614,6 +620,8 @@ impl EmbeddedRenderer {
             slug_font_id_medium: None,
             #[cfg(feature = "slug")]
             slug_hinting: HintingMode::None,
+            #[cfg(feature = "slug")]
+            text_smoothing: None,
             #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
             triangle_geometry: None,
@@ -740,6 +748,21 @@ impl EmbeddedRenderer {
     #[cfg(feature = "slug")]
     pub fn set_slug_hinting(&mut self, hinting: HintingMode) {
         self.slug_hinting = hinting;
+    }
+
+    /// Select how heavy text on the Slug lane is drawn — mirrors
+    /// [`super::SurfaceRenderer::set_text_smoothing`]. Until it is called,
+    /// nothing is weighed, not even a part of a scene that asks for it.
+    #[cfg(feature = "slug")]
+    pub fn set_text_smoothing(&mut self, smoothing: TextSmoothing) {
+        self.text_smoothing = Some(smoothing);
+    }
+
+    /// The glyph outlines stored now, and those built since the start.
+    #[cfg(feature = "slug")]
+    #[doc(hidden)]
+    pub fn slug_outline_counts(&self) -> (usize, u64) {
+        (self.slug_text_cache.len(), self.slug_text_cache.misses())
     }
 
     /// Register a host-owned texture already in VRAM on this renderer's own
@@ -974,7 +997,7 @@ impl EmbeddedRenderer {
             || text_system.has_system_fonts()
             || crate::slug_text::has_positioned_slug_text(&scene.primitives))
         .then(|| {
-            crate::slug_text::expand_slug_text(
+            crate::slug_text::expand_slug_text_in(
                 &scene.primitives,
                 slug_font_id,
                 slug_font_id_bold,
@@ -983,6 +1006,8 @@ impl EmbeddedRenderer {
                 device_pixel_ratio,
                 text_system,
                 &mut self.slug_text_cache,
+                &mut (),
+                crate::text_smoothing::Weighing::here(self.text_smoothing),
             )
         });
         #[cfg(feature = "slug")]
@@ -3018,10 +3043,10 @@ mod tests {
                     EmbeddedColorSpace::EncodedUnorm,
                 );
                 let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
-                let large_glyph = |color| {
+                let large_glyph = |curves, color| {
                     let mut blob = square_glyph();
                     let outline = Arc::make_mut(&mut blob);
-                    outline.curves.resize(8192, outline.curves[0]);
+                    outline.curves.resize(curves, outline.curves[0]);
                     PlacedSlugGlyph {
                         blob,
                         origin_px: [7.0, 57.0],
@@ -3033,12 +3058,12 @@ mod tests {
                         rotation: 0.0,
                     }
                 };
-                let green = large_glyph([0.0, 1.0, 0.0, 1.0]);
+                let green = large_glyph(8192, [0.0, 1.0, 0.0, 1.0]);
                 for glyph in [
                     green.clone(),
                     green,
-                    large_glyph([0.0, 0.0, 1.0, 1.0]),
-                    large_glyph([1.0, 0.0, 0.0, 1.0]),
+                    large_glyph(16384, [0.0, 0.0, 1.0, 1.0]),
+                    large_glyph(16384, [1.0, 0.0, 0.0, 1.0]),
                 ] {
                     // Separate Slug lane draws, including two using the same arena.
                     scene.push_transform(crate::types::NodeTransform {
@@ -3064,20 +3089,21 @@ mod tests {
                 );
                 let arena_bytes = 448 * 1024;
                 let geometry_bytes = 8192 * 24 + 2 * 16 + 4 * 4;
+                let larger_bytes = geometry_bytes + 8192 * 24;
                 assert_eq!(embedded.slug_geometry_cache_stats().gpu_evictions, 1);
                 assert_eq!(
                     embedded.last_frame_slug_geometry_resident_bytes(),
-                    2 * arena_bytes
+                    arena_bytes + 2 * arena_bytes
                 );
                 assert_eq!(
                     embedded.last_frame_slug_geometry_uploaded_bytes(),
-                    3 * geometry_bytes
+                    geometry_bytes + 2 * larger_bytes
                 );
                 assert_eq!(
                     embedded.last_frame_slug_bytes(),
                     // Two runs share the first arena and viewport. The new
                     // arena and transient fallback each need their own.
-                    3 * 16 + 4 * 112 + geometry_bytes as usize
+                    3 * 16 + 4 * 112 + larger_bytes as usize
                 );
                 host.queue().submit([encoder.finish()]);
                 assert_eq!(

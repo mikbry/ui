@@ -140,7 +140,7 @@ pub mod prelude {
     pub use mikui_runtime::reconcile::NodeKey;
     pub use mikui_runtime::{
         ButtonVariantParseError, IconDocument, ImageFitParseError, ImageFormat, NodeId,
-        TextVariantParseError,
+        TextSmoothing, TextVariantParseError,
     };
     pub use mikui_style::drawer::DrawerRecipe;
     pub use mikui_style::dropdown_menu::MenuRecipe;
