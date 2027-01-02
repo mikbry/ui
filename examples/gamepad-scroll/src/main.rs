@@ -183,7 +183,7 @@ impl Host {
 
 impl ApplicationHandler for Host {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        self.app.resumed(event_loop);
+        mikui_graphics::winit_loop::WinitLoop::resumed(&mut self.app, event_loop);
     }
 
     fn window_event(
@@ -192,7 +192,12 @@ impl ApplicationHandler for Host {
         window_id: WindowId,
         event: WindowEvent,
     ) {
-        self.app.window_event(event_loop, window_id, event);
+        mikui_graphics::winit_loop::WinitLoop::window_event(
+            &mut self.app,
+            event_loop,
+            window_id,
+            event,
+        );
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -202,7 +207,7 @@ impl ApplicationHandler for Host {
         }
         // Let the app consume its redraw flag (it also sets its own
         // control flow), then keep the loop waking to poll the pad.
-        self.app.about_to_wait(event_loop);
+        mikui_graphics::winit_loop::WinitLoop::about_to_wait(&mut self.app, event_loop);
         #[cfg(feature = "game")]
         if self.pad.is_some() {
             event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(

@@ -1,4 +1,5 @@
-//! Winit `ApplicationHandler` shell that drives the mikui-graphics renderer.
+//! The app shell that drives the mikui-graphics renderer. On winit its loop
+//! is `mikui_native::winit_loop`, which it answers as `Hosted`.
 //!
 //! Sprint 5 (issue #56): the app shell now drives the
 //! [`mikui_runtime::AppTree`] declarative path end-to-end. On each frame
@@ -47,15 +48,10 @@ mod plain_font;
 #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
 pub use plain_font::{FontFaces, FontMode, FontPreference};
 
-#[cfg(not(target_arch = "wasm32"))]
-#[cfg(winit_shell)]
-use winit::{
-    application::ApplicationHandler,
-    event_loop::{ActiveEventLoop, ControlFlow},
-    window::{WindowAttributes, WindowId},
-};
+#[cfg(all(winit_shell, any(test, target_os = "macos")))]
+use winit::window::WindowAttributes;
 
-#[cfg(winit_shell)]
+#[cfg(all(winit_shell, target_os = "macos"))]
 use crate::platform::Window;
 #[cfg(winit_shell)]
 use crate::platform::WindowEvent;
@@ -1917,7 +1913,7 @@ impl WgpuApp {
     /// nothing else schedules a repaint on an idle window, so without this
     /// the previous frame would stay on screen indefinitely while
     /// hit-testing had already moved on to the new coordinates.
-    /// [`WgpuApp::about_to_wait`] is what turns this into the actual
+    /// The loop's tick before it sleeps (`Hosted::tick`) is what turns this into the actual
     /// `request_redraw()` call on its next tick.
     pub fn set_ui_scale(&mut self, ui_scale: f32) {
         if !ui_scale.is_finite() {
@@ -3251,7 +3247,7 @@ impl WgpuApp {
     /// would never be told to stop drawing the previous one either.
     ///
     /// No-op when: the app owns a winit window (`WgpuApp::with_app_tree` run
-    /// through [`WgpuApp`]'s own `ApplicationHandler`/`run` loop) — that
+    /// through the loop of `mikui_native::winit_loop`) — that
     /// path's own `Resized`/`ScaleFactorChanged` handlers already own
     /// viewport sync and must stay the single writer; or the reported size
     /// is zero (a minimized/occluded host surface) — mirrors the existing
@@ -3650,14 +3646,19 @@ impl WgpuApp {
     }
 
     #[cfg(all(winit_shell, not(target_arch = "wasm32")))]
-    fn window_attributes(&self) -> WindowAttributes {
+    fn window_request(&self) -> mikui_native::winit_window::WindowRequest {
         let viewport = self.scene.viewport;
-        mikui_native::winit_window::attributes(&mikui_native::winit_window::WindowRequest {
+        mikui_native::winit_window::WindowRequest {
             title: self.window_title.clone(),
             size: (viewport.width as f64, viewport.height as f64),
             embedded_titlebar: self.embedded_titlebar,
             vibrancy: self.vibrancy,
-        })
+        }
+    }
+
+    #[cfg(all(winit_shell, test))]
+    fn window_attributes(&self) -> WindowAttributes {
+        mikui_native::winit_window::attributes(&self.window_request())
     }
 
     /// Fire the action attached to `click_hit` through the tree's
@@ -5766,7 +5767,7 @@ impl WgpuApp {
         // physical press the user just made over this window. Treating
         // either as ours would arm (or silently fire) a Button the user
         // never actually pressed/released while this window had focus.
-        // `WgpuApp::window_event`'s `WindowEvent::Focused(false)` arm is
+        // The app's own `WindowEvent::Focused(false)` arm is
         // what actually cancels a pending press on focus loss; rejecting
         // the synthetic event here just stops it being misread as that
         // real release in the first place.
@@ -9520,50 +9521,46 @@ enum ShellEnd {
 }
 
 #[cfg(winit_shell)]
-fn end_event_loop(event_loop: &ActiveEventLoop, end: Option<ShellEnd>) {
-    match end {
-        None => return,
-        Some(ShellEnd::Close) => {}
-        Some(ShellEnd::Start(error) | ShellEnd::Render(error)) => {
-            eprintln!("mikui-graphics: {error}");
+impl From<ShellEnd> for mikui_native::winit_loop::End {
+    fn from(end: ShellEnd) -> Self {
+        match end {
+            ShellEnd::Close => Self::Close,
+            ShellEnd::Start(error) | ShellEnd::Render(error) => Self::Failed(error),
         }
     }
-    event_loop.exit();
 }
 
+/// What the loop of winit asks of the app (`mikui_native::winit_loop`): the
+/// app names no type of winit for it.
 #[cfg(all(winit_shell, not(target_arch = "wasm32")))]
-impl ApplicationHandler for WgpuApp {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let mut end = None;
-        self.shell_resumed(
-            |attributes| {
-                event_loop
-                    .create_window(attributes)
-                    .map(Arc::new)
-                    .map_err(|error| error.to_string())
-            },
-            &mut end,
-        );
-        end_event_loop(event_loop, end);
+impl mikui_native::winit_loop::Hosted for WgpuApp {
+    fn window_request(&self) -> mikui_native::winit_window::WindowRequest {
+        WgpuApp::window_request(self)
     }
 
-    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+    fn start(
+        &mut self,
+        open: &mut dyn FnMut() -> Result<Rc<dyn mikui_core::platform::HostWindow>, String>,
+    ) -> Option<mikui_native::winit_loop::End> {
+        let mut end = None;
+        self.host_resumed(open, &mut end);
+        end.map(Into::into)
+    }
+
+    fn pause(&mut self) {
         self.set_surface_suspended(true);
     }
 
-    fn window_event(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        window_id: WindowId,
-        event: winit::event::WindowEvent,
-    ) {
-        let mut end = None;
-        let event = mikui_native::winit_events::window_event(&event);
-        self.shell_window_event(window_id, event, &mut end);
-        end_event_loop(event_loop, end);
+    fn window(&self) -> Option<Rc<dyn mikui_core::platform::HostWindow>> {
+        self.state.as_ref().map(|state| Rc::clone(&state.window))
     }
 
-    #[cfg(winit_shell)]
+    fn event(&mut self, event: WindowEvent) -> Option<mikui_native::winit_loop::End> {
+        let mut end = None;
+        self.host_window_event(event, &mut end);
+        end.map(Into::into)
+    }
+
     /// Resize-active redraw pump (#99). macOS fires `Resized` continuously
     /// during a live-resize gesture; between events the OS may present a
     /// frame at the new layer size before the next rendered frame catches
@@ -9591,36 +9588,13 @@ impl ApplicationHandler for WgpuApp {
     /// Sleep until the earliest Spinner frame, caret or HoverCard transition,
     /// Toast expiry or presentation retry. Without a deadline the window
     /// can wait indefinitely.
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let next_deadline = self.on_about_to_wait_tick();
-        event_loop.set_control_flow(match next_deadline {
-            Some(deadline) => ControlFlow::WaitUntil(deadline),
-            None => ControlFlow::Wait,
-        });
+    fn tick(&mut self) -> Option<std::time::Instant> {
+        self.on_about_to_wait_tick()
     }
 }
 
 #[cfg(all(winit_shell, not(target_arch = "wasm32")))]
 impl WgpuApp {
-    /// The body of `resumed`. `open` creates the window, or hands over the one
-    /// the platform already made.
-    fn shell_resumed(
-        &mut self,
-        open: impl FnOnce(WindowAttributes) -> Result<Arc<Window>, String>,
-        end: &mut Option<ShellEnd>,
-    ) {
-        let attributes = self.window_attributes();
-        self.host_resumed(
-            || {
-                let window = open(attributes)?;
-                let window: Rc<dyn mikui_core::platform::HostWindow> =
-                    Rc::new(mikui_native::winit_window::WinitWindow::new(window));
-                Ok(window)
-            },
-            end,
-        );
-    }
-
     /// The app may draw: it takes the window that `open` gives, unless it has
     /// one.
     fn host_resumed(
@@ -9732,28 +9706,6 @@ impl WgpuApp {
                     "failed to initialize renderer: {error}"
                 )));
             }
-        }
-    }
-
-    /// The body of `window_event`.
-    fn shell_window_event(
-        &mut self,
-        window_id: WindowId,
-        event: WindowEvent,
-        end: &mut Option<ShellEnd>,
-    ) {
-        if self
-            .state
-            .as_ref()
-            .and_then(|state| {
-                state
-                    .window
-                    .as_any()
-                    .downcast_ref::<mikui_native::winit_window::WinitWindow>()
-            })
-            .is_some_and(|window| window.window().id() == window_id)
-        {
-            self.own_window_event(event, end);
         }
     }
 
@@ -11105,7 +11057,7 @@ mod tests {
     #[test]
     fn about_to_wait_consumes_the_redraw_requested_flag() {
         // Calls `on_about_to_wait_tick` directly — the real `about_to_wait`
-        // (the `ApplicationHandler` trait method) needs a live
+        // (`mikui_native::winit_loop::WinitLoop`) needs a live
         // `&ActiveEventLoop`, which can't be constructed outside a
         // running winit event loop, but it never reads that parameter;
         // `on_about_to_wait_tick` is the same logic with that

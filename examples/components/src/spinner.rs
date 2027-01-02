@@ -87,7 +87,7 @@ impl WindowSmoke {
                 println!("Spinner rotated {turns:.3} turns in {elapsed:.3}s");
                 set_reduced_motion(true);
                 app.request_redraw();
-                winit::application::ApplicationHandler::about_to_wait(app, events);
+                mikui_graphics::winit_loop::WinitLoop::about_to_wait(app, events);
                 self.phase = Phase::Reduced;
             }
             Phase::Reduced => {
@@ -97,14 +97,14 @@ impl WindowSmoke {
                 println!("Reduced motion kept the status visible with no deadline");
                 set_reduced_motion(false);
                 app.request_redraw();
-                winit::application::ApplicationHandler::about_to_wait(app, events);
+                mikui_graphics::winit_loop::WinitLoop::about_to_wait(app, events);
                 self.phase = Phase::Resumed;
             }
             Phase::Resumed if *angle != 0.0 && matches!(flow, ControlFlow::WaitUntil(_)) => {
                 // Indeterminate Progress must stay static after Spinner unmounts.
                 catalogue.select(app, catalogue::find("progress").unwrap())?;
                 app.request_redraw();
-                winit::application::ApplicationHandler::about_to_wait(app, events);
+                mikui_graphics::winit_loop::WinitLoop::about_to_wait(app, events);
                 self.phase = Phase::Removed;
             }
             _ => {}

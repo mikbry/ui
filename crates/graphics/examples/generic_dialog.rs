@@ -493,7 +493,7 @@ mod native {
         }
 
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-            self.app.resumed(event_loop);
+            mikui_graphics::winit_loop::WinitLoop::resumed(&mut self.app, event_loop);
             self.rebuild();
         }
 
@@ -544,7 +544,12 @@ mod native {
                     WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. }
                 );
             if !routed.routed.is_consumed() {
-                self.app.window_event(event_loop, id, event);
+                mikui_graphics::winit_loop::WinitLoop::window_event(
+                    &mut self.app,
+                    event_loop,
+                    id,
+                    event,
+                );
             }
             if resize {
                 self.router.route_cursor_left();
@@ -564,7 +569,7 @@ mod native {
 
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
             self.expire_toasts(Instant::now());
-            self.app.about_to_wait(event_loop);
+            mikui_graphics::winit_loop::WinitLoop::about_to_wait(&mut self.app, event_loop);
             if let Some(deadline) = self.toast.stack.next_deadline() {
                 let deadline = match event_loop.control_flow() {
                     ControlFlow::Wait => deadline,

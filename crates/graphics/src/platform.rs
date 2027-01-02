@@ -5,7 +5,7 @@
 //! the window itself is a [`mikui_core::platform::HostWindow`]. Only the code
 //! that opens a window of winit names winit's type.
 
-#[cfg(winit_shell)]
+#[cfg(all(winit_shell, target_os = "macos"))]
 pub use winit::window::Window;
 
 /// The physical key for a macOS virtual key code, as AppKit reports it.

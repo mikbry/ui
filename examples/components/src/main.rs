@@ -77,7 +77,7 @@ mod desktop {
             if let Some(Smoke::PendingToast(entry)) = self.smoke {
                 self.catalogue.select(&mut self.app, entry)?;
             }
-            self.app.about_to_wait(event_loop);
+            mikui_graphics::winit_loop::WinitLoop::about_to_wait(&mut self.app, event_loop);
             let flow = event_loop.control_flow();
             match &mut self.smoke {
                 Some(Smoke::Spinner(smoke)) => {
@@ -115,13 +115,18 @@ mod desktop {
 
     impl ApplicationHandler<Event> for Desktop {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-            self.app.resumed(event_loop);
+            mikui_graphics::winit_loop::WinitLoop::resumed(&mut self.app, event_loop);
         }
 
         fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
             let redraw = matches!(event, WindowEvent::RedrawRequested);
             let viewport = self.app.scene().viewport;
-            self.app.window_event(event_loop, id, event);
+            mikui_graphics::winit_loop::WinitLoop::window_event(
+                &mut self.app,
+                event_loop,
+                id,
+                event,
+            );
             if self.app.scene().viewport != viewport {
                 reveal_focus_after_resize(&mut self.app);
             }
@@ -140,7 +145,7 @@ mod desktop {
         }
 
         fn suspended(&mut self, event_loop: &ActiveEventLoop) {
-            self.app.suspended(event_loop);
+            mikui_graphics::winit_loop::WinitLoop::suspended(&mut self.app, event_loop);
         }
 
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

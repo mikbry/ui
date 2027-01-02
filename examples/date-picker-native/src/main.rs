@@ -31,7 +31,7 @@ impl Host {
 }
 impl ApplicationHandler for Host {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        self.app.resumed(event_loop);
+        mikui_graphics::winit_loop::WinitLoop::resumed(&mut self.app, event_loop);
         self.rebuild();
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
@@ -117,7 +117,7 @@ impl ApplicationHandler for Host {
             self.app
                 .set_scene(self.recipe.scene(self.app.scene().viewport));
         }
-        self.app.window_event(event_loop, id, event);
+        mikui_graphics::winit_loop::WinitLoop::window_event(&mut self.app, event_loop, id, event);
         if redraw {
             if let Some(frames) = &mut self.smoke_frames {
                 *frames += 1;
@@ -135,7 +135,7 @@ impl ApplicationHandler for Host {
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.app.about_to_wait(event_loop);
+        mikui_graphics::winit_loop::WinitLoop::about_to_wait(&mut self.app, event_loop);
     }
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {

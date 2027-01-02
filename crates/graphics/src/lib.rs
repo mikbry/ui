@@ -168,6 +168,9 @@ mod render_outcome;
 pub mod retained_label;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod window_renderer;
+/// The loop of winit for a [`WgpuApp`] that asks for its window itself.
+#[cfg(winit_shell)]
+pub use mikui_native::winit_loop;
 #[cfg(winit_shell)]
 pub use mikui_native::winit_platform;
 

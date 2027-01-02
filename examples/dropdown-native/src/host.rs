@@ -73,7 +73,7 @@ impl Host {
 }
 impl ApplicationHandler for Host {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        self.app.resumed(event_loop);
+        mikui_graphics::winit_loop::WinitLoop::resumed(&mut self.app, event_loop);
         if self.smoke_deadline.is_some() {
             if let Some((renderer, device)) = self
                 .app
@@ -157,7 +157,7 @@ impl ApplicationHandler for Host {
         self.dispatch(action);
         let redraw = matches!(event, WindowEvent::RedrawRequested);
         let previous_viewport = self.app.scene().viewport;
-        self.app.window_event(event_loop, id, event);
+        mikui_graphics::winit_loop::WinitLoop::window_event(&mut self.app, event_loop, id, event);
         self.finish_window_event(redraw, previous_viewport);
         if redraw && self.smoke_deadline.is_some() {
             if self.app.presented_frame_count() >= WINDOW_SMOKE_FRAMES {
@@ -168,7 +168,7 @@ impl ApplicationHandler for Host {
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.app.about_to_wait(event_loop);
+        mikui_graphics::winit_loop::WinitLoop::about_to_wait(&mut self.app, event_loop);
         if let Some(deadline) = self.smoke_deadline {
             if Instant::now() >= deadline {
                 event_loop.exit();

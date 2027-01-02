@@ -17,7 +17,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let (app, _) = fixture::demo(scale);
     let mut app = app.with_window_title("Plain font preference — select and restore");
-    winit::event_loop::EventLoop::new()?.run_app(&mut app)?;
+    winit::event_loop::EventLoop::new()?
+        .run_app(&mut mikui_graphics::winit_loop::Handler(&mut app))?;
     Ok(())
 }
 

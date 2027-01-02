@@ -239,7 +239,7 @@ mod native {
     }
     impl ApplicationHandler for Host {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-            self.app.resumed(event_loop);
+            mikui_graphics::winit_loop::WinitLoop::resumed(&mut self.app, event_loop);
         }
         fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
             match &event {
@@ -310,7 +310,12 @@ mod native {
                 _ => {}
             }
             let redraw = !matches!(event, WindowEvent::RedrawRequested);
-            self.app.window_event(event_loop, id, event);
+            mikui_graphics::winit_loop::WinitLoop::window_event(
+                &mut self.app,
+                event_loop,
+                id,
+                event,
+            );
             self.recipe.viewport = self.app.scene().viewport;
             self.app.set_scene(self.recipe.paint());
             if redraw {
@@ -318,7 +323,7 @@ mod native {
             }
         }
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-            self.app.about_to_wait(event_loop);
+            mikui_graphics::winit_loop::WinitLoop::about_to_wait(&mut self.app, event_loop);
         }
     }
 

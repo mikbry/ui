@@ -91,6 +91,9 @@ pub mod wayland_ime;
 /// What a window of winit reports, in neutral types.
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub mod winit_events;
+/// The loop of winit for an app that asks for its one window itself.
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+pub mod winit_loop;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub mod winit_platform;
 /// A window of winit as the neutral window contract.

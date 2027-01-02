@@ -398,7 +398,7 @@ mod windows {
                 return;
             }
             // The first window, through the application's own path.
-            self.app.resumed(event_loop);
+            mikui_graphics::winit_loop::WinitLoop::resumed(&mut self.app, event_loop);
             let application = self.app.application_renderer();
             let built = pipelines(application);
 
@@ -417,12 +417,16 @@ mod windows {
             // An occluded window's turn lets the lost device go.
             let application = application.clone();
             let id = WindowId::dummy();
-            self.app
-                .window_event(event_loop, id, WindowEvent::Occluded(true));
+            mikui_graphics::winit_loop::WinitLoop::window_event(
+                &mut self.app,
+                event_loop,
+                id,
+                WindowEvent::Occluded(true),
+            );
             let held = application.__debug_held_device();
             application.__debug_lose_device();
             assert!(held.upgrade().is_some());
-            self.app.about_to_wait(event_loop);
+            mikui_graphics::winit_loop::WinitLoop::about_to_wait(&mut self.app, event_loop);
             assert!(held.upgrade().is_none(), "winit: the old device is held");
             assert!(application.device().is_none(), "an attempt was made");
             winit_losses(event_loop);

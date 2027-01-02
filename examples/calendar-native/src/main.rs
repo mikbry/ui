@@ -20,7 +20,7 @@ struct Host {
 
 impl ApplicationHandler for Host {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        self.app.resumed(event_loop);
+        mikui_graphics::winit_loop::WinitLoop::resumed(&mut self.app, event_loop);
         self.recipe.borrow_mut().sync_mount(&self.app);
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, window: WindowId, event: WindowEvent) {
@@ -101,7 +101,12 @@ impl ApplicationHandler for Host {
             _ => {}
         }
         let redraw = !matches!(event, WindowEvent::RedrawRequested);
-        self.app.window_event(event_loop, window, event);
+        mikui_graphics::winit_loop::WinitLoop::window_event(
+            &mut self.app,
+            event_loop,
+            window,
+            event,
+        );
         self.recipe.borrow_mut().sync_mount(&self.app);
         if !redraw {
             if let Some(frames) = &mut self.smoke_frames {
@@ -125,7 +130,7 @@ impl ApplicationHandler for Host {
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.app.about_to_wait(event_loop);
+        mikui_graphics::winit_loop::WinitLoop::about_to_wait(&mut self.app, event_loop);
         self.recipe.borrow_mut().sync_mount(&self.app);
     }
 }

@@ -196,7 +196,7 @@ impl ApplicationHandler<Wake> for Host {
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        self.projection.app.resumed(event_loop);
+        mikui_graphics::winit_loop::WinitLoop::resumed(&mut self.projection.app, event_loop);
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Wake) {
@@ -219,14 +219,19 @@ impl ApplicationHandler<Wake> for Host {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let redraw = matches!(event, WindowEvent::RedrawRequested);
-        self.projection.app.window_event(event_loop, id, event);
+        mikui_graphics::winit_loop::WinitLoop::window_event(
+            &mut self.projection.app,
+            event_loop,
+            id,
+            event,
+        );
         if redraw && (self.projection.latest.completed == 0 || self.projection.scene_is_current()) {
             self.rendered = Some(self.projection.latest.completed);
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.projection.app.about_to_wait(event_loop);
+        mikui_graphics::winit_loop::WinitLoop::about_to_wait(&mut self.projection.app, event_loop);
         // No polling or timer drives delivery. The worker starts each batch
         // only after the previous state reached the backend redraw callback.
         if event_loop.control_flow() == ControlFlow::Wait

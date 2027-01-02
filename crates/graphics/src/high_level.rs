@@ -593,11 +593,13 @@ impl Mikui {
 
         #[cfg(winit_shell)]
         {
-            let event_loop = winit::event_loop::EventLoop::new()
-                .map_err(|e| MikuiError::initialization(format!("event loop init failed: {e}")))?;
-            event_loop
-                .run_app(&mut app)
-                .map_err(|e| MikuiError::rendering(format!("event loop run failed: {e}")))
+            use mikui_native::winit_loop::RunError;
+            mikui_native::winit_loop::run(&mut app).map_err(|error| match error {
+                RunError::Start(e) => {
+                    MikuiError::initialization(format!("event loop init failed: {e}"))
+                }
+                RunError::Run(e) => MikuiError::rendering(format!("event loop run failed: {e}")),
+            })
         }
         #[cfg(all(uikit_shell, not(winit_shell)))]
         return Err(MikuiError::initialization(
