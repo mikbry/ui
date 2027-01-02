@@ -6,8 +6,9 @@
 // Every value but `none` runs the steps of the tool.
 //
 //   REFERENCE=<value> node reference.mjs wants <system>/<name>
-// prints `yes` and exits 0, or prints `no` and exits 1. A wrong call or an error
-// exits 2, and only 1 means that the spec may be left out.
+// prints `yes` and exits 0, or prints `no` and exits 1. A wrong call exits 2. A
+// script that does not load exits 1 too, and prints nothing: leave a spec out
+// only when the answer is `no`.
 //
 // The value is read from the environment: it is made of file names of a pull
 // request, and text put into the command of a step is run by the shell.
