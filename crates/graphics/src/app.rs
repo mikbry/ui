@@ -1145,9 +1145,6 @@ struct WgpuAppState {
     _vibrancy_handle: Option<mikui_native::VibrancyHandle>,
     /// As the neutral contract: only the platform names its type.
     window: Rc<dyn mikui_core::platform::HostWindow>,
-    /// winit's name of that window, which its events carry.
-    #[cfg(winit_shell)]
-    id: WindowId,
     /// As a trait object: only who made it names its type.
     renderer: Box<dyn OwnedWindowRenderer>,
 }
@@ -9612,6 +9609,25 @@ impl WgpuApp {
         open: impl FnOnce(WindowAttributes) -> Result<Arc<Window>, String>,
         end: &mut Option<ShellEnd>,
     ) {
+        let attributes = self.window_attributes();
+        self.host_resumed(
+            || {
+                let window = open(attributes)?;
+                let window: Rc<dyn mikui_core::platform::HostWindow> =
+                    Rc::new(mikui_native::winit_window::WinitWindow::new(window));
+                Ok(window)
+            },
+            end,
+        );
+    }
+
+    /// The app may draw: it takes the window that `open` gives, unless it has
+    /// one.
+    fn host_resumed(
+        &mut self,
+        open: impl FnOnce() -> Result<Rc<dyn mikui_core::platform::HostWindow>, String>,
+        end: &mut Option<ShellEnd>,
+    ) {
         // Headless mode: walk once for the smoke gate, then exit without
         // ever creating a window or wgpu surface. Lets CI validate the
         // walker + registry wiring end-to-end on machines without a
@@ -9629,7 +9645,7 @@ impl WgpuApp {
         if self.state.is_some() {
             return;
         }
-        let window = match open(self.window_attributes()) {
+        let window = match open() {
             Ok(window) => window,
             Err(error) => {
                 *end = Some(ShellEnd::Start(format!("failed to create window: {error}")));
@@ -9646,7 +9662,7 @@ impl WgpuApp {
         // discarded local here would remove the view again immediately.
         #[cfg(target_os = "macos")]
         let vibrancy_handle = if self.vibrancy {
-            apply_vibrancy(&window)
+            mikui_native::winit_window::vibrancy_behind(&*window)
         } else {
             None
         };
@@ -9663,14 +9679,13 @@ impl WgpuApp {
             let dark = self.theme_mode.resolve_dark(
                 window
                     .theme()
-                    .map(|theme| theme == winit::window::Theme::Dark),
+                    .map(|theme| theme == crate::platform::Theme::Dark),
             );
             self.apply_theme_preset(dark);
         }
-        let window = mikui_native::winit_window::WinitWindow::new(window);
         match self
             .window_renderers
-            .renderer_of(&window, self.wants_transparent_surface())
+            .renderer_of(&*window, self.wants_transparent_surface())
         {
             Ok(mut renderer) => {
                 // The fonts the bridge chose for vector text, if any: `None`
@@ -9687,17 +9702,14 @@ impl WgpuApp {
                 // which is not the theme of an app that set one before its
                 // first window (#549).
                 renderer.set_clear_color(self.clear_color_for_theme(renderer.is_transparent()));
-                #[cfg(target_os = "linux")]
-                {
-                    let wayland = mikui_native::wayland_ime::is_wayland(window.window());
-                    self.ime_platform = if wayland { "wayland" } else { "x11" };
+                if let Some(system) = window.ime_system() {
+                    self.ime_platform = system;
                     // A host that runs through a `Platform` has asked for the wait.
-                    self.ime_events_trail |= wayland;
+                    self.ime_events_trail |= system == "wayland";
                 }
                 self.state = Some(WgpuAppState {
                     _vibrancy_handle: vibrancy_handle,
-                    id: window.window().id(),
-                    window: Rc::new(window),
+                    window,
                     renderer,
                 });
                 if self.core.is_some() {
@@ -9733,7 +9745,13 @@ impl WgpuApp {
         if self
             .state
             .as_ref()
-            .is_some_and(|state| state.id == window_id)
+            .and_then(|state| {
+                state
+                    .window
+                    .as_any()
+                    .downcast_ref::<mikui_native::winit_window::WinitWindow>()
+            })
+            .is_some_and(|window| window.window().id() == window_id)
         {
             self.own_window_event(event, end);
         }

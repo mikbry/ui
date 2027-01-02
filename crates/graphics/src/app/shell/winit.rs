@@ -155,16 +155,9 @@ impl WinitHost {
         &mut self,
         window: Option<Rc<dyn mikui_core::platform::HostWindow>>,
     ) -> Result<(), MikuiError> {
-        // The renderer of this crate draws in a window of winit (end: phase 4).
-        let native = window.and_then(|window| {
-            window
-                .as_any()
-                .downcast_ref::<mikui_native::winit_window::WinitWindow>()
-                .map(|window| Arc::clone(window.window()))
-        });
         let mut end = None;
         self.app
-            .shell_resumed(|_| native.ok_or_else(|| "no window".into()), &mut end);
+            .host_resumed(|| window.ok_or_else(|| "no window".into()), &mut end);
         ended(end)
     }
 

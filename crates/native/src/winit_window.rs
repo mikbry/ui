@@ -237,3 +237,12 @@ pub fn apply_vibrancy(window: &Window) -> Option<crate::VibrancyHandle> {
         ))
     }
 }
+
+/// [`apply_vibrancy`] for a window behind the neutral contract. `None` for a
+/// window that is not winit's.
+#[cfg(target_os = "macos")]
+#[must_use = "dropping the returned handle immediately removes the installed NSVisualEffectView"]
+pub fn vibrancy_behind(window: &dyn HostWindow) -> Option<crate::VibrancyHandle> {
+    let window = window.as_any().downcast_ref::<WinitWindow>()?;
+    apply_vibrancy(window.window())
+}
