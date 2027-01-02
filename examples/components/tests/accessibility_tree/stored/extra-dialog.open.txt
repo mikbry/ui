@@ -1,0 +1,9 @@
+> press AXButton "Edit profile": allowed yes, returned true
+>   on AXButton label="Edit profile" actions=press,set-focus
+>   tree: changed
+AXGroup/AXDialog label="Profile" help="Change how your name is shown."
+  AXHeading label="Profile" value=number:2
+  AXStaticText value=text:"Change how your name is shown."
+  AXGroup
+    AXButton label="Discard" focused actions=press,set-focus
+  AXButton label="Close" actions=press,set-focus

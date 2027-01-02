@@ -196,10 +196,15 @@ pub unsafe fn run(root: Id, window: Id, step: &str) -> Result<Done, String> {
     } else {
         let _ = write!(record, "{name:?}");
     }
-    if let Some(argument) = argument {
-        let _ = write!(record, " with {argument:?}");
-    }
     let before = line(element);
+    if let Some(argument) = argument {
+        // What is written to a password field stays in the step.
+        if matches!(verb, "set-value" | "set-selection") && before.contains("/AXSecureTextField") {
+            record.push_str(" with (not stored)");
+        } else {
+            let _ = write!(record, " with {argument:?}");
+        }
+    }
     let allowed = if allowed(element, method) {
         "yes"
     } else {

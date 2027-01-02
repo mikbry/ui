@@ -1,0 +1,3 @@
+AXGroup
+  AXGroup
+    AXButton label="Delete file" actions=press,set-focus

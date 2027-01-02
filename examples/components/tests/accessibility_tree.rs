@@ -9,6 +9,10 @@
 //! `CASES` are the openings and actions: `stored/<component>.<case>.txt`
 //! holds what each step returned and the tree afterwards.
 //!
+//! Last, `accessibility_tree/complete.rs` reads the stored files and demands
+//! what the bridge can publish. The name `completeness` runs that alone, with
+//! no display.
+//!
 //! `MIKUI_UPDATE_ACCESSIBILITY_TREE=1` writes the stored files, not under
 //! `CI`. `MIKUI_ACCESSIBILITY_TREE_OUT=<dir>` writes what was seen there.
 
@@ -17,6 +21,12 @@ fn main() {
     cases::main();
 }
 
+#[cfg(target_os = "macos")]
+#[path = "accessibility_tree/complete.rs"]
+mod complete;
+#[cfg(target_os = "macos")]
+#[path = "accessibility_tree/extra.rs"]
+mod extra;
 #[cfg(target_os = "macos")]
 #[path = "accessibility_tree/host.rs"]
 mod host;
@@ -47,7 +57,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod cases {
-    use super::host;
+    use super::{complete, extra, host};
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -179,7 +189,70 @@ mod cases {
             "live-table.filter",
             &["host|change", "set-value|AXTextField|Filter|77"],
         ),
+        case("extra-tabs", &[]),
+        case("extra-tabs.second", &["press|AXRadioButton|Billing"]),
+        case("extra-tabs.disabled", &["press|AXRadioButton|Team"]),
+        case("extra-dialog", &[]),
+        case("extra-dialog.open", &["press|AXButton|Edit profile"]),
+        case(
+            "extra-dialog.close",
+            &["press|AXButton|Edit profile", "press|AXButton|Discard"],
+        ),
+        case("extra-alert-dialog", &[]),
+        case("extra-alert-dialog.open", &["press|AXButton|Delete file"]),
+        case(
+            "extra-alert-dialog.close",
+            &["press|AXButton|Delete file", "press|AXButton|Keep"],
+        ),
+        case("extra-tooltip", &[]),
+        Case {
+            id: "extra-tooltip.focus",
+            steps: &["focus|AXButton|Save"],
+            // The description shows later than the tree comes to rest.
+            wait: Some("1500"),
+            note: "",
+        },
+        case("extra-links", &[]),
+        case("extra-headings", &[]),
+        case("extra-progress", &[]),
+        case("extra-checkbox", &[]),
+        case("extra-checkbox.press", &["press|AXCheckBox|Select all"]),
+        case("extra-password", &[]),
+        case(
+            "extra-password.value",
+            &["set-value|AXTextField|Password|Zq7#vK9!pX2w"],
+        ),
+        case(
+            "extra-password.selection",
+            &[
+                "set-value|AXTextField|Password|Zq7#vK9!pX2w",
+                "set-range|AXTextField|Password|0+4",
+                "selection|AXTextField|Password",
+            ],
+        ),
+        case("extra-menu", &[]),
+        case("extra-menu.open", &["press|AXButton|Actions"]),
+        case(
+            "extra-menu.submenu",
+            &["press|AXButton|Actions", "press|AXMenuItem|Share"],
+        ),
+        case("extra-radios", &[]),
+        case("extra-range", &[]),
+        case("extra-image", &[]),
     ];
+
+    /// Every password of the cases: what the field starts with, and what a
+    /// step writes to it.
+    fn passwords() -> Vec<&'static str> {
+        let written = HOSTED
+            .iter()
+            .flat_map(|case| case.steps)
+            .filter_map(|step| step.strip_prefix("set-value|AXTextField|Password|"));
+        [extra::PASSWORD_AT_START]
+            .into_iter()
+            .chain(written)
+            .collect()
+    }
 
     enum Seen {
         Tree(String),
@@ -350,6 +423,9 @@ mod cases {
             std::fs::create_dir_all(out).expect("the folder for what was seen");
         }
         let filter = std::env::args().skip(1).find(|arg| !arg.starts_with('-'));
+        if filter.as_deref() == Some(complete::NAME) {
+            std::process::exit(i32::from(!complete::check(&stored(), &passwords())));
+        }
         let all = catalogue();
         let mut failed = 0;
 
@@ -427,6 +503,12 @@ mod cases {
             let id = ids[*at];
             match seen {
                 Seen::Tree(tree) => {
+                    // Before anything of it can be written.
+                    if complete::holds_a_password(tree, &passwords()) {
+                        println!("{id}: a password or a part of it was read");
+                        failed += 1;
+                        continue;
+                    }
                     // The record of the steps, then the tree.
                     let at = tree
                         .split_inclusive('\n')
@@ -484,6 +566,10 @@ mod cases {
                     failed += 1;
                 }
             }
+        }
+
+        if filter.is_none() && !complete::check(&stored(), &passwords()) {
+            failed += 1;
         }
 
         let verb = if update { "written" } else { "compared" };

@@ -1,0 +1,8 @@
+> press AXButton "Delete file": allowed yes, returned true
+>   on AXButton label="Delete file" actions=press,set-focus
+>   tree: changed
+AXGroup/AXApplicationAlertDialog label="Delete the file?" help="This cannot be undone."
+  AXHeading label="Delete the file?" value=number:2
+  AXStaticText value=text:"This cannot be undone."
+  AXButton label="Keep" focused actions=press,set-focus
+  AXButton label="Delete" actions=press,set-focus

@@ -1,0 +1,7 @@
+> focus AXButton "Save": allowed yes, returned void
+>   on AXButton label="Save" actions=press,set-focus
+>   tree: changed
+AXGroup
+  AXGroup
+    AXButton label="Save" help="Saves the draft" focused actions=press,set-focus
+    AXHelpTag value=text:"Saves the draft"

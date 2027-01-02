@@ -5,6 +5,7 @@
 //!
 //! The whole tree is stored: there is no navigation beside it.
 
+use super::extra;
 use super::live_table;
 use super::reader::{send1, Bool};
 use super::rest::{self, Next, Rest};
@@ -29,7 +30,11 @@ type HostStep = Box<dyn FnMut(&str) -> Result<String, String>>;
 pub fn run(case: &str) -> Result<(), MikuiError> {
     match case {
         "live-table" => live_table_case(),
-        _ => panic!("no application has the name {case:?}"),
+        // The rest have no step of their own.
+        _ => show(
+            extra::application(case)?,
+            Box::new(|step| Err(format!("no step of this application: {step:?}"))),
+        ),
     }
 }
 

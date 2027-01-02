@@ -1,0 +1,11 @@
+> press AXButton "Actions": allowed yes, returned true
+>   on AXButton label="Actions" actions=press,set-focus
+>   tree: changed
+AXGroup
+  AXGroup
+    AXButton label="Actions" expanded actions=press,set-focus
+    AXMenu label="Actions"
+      AXMenuItem label="Rename" focused actions=press,set-focus
+      AXMenuItem label="Share" actions=press,set-focus
+      AXMenuItem label="Show grid" value=number:1 actions=press,set-focus
+      AXMenuItem label="Archive" disabled

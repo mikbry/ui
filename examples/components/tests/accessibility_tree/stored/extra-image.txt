@@ -1,0 +1,2 @@
+AXGroup
+  AXStaticText value=text:"A portrait in black and white"

@@ -1,0 +1,9 @@
+> press AXButton "Delete file": allowed yes, returned true
+>   on AXButton label="Delete file" actions=press,set-focus
+>   tree: changed
+> press AXButton "Keep": allowed yes, returned true
+>   on AXButton label="Keep" focused actions=press,set-focus
+>   tree: changed
+AXGroup
+  AXGroup
+    AXButton label="Delete file" focused actions=press,set-focus
