@@ -295,8 +295,8 @@ pub(super) fn scene(width: u32, height: u32) -> Scene {
 /// stroke, which takes the lazily built analytic pipeline.
 #[cfg(feature = "slug")]
 fn vectors(scene: &mut Scene) {
+    use mikui_vector::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
     use mikui_vector::{DashPattern, LineCap, LineJoin, Stroke};
-    use mikui_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 
     let path = |commands| {
         Arc::new(VectorPath::new(

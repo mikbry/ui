@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use mikui_runtime::animation::reduced_motion;
 
 use crate::fade::Fade;
-use crate::render::{apply_transform_primitive, transform_clip_radii, transform_clip_rect};
+use crate::scene_rules::{apply_transform_primitive, transform_clip_radii, transform_clip_rect};
 use crate::tessellation::clamp_corner_radii;
 use crate::types::{ActiveTransform, CornerRadii, Point, Primitive, Rect, Scene, Size};
 
@@ -793,7 +793,7 @@ mod tests {
     #[test]
     fn spinner_glyph_is_painted_in_its_box_and_turns_about_the_middle() {
         use crate::types::ActiveTransform;
-        use mikui_wgpu::PathCommand;
+        use mikui_vector::PathCommand;
 
         let spinner = Spinner::new()
             .class("w-6 h-6 text-muted-foreground")

@@ -24388,7 +24388,7 @@ mod tests {
         // Cascading (#267): wrapping the *entire* dispatch (container +
         // recursive child walk) in one Push/Pop pair is what makes a
         // child's geometry inherit its ancestor's transform, composed at
-        // consumption time by `render::apply_transform_primitive` — this
+        // consumption time by `scene_rules::apply_transform_primitive` — this
         // test pins the *primitive-stream* half of that (the child's own
         // primitives sit inside the parent's bracket); `render/mod.rs`'s
         // own `gui_vertices` tests already pin the actual pixel math.

@@ -15,9 +15,12 @@ include = ["/src/**", "/README.md", "/LICENSE-*"]
 [dependencies]
 mikui-color = { version = "0.10.0", path = "../color" }
 mikui-vector = { version = "0.10.0", path = "../vector" }
-mikui-svg = { version = "0.10.0", path = "../svg" }
 wgpu = { workspace = true }
 bytemuck = { workspace = true }
+
+[dev-dependencies]
+# The gradient tests read SVG text.
+mikui-svg = { path = "../svg" }
 
 # Never built: it keeps a new project on a version that `rust-version` can
 # build. See the same line of `mikui-graphics`.

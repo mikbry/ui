@@ -18,8 +18,9 @@
 use std::sync::Arc;
 
 use mikui_text::{CompositeTextSystem, FontId, LayoutSpec, TextRenderClass, TextSystem};
+use mikui_vector::PlacedSlugGlyph;
 use mikui_vector::{SlugBlobCache, SlugConfig};
-use mikui_wgpu::{PlacedSlugGlyph, SlugAdapter};
+use mikui_wgpu::SlugAdapter;
 
 use super::offscreen::{OffscreenRenderer, BYTES_PER_PIXEL};
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};

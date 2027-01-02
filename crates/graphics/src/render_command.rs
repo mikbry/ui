@@ -554,7 +554,7 @@ mod tests {
     #[test]
     fn slug_glyph_primitive_routes_to_slug_lane_preserving_paint_order() {
         use mikui_vector::Vec2;
-        use mikui_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use mikui_vector::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 
         let slug = || {
@@ -606,7 +606,7 @@ mod tests {
     #[cfg(feature = "slug")]
     fn vector_path() -> Primitive {
         use crate::types::PlacedVectorPath;
-        use mikui_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
+        use mikui_vector::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
         use std::sync::Arc;
 
         Primitive::VectorPath(PlacedVectorPath {
@@ -649,7 +649,7 @@ mod tests {
     #[test]
     fn vector_path_and_slug_glyph_are_distinct_adjacent_lanes() {
         use mikui_vector::Vec2;
-        use mikui_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use mikui_vector::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 
         let slug = Primitive::SlugGlyph(PlacedSlugGlyph {

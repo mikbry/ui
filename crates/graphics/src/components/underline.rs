@@ -32,7 +32,7 @@ fn upright(scene: &Scene) -> bool {
             primitive,
             Primitive::PushTransform(_) | Primitive::PopTransform
         ) {
-            crate::render::apply_transform_primitive(primitive, &mut stack);
+            crate::scene_rules::apply_transform_primitive(primitive, &mut stack);
         }
     }
     stack

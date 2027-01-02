@@ -417,7 +417,7 @@ const CIRCLE_ARC_HANDLE: f32 = 0.552_284_8;
 /// convention: path-local `y = 0` is the rect's screen-space *bottom* edge
 /// and increasing `y` goes *up* toward the top edge (`VectorPath stays in
 /// its own units, y-up; the adapter performs the y-flip`, per
-/// `mikui_wgpu::PlacedVectorPath`'s own doc comment). Pair with an
+/// `mikui_vector::PlacedVectorPath`'s own doc comment). Pair with an
 /// `origin_px` at the rect's bottom-left (`[rect.origin.x,
 /// rect.height_end()]`), not its top-left — using the rect's top-left here
 /// would place every shape above where it belongs, shifted up by its own
@@ -863,7 +863,7 @@ mod tests {
     }
 
     /// Regression test for the y-axis bug a code review caught before merge:
-    /// `mikui_wgpu::PlacedVectorPath` is y-up (increasing path-y goes
+    /// `mikui_vector::PlacedVectorPath` is y-up (increasing path-y goes
     /// *up* the screen), the opposite of this crate's y-down `Rect`. Getting
     /// it wrong silently shifts every vector shape above where it belongs by
     /// its own height — nothing panics, nothing fails to compile, it just

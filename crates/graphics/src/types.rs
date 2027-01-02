@@ -327,7 +327,7 @@ pub enum Primitive {
     /// order and dispatches them on the Slug lane via the ordered command
     /// stream (see [`crate::render_command`]).
     #[cfg(feature = "slug")]
-    SlugGlyph(mikui_wgpu::PlacedSlugGlyph),
+    SlugGlyph(mikui_vector::PlacedSlugGlyph),
     /// An arbitrary vector path fill and/or stroke (#139), the Sprint 8 Wave 1
     /// scene-level seam parallel to [`Primitive::SlugGlyph`]: consumer
     /// components (button/card/dot, Wave 2 #140-#142) emit this instead of a
@@ -340,7 +340,7 @@ pub enum Primitive {
     #[cfg(feature = "slug")]
     VectorPathWithBorder {
         fill: PlacedVectorPath,
-        border: Arc<mikui_wgpu::VectorPath>,
+        border: Arc<mikui_vector::VectorPath>,
         border_color: Color,
     },
     /// Begin a clip scope (#336): every primitive pushed after this one, up
@@ -359,7 +359,7 @@ pub enum Primitive {
     /// [`Primitive::PopClip`]. Carries the selection's own *unsnapped*
     /// logical `highlight` rect — not a pre-computed sub-rect — so every
     /// pass reads the same four edges and the renderer's own snap
-    /// (`render::snap_to_pixel_center`) can't disagree with itself between
+    /// (`scene_rules::snap_to_pixel_center`) can't disagree with itself between
     /// passes. Superseded `Primitive::PushClipExact`'s whole-field
     /// "round every edge to nearest" approach: that conflated two
     /// unrelated relationships — a `TextField` nested inside a
@@ -409,7 +409,7 @@ pub enum Primitive {
     /// what actually places it. Carries no geometry to tessellate on its
     /// own, same shape as [`Primitive::PushClip`] — see
     /// [`crate::render_command::RenderLane::Transform`] and
-    /// `render::apply_transform_primitive` for how the ordered render path
+    /// `scene_rules::apply_transform_primitive` for how the ordered render path
     /// turns this into the active [`ActiveTransform`] a drawable lane reads.
     ///
     /// Emitted only when a node's own [`mikui_runtime::Transform`] is not
@@ -574,7 +574,7 @@ impl Affine2 {
 /// being drawn (#267) — the per-node-local [`NodeTransform`] a
 /// [`Primitive::PushTransform`] carries, composed with every ancestor scope
 /// still open, the same role `crate::render::ActiveClip` plays for
-/// nested clip scopes. `render::apply_transform_primitive` pushes/pops a
+/// nested clip scopes. `scene_rules::apply_transform_primitive` pushes/pops a
 /// stack of these as the ordered render path visits
 /// [`Primitive::PushTransform`]/[`Primitive::PopTransform`] markers.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -624,8 +624,8 @@ pub enum SelectionPass {
     Selected,
 }
 
-/// An arbitrary [`mikui_wgpu::VectorPath`] fill and/or stroke, placed
-/// on screen (#139). Parallels [`PlacedSlugGlyph`](mikui_wgpu::PlacedSlugGlyph) ---
+/// An arbitrary [`mikui_vector::VectorPath`] fill and/or stroke, placed
+/// on screen (#139). Parallels [`PlacedSlugGlyph`](mikui_vector::PlacedSlugGlyph) ---
 /// `path` is `Arc`-shared so re-pushing the same primitive across frames (a
 /// component's steady-state scene) only bumps a refcount at the *scene*
 /// level, never re-clones the path geometry there; the renderer still copies
@@ -652,16 +652,16 @@ pub enum SelectionPass {
 /// `fill_color` to satisfy that. `stroke_color` is the one field this struct
 /// adds beyond the issue's sketch to close that gap; it is read only when
 /// `stroke` is `Some`. `stroke.width_px` and the adapter's `scale_px_per_unit`
-/// placement scaling are unchanged from `mikui_wgpu::PlacedStroke` ---
+/// placement scaling are unchanged from `mikui_vector::PlacedStroke` ---
 /// no local reinterpretation of stroke units here.
 #[cfg(feature = "slug")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedVectorPath {
     /// The backend-neutral fill/stroke-centreline geometry.
-    pub path: Arc<mikui_wgpu::VectorPath>,
+    pub path: Arc<mikui_vector::VectorPath>,
     /// How to paint the path's outline (width, caps, joins, dash), or `None`
     /// for fill-only.
-    pub stroke: Option<mikui_wgpu::Stroke>,
+    pub stroke: Option<mikui_vector::Stroke>,
     /// The stroke's paint color. Ignored when `stroke` is `None`.
     pub stroke_color: Color,
     /// The fill color, or `None` for stroke-only.
@@ -1430,7 +1430,7 @@ impl Scene {
     /// on the Slug lane in the order it was pushed relative to other
     /// primitives. Available only under the `slug` feature.
     #[cfg(feature = "slug")]
-    pub fn slug_glyph(&mut self, glyph: mikui_wgpu::PlacedSlugGlyph) {
+    pub fn slug_glyph(&mut self, glyph: mikui_vector::PlacedSlugGlyph) {
         self.push(Primitive::SlugGlyph(glyph));
     }
 
