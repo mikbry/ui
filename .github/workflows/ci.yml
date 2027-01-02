@@ -1814,7 +1814,7 @@ jobs:
   browser-scripts:
     name: browser-scripts
     needs: changes
-    # Gated on the label alone: an opted-in PR runs them whatever paths it touches.
+    # In a pull request, gated on the label alone: an opted-in one runs them whatever paths it touches.
     if: ${{ !cancelled() && needs.changes.outputs.scripts != 'false' && !contains(needs.changes.outputs.tested, '|browser-scripts|') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
