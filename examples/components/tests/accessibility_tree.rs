@@ -374,17 +374,20 @@ mod cases {
         pane.count() <= 1
     }
 
+    /// Prints the lines that differ, each with its number, 40 at most.
     fn difference(id: &str, stored: &str, seen: &str) {
         let (stored, seen): (Vec<_>, Vec<_>) = (stored.lines().collect(), seen.lines().collect());
-        let first = (0..stored.len().max(seen.len()))
-            .find(|&at| stored.get(at) != seen.get(at))
-            .unwrap_or(0);
-        println!("{id}: differs from line {}", first + 1);
-        for line in stored.iter().skip(first).take(5) {
-            println!("  stored: {line}");
-        }
-        for line in seen.iter().skip(first).take(5) {
-            println!("  seen:   {line}");
+        let differing: Vec<usize> = (0..stored.len().max(seen.len()))
+            .filter(|&at| stored.get(at) != seen.get(at))
+            .collect();
+        println!("{id}: {} lines differ", differing.len());
+        for &at in differing.iter().take(40) {
+            if let Some(line) = stored.get(at) {
+                println!("  {} stored: {line}", at + 1);
+            }
+            if let Some(line) = seen.get(at) {
+                println!("  {} seen:   {line}", at + 1);
+            }
         }
         println!("  {} lines stored, {} seen", stored.len(), seen.len());
     }
