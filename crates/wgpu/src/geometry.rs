@@ -10,7 +10,7 @@ use super::{
     LineJoin, PathPaint, PlacedSlugGlyph, PlacedStroke, PlacedVectorPath, SlugGlyph, Stroke,
     VectorPath, TEXT_COVERAGE_FLAG,
 };
-use crate::gradient::MappedGradient;
+use crate::gradient::{MapGradient as _, MappedGradient};
 
 const PATH_BYTES: usize = 2 * 1024 * 1024;
 const PATH_ENTRIES: usize = 1024;

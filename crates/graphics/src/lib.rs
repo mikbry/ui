@@ -143,7 +143,7 @@ pub mod types;
 pub mod walker;
 
 // #67 renderer-side glue: turn an outline (Slug-class) `LayoutRun` into placed
-// GPU glyphs. `slug`-only — it names `mikui-wgpu` types. #374:
+// GPU glyphs. `slug`-only — it names the Slug types of `mikui-vector`. #374:
 // previously also excluded on wasm32 on the (unverified) assumption that the
 // adapter was native-only; `mikui-wgpu` has no platform-specific
 // dependencies, and `EmbeddedRenderer` (the wasm32/browser WebGPU host, see
@@ -311,7 +311,9 @@ pub use walker::{
 // + WGSL coverage pipeline; mikui-graphics re-exports its surface so consumers
 // don't also name the adapter crate directly.
 #[cfg(feature = "slug")]
-pub use mikui_wgpu::{PlacedSlugGlyph, PreparedSlug, SlugAdapter};
+pub use mikui_vector::PlacedSlugGlyph;
+#[cfg(feature = "slug")]
+pub use mikui_wgpu::{PreparedSlug, SlugAdapter};
 
 // #67 renderer-side outline-text glue.
 #[cfg(feature = "slug")]

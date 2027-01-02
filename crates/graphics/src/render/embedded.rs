@@ -2804,7 +2804,7 @@ mod tests {
             use std::sync::Arc;
 
             use mikui_vector::Vec2;
-            use mikui_wgpu::{
+            use mikui_vector::{
                 BandRange, FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph,
             };
 
@@ -3088,7 +3088,7 @@ mod tests {
 
             #[test]
             fn rotating_scene_paths_reuses_fill_and_stroke_geometry() {
-                use mikui_wgpu::{Bounds, PathCommand, Stroke, VectorPath};
+                use mikui_vector::{Bounds, PathCommand, Stroke, VectorPath};
 
                 let size = 64;
                 let host = host(size, size);

@@ -70,7 +70,7 @@ fn render(host: &OffscreenRenderer, scene: &Scene, samples: u32) -> Vec<u8> {
         .primitives
         .iter()
         .filter_map(|primitive| {
-            use mikui_wgpu::{PathPaint, PlacedVectorPath};
+            use mikui_vector::{PathPaint, PlacedVectorPath};
             let Primitive::VectorPathWithBorder {
                 fill,
                 border,

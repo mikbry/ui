@@ -2,11 +2,11 @@
 
 use std::{path::Path, time::Instant};
 
-use mikui_vector::{DashPattern, LineCap, LineJoin, Stroke};
-use mikui_wgpu::{
-    Bounds, FillRule, PathCommand, PathPaint, PlacedStroke, PlacedVectorPath, PreparedSlug,
-    SlugAdapter, Vec2, VectorPath,
+use mikui_vector::{
+    Bounds, FillRule, PathCommand, PathPaint, PlacedStroke, PlacedVectorPath, Vec2, VectorPath,
 };
+use mikui_vector::{DashPattern, LineCap, LineJoin, Stroke};
+use mikui_wgpu::{PreparedSlug, SlugAdapter};
 
 use super::offscreen::OffscreenRenderer;
 use crate::{
