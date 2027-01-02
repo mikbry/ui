@@ -5,7 +5,10 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use mikui_core::components::{Field, FieldGroup, FieldSet, Mikui, RangeSlider, TextField, View};
+use mikui_core::components::{
+    Field, FieldGroup, FieldSet, Mikui, RangeSlider, Text, TextField, View,
+};
+use mikui_runtime::FieldSlot;
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
 use wasm_bindgen::JsCast;
@@ -64,14 +67,18 @@ fn app() -> Mikui {
 }
 
 fn mount() -> Element {
+    render(app(), RESET)
+}
+
+fn render(app: Mikui, reset: &str) -> Element {
     let host = document().create_element("div").unwrap();
     let style = document().create_element("style").unwrap();
     style.set_text_content(Some(&format!(
-        "{RESET}\n{}\n{UTILITIES}",
+        "{reset}\n{}\n{UTILITIES}",
         include_str!("../styles.css")
     )));
     host.append_child(&style).unwrap();
-    let (tree, _) = app().into_parts();
+    let (tree, _) = app.into_parts();
     let owner = Rc::new(RefCell::new(tree));
     let root = render_tree(
         &owner.borrow(),
@@ -150,6 +157,36 @@ fn a_description_stands_by_its_place_among_the_parts() {
     // The text in that row does not move against its link.
     let prefix = find(&host, &format!(".linked-second-last {text}"));
     assert_eq!(computed(&prefix, "margin-top"), "0px");
+    host.remove();
+}
+
+/// A paragraph brings the browser's margins where no reset takes them.
+#[wasm_bindgen_test]
+fn a_description_has_no_margin_of_the_browsers_without_a_reset() {
+    let compact = set(
+        "compact",
+        FieldSet::new("L", fields())
+            .compact_legend(true)
+            .description("d"),
+    );
+    // No builder ends a set or a group with its description: mark one by hand,
+    // outside any Field, whose own reset would cover it.
+    let mut app = Mikui::new().child(compact).child(
+        View::new()
+            .class("ending")
+            .child(Text::new("a"))
+            .child(Text::new("d")),
+    );
+    let tree = app.tree_mut();
+    let ending = tree.get(tree.root()).unwrap().children[1];
+    let last = tree.get(ending).unwrap().children[1];
+    tree.set_field_slot(ending, FieldSlot::Group);
+    tree.set_field_slot(last, FieldSlot::Description);
+    let host = render(app, "");
+    let compact = find(&host, ".compact [data-slot=field-description]");
+    assert_eq!(computed(&compact, "margin-bottom"), "0px");
+    let last = find(&host, ".ending > [data-slot=field-description]");
+    assert_eq!(computed(&last, "margin-top"), "0px");
     host.remove();
 }
 

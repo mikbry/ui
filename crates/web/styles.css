@@ -204,11 +204,11 @@
      description with a link is the row around its text and its link. */
   :where(:is([data-slot="field"], [data-slot="field-content"], [data-slot="field-set"], [data-slot="field-group"])
          > :is([data-slot="field-description"], :not([data-slot]):has(> [data-slot="field-description"])):last-child) {
-    margin-top: 0;
+    margin-block: 0;
   }
   :where(:is([data-slot="field"], [data-slot="field-content"], [data-slot="field-set"], [data-slot="field-group"])
          > :is([data-slot="field-description"], :not([data-slot]):has(> [data-slot="field-description"])):nth-last-child(2)) {
-    margin-top: -0.25rem;
+    margin-block: -0.25rem 0;
   }
   :where([data-slot="field-legend"][data-variant="legend"]
          + :is([data-slot="field-description"], :not([data-slot]):has(> [data-slot="field-description"]))) {
