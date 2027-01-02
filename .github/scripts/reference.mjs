@@ -77,6 +77,9 @@ export const TOOL = [
   `${parity}viewer-results.mjs`,
   `${parity}viewer-controls.mjs`,
   `${parity}viewer-source.mjs`,
+  // The invented system of `measure.test.mjs`. Its page is pinned and served,
+  // and is not here: it stays `all`.
+  `${measured}fixture/acme/`,
   'crates/web/styles.css',
   'crates/style/src/measured/',
 ];

@@ -27,7 +27,7 @@ test('a doubt is `all`', () => {
   for (const paths of [undefined, []]) assert.equal(decided(paths), 'all');
   for (const path of [
     'unknown.mjs', 'shadcn-nova/unknown.json', 'shadcn-nova/unknown.md.txt', 'shadcn-nova/deeper/badge.spec.json',
-    'new-system/badge.spec.json', 'fixture/page.html', 'fixture/acme/widget.spec.json', 'badge.spec.json', 'verify-new.mjs',
+    'new-system/badge.spec.json', 'fixture/page.html', 'fixture/other.json', 'badge.spec.json', 'verify-new.mjs',
     'shadcn-nova/badge.spec.json\n', 'shadcn-nova/badge.json.orig',
   ]) {
     assert.equal(of(measured + path), 'all', JSON.stringify(path));
@@ -82,6 +82,7 @@ const CASES = [
   [[`${parity}block-reference-hosts.sh`], 'all'],
   [[`${parity}webgpu-warm-up.mjs`], 'all'],
   [['crates/web/styles.css'], '|tool|'],
+  [[`${measured}fixture/acme/widget.spec.json`, `${measured}fixture/acme/system.json`], '|tool|'],
   [['crates/style/src/measured/shadcn_nova/switch.rs'], '|tool|'],
   [[`${parity}tabs-cells.mjs`], '|tool|'],
   ...['generate', 'shapes', 'positions', 'content', 'style', 'verify', 'verify-canvas', 'verify-panel', 'verify-panel-canvas',
