@@ -67,7 +67,7 @@ const passed = () => NAMES.map(name => job(name));
 const withEntries = (name, ...entries) => [...passed().filter(entry => entry.name !== name), ...entries];
 
 const run = (id, conclusion = 'success', minute = id, more = {}) => ({
-  id, conclusion, status: 'completed', path: '.github/workflows/ci.yml',
+  id, conclusion, status: 'completed', path: '.github/workflows/ci.yml', run_number: minute * 100 + id,
   created_at: `2000-01-01T00:${String(minute).padStart(2, '0')}:00Z`, ...more,
 });
 
@@ -370,17 +370,46 @@ test('the runs of the head', async () => {
     [[run(1), run(2, 'cancelled')], /newest run 2 ended in "cancelled"/],
     [[run(3, 'failure', 1), run(2, 'success', 9)], /another run of the head, 3, ended in "failure"/],
     [[run(1, 'timed_out'), run(2)], /ended in "timed_out"/],
-    [[run(1, 'success', 5), run(2, 'success', 5)], /two runs are the newest/],
+    // Of two in one second, the one with the higher number is the newest.
+    [[run(1), run(3, 'cancelled', 5), run(2, 'success', 5)], /newest run 3 ended in "cancelled"/],
+    [[run(1, 'success', 5), run(2, 'success', 5, { run_number: 501 })], /do not say the same run is the newest/],
+    [[run(1, 'success', 1, { run_number: 900 }), run(2)], /do not say the same run is the newest/],
   ]) {
     await doubt(world({ runs: list }), reason);
   }
   await doubt(world({ runs: [run(2, 'success', 2, { created_at: undefined })] }), /no creation time/, { warning: true });
+  await doubt(world({ runs: [run(2, 'success', 2, { run_number: undefined })] }), /no number/, { warning: true });
 });
 
 test('the newest run counts by its time, and its path may name a ref', async () => {
   const path = '.github/workflows/ci.yml@refs/pull/7/merge';
   const list = [run(2, 'success', 9, { path }), run(3, 'success', 1), run(4, 'failure', 30, { path: 'x.yml' })];
   await runs(world({ runs: list }), {});
+});
+
+test('two runs in one second: the higher number counts, and the cancelled one is read too', async () => {
+  const list = [run(1, 'cancelled', 5), run(2, 'success', 5)];
+  await runs(world({ runs: list, jobs: { 1: [], 2: passed() } }), {});
+  await runs(world({ runs: list, jobs: { 1: [job('browser-scripts', 'failure')], 2: passed() } }),
+    { 'browser-scripts': /in the cancelled run 1/ });
+});
+
+test('a commit without a pull request is asked for again', async () => {
+  const data = world();
+  const late = answers => {
+    let asked = 0;
+    return async (url, options) => {
+      if (new URL(url).pathname.endsWith('/pulls')) { asked += 1; if (asked <= answers) return json([]); }
+      return server(data)(url, options);
+    };
+  };
+  const found = await decided(data, { fetch: late(2) });
+  assert.deepEqual(found.jobs, TESTED_JOBS, found.lines.join('\n'));
+  assert.deepEqual(found.waits, [5000, 10000]);
+  const never = await decided(data, { fetch: late(3) });
+  assert.deepEqual(never.jobs, []);
+  assert.match(never.lines.join('\n'), /has 0 pull requests/);
+  assert.deepEqual(never.waits, [5000, 10000]);
 });
 
 test('a cancelled older run takes out the jobs that failed in it', async () => {

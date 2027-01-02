@@ -341,7 +341,7 @@ async function merged(file, skipped, log = quiet) {
       merged_at: 'then', base: { ref: 'main' }, merge_commit_sha: squash, head: { sha: head, repo: { full_name: 'o/r' } },
     }] : pathname.endsWith('/runs') ? {
       total_count: 1,
-      workflow_runs: [{ id: 2, status: 'completed', conclusion: 'success', path: '.github/workflows/ci.yml', created_at: '2000-01-01T00:00:00Z' }],
+      workflow_runs: [{ id: 2, status: 'completed', conclusion: 'success', path: '.github/workflows/ci.yml', run_number: 2, created_at: '2000-01-01T00:00:00Z' }],
     } : pathname.endsWith('/artifacts') ? { total_count: 1, artifacts: [{ id: 3, name: record, expired: false }] }
       : { total_count: jobs.length, jobs };
     return { ok: true, json: async () => body };

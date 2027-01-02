@@ -132,9 +132,15 @@ function checkPush({ before, sha, paths, cwd }) {
 }
 
 // The head of the one pull request that this commit merged.
-async function mergedHead(get, { repository, sha }) {
-  const pulls = await get(`/repos/${repository}/commits/${sha}/pulls?per_page=${PER_PAGE}`);
-  if (!Array.isArray(pulls)) throw new Error('the API answer has no list of pull requests');
+async function mergedHead(get, { repository, sha, wait }) {
+  let pulls;
+  for (let attempt = 1; attempt <= TRIES; attempt += 1) {
+    pulls = await get(`/repos/${repository}/commits/${sha}/pulls?per_page=${PER_PAGE}`);
+    if (!Array.isArray(pulls)) throw new Error('the API answer has no list of pull requests');
+    // A commit that was pushed a moment ago may not be linked yet.
+    if (pulls.length > 0 || attempt === TRIES) break;
+    await wait(attempt * 5000);
+  }
   if (pulls.length !== 1) throw new Doubt(`the commit has ${pulls.length} pull requests, not one`);
   const [pull] = pulls;
   if (!pull?.merged_at) throw new Doubt('the pull request is not merged');
@@ -155,9 +161,13 @@ async function findRuns(get, { repository, head }) {
   const open = runs.find(run => run.status !== 'completed');
   if (open) throw new Doubt(`run ${open.id} is not completed: ${quoted(open.status)}`);
   if (runs.some(run => Number.isNaN(Date.parse(run.created_at)))) throw new Error('a run has no creation time');
-  const [newest, ...others] = runs.toSorted((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-  if (others.length > 0 && Date.parse(others[0].created_at) === Date.parse(newest.created_at)) {
-    throw new Doubt('two runs are the newest');
+  if (runs.some(run => !Number.isInteger(run.run_number))) throw new Error('a run has no number');
+  // Opening a pull request with labels starts several runs in one second. The
+  // number of a workflow's runs only goes up.
+  const [newest, ...others] = runs.toSorted((a, b) => (
+    Date.parse(b.created_at) - Date.parse(a.created_at) || b.run_number - a.run_number));
+  if (others.some(run => run.run_number >= newest.run_number)) {
+    throw new Doubt('the time and the number of the runs do not say the same run is the newest');
   }
   if (newest.conclusion !== 'success') {
     throw new Doubt(`the newest run ${newest.id} ended in ${quoted(newest.conclusion)}`);
@@ -238,7 +248,7 @@ export async function decideTested(options) {
     } = options;
     const tree = checkPush({ before, sha, paths, cwd });
     const get = client({ api, token, fetch, wait });
-    const head = await mergedHead(get, { repository, sha });
+    const head = await mergedHead(get, { repository, sha, wait });
     const { newest, cancelled } = await findRuns(get, { repository, head });
     await checkRecord(get, { repository, run: newest.id, expected: nameFor(tree, before) });
 
