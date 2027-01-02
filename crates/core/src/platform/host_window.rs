@@ -32,6 +32,11 @@ pub trait HostWindow: Any + fmt::Debug {
     /// Whether the input method writes in a password, which it must not
     /// learn or suggest. A window that cannot say so does nothing.
     fn set_ime_password(&self, password: bool);
+    /// The window system, where the behaviour of the input method depends on
+    /// it: `"wayland"` or `"x11"` on Linux. `None` elsewhere.
+    fn ime_system(&self) -> Option<&'static str> {
+        None
+    }
     /// For the platform that made the window, to find its own type again.
     fn as_any(&self) -> &dyn Any;
 }

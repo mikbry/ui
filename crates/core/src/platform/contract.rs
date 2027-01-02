@@ -3,7 +3,8 @@
 use std::ops::ControlFlow;
 use std::time::Duration;
 
-use super::{ShareRequest, WakeHandle};
+use super::window_event::WindowEvent;
+use super::{HostWindow, ShareRequest, WakeHandle};
 use crate::geometry::{Rect, Size};
 use crate::input::InputEvent;
 
@@ -50,6 +51,35 @@ pub trait Platform {
     fn request_redraw(&mut self, id: WindowId) {
         let _ = id;
     }
+    /// Take the full report of the window system behind the event that is
+    /// being delivered, which says more than the event does: where the
+    /// pointer is, which key, what the input method composed. `None` when the
+    /// event has none, or it was taken already.
+    fn take_window_report(&mut self) -> Option<WindowReport> {
+        None
+    }
+    /// The window itself, for whoever draws in it. `None` for an unknown id
+    /// and on a platform that has no window to show.
+    fn host_window(&self, id: WindowId) -> Option<std::rc::Rc<dyn HostWindow>> {
+        let _ = id;
+        None
+    }
+}
+
+/// What a window system reported, behind a [`PlatformEvent`].
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum WindowReport {
+    /// An event of the window.
+    Event(WindowEvent),
+    /// The application may draw: at its start, and again after
+    /// [`Suspended`](Self::Suspended).
+    Resumed,
+    /// The system took the surfaces away, as for an application in the
+    /// background on a phone.
+    Suspended,
+    /// Text of a key press without a key, as a test sends.
+    Typed(String),
 }
 
 type Handler = dyn FnMut(&mut dyn Platform, PlatformEvent) -> ControlFlow<()>;

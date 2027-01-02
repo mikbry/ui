@@ -821,7 +821,7 @@ fn a_release_after_a_view_changed_does_not_use_the_old_hit_areas() {
                 // The release arrives before the redraw is served. Without a
                 // native window the host only gets ready for it, and the test
                 // hands it over.
-                let native = Native::Window(winit::window::WindowId::dummy(), release());
+                let native = Native::Window(release());
                 let cell = RefCell::new(Shared::default());
                 cell.borrow_mut().native = Some(native);
                 shell.handle(&mut context, &cell);

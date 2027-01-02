@@ -19,8 +19,9 @@ use mikui_core::error::MikuiError;
 use mikui_core::geometry::{Rect, Size};
 use mikui_core::input::InputEvent;
 use mikui_core::platform::{
-    ApplicationState, CursorKind, Menu, Platform, PlatformError, PlatformEvent, PlatformHost,
-    ShareRequest, TimerToken, WakeHandle, WakeSource, WindowId, WindowOptions,
+    ApplicationState, CursorKind, HostWindow, Menu, Platform, PlatformError, PlatformEvent,
+    PlatformHost, ShareRequest, TimerToken, WakeHandle, WakeSource, WindowId, WindowOptions,
+    WindowReport,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
@@ -192,6 +193,25 @@ impl State {
             window.request_redraw();
         }
     }
+
+    /// What winit reported for the event at hand, in neutral words. Taking it
+    /// takes it from the cell too.
+    fn take_window_report(&mut self) -> Option<WindowReport> {
+        let native = self.shared.borrow_mut().native.take()?;
+        Some(match native {
+            Native::Window(_, event) => {
+                WindowReport::Event(crate::winit_events::window_event(&event))
+            }
+            Native::Resumed => WindowReport::Resumed,
+            Native::Suspended => WindowReport::Suspended,
+            Native::Typed(text) => WindowReport::Typed(text),
+        })
+    }
+
+    fn host_window(&self, id: WindowId) -> Option<Rc<dyn HostWindow>> {
+        let window = self.shared.borrow().window(id)?;
+        Some(Rc::new(crate::winit_window::WinitWindow::new(window)))
+    }
 }
 
 /// Windows and the event loop of winit.
@@ -362,6 +382,14 @@ impl Platform for WinitPlatform {
     fn request_redraw(&mut self, id: WindowId) {
         self.state.request_redraw(id);
     }
+
+    fn take_window_report(&mut self) -> Option<WindowReport> {
+        self.state.take_window_report()
+    }
+
+    fn host_window(&self, id: WindowId) -> Option<Rc<dyn HostWindow>> {
+        self.state.host_window(id)
+    }
 }
 
 impl std::fmt::Debug for WinitPlatform {
@@ -451,6 +479,14 @@ impl Platform for Running<'_> {
 
     fn request_redraw(&mut self, id: WindowId) {
         self.state.request_redraw(id);
+    }
+
+    fn take_window_report(&mut self) -> Option<WindowReport> {
+        self.state.take_window_report()
+    }
+
+    fn host_window(&self, id: WindowId) -> Option<Rc<dyn HostWindow>> {
+        self.state.host_window(id)
     }
 }
 

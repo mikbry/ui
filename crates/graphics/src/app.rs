@@ -9739,6 +9739,13 @@ impl WgpuApp {
         }
     }
 
+    /// An event of the one window of a host that a platform runs.
+    fn host_window_event(&mut self, event: WindowEvent, end: &mut Option<ShellEnd>) {
+        if self.state.is_some() {
+            self.own_window_event(event, end);
+        }
+    }
+
     /// An event of this host's own window.
     fn own_window_event(&mut self, event: WindowEvent, end: &mut Option<ShellEnd>) {
         self.bind_interaction();

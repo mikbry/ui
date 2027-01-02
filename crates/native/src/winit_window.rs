@@ -80,6 +80,15 @@ impl HostWindow for WinitWindow {
         });
     }
 
+    #[cfg(target_os = "linux")]
+    fn ime_system(&self) -> Option<&'static str> {
+        Some(if crate::wayland_ime::is_wayland(&self.0) {
+            "wayland"
+        } else {
+            "x11"
+        })
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }

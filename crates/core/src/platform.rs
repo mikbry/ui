@@ -56,7 +56,7 @@ pub use clipboard::{cut_focused_selection, CutOutcome};
 pub use composition::apply_composition;
 pub use contract::{
     ApplicationState, CompositionEvent, CursorKind, Menu, MenuItem, MenuItemId, Platform,
-    PlatformError, PlatformEvent, TimerToken, WindowId, WindowOptions,
+    PlatformError, PlatformEvent, TimerToken, WindowId, WindowOptions, WindowReport,
 };
 pub use host_window::HostWindow;
 pub use test_platform::{ClipboardCompletion, TestPlatform, TestWindow};

@@ -148,6 +148,10 @@ pub(super) trait ShellHost {
     /// Hand over what the window code asked for, with the tree in place.
     fn settle(&mut self, _: WindowId, _: &mut dyn Platform) {}
     fn start(&mut self, window: WindowId) -> Result<(), MikuiError>;
+    /// [`start`](Self::start), for a host that asks `platform` for its window.
+    fn start_on(&mut self, window: WindowId, _: &mut dyn Platform) -> Result<(), MikuiError> {
+        self.start(window)
+    }
     /// A native event, a redraw, a resize or a neutral input.
     fn event(
         &mut self,
@@ -155,9 +159,25 @@ pub(super) trait ShellHost {
         event: &PlatformEvent,
         outdated: &mut bool,
     ) -> Result<(), MikuiError>;
+    /// [`event`](Self::event), for a host that asks `platform` what its
+    /// window system reported.
+    fn event_on(
+        &mut self,
+        window: WindowId,
+        event: &PlatformEvent,
+        outdated: &mut bool,
+        _: &mut dyn Platform,
+    ) -> Result<(), MikuiError> {
+        self.event(window, event, outdated)
+    }
     /// The turn is over: when the app wants another, on its own clock.
     fn waiting(&mut self) -> Option<Instant>;
     fn close(&mut self);
+    /// [`close`](Self::close), for a host that asks `platform` what its
+    /// window system reported.
+    fn close_on(&mut self, _: &mut dyn Platform) {
+        self.close();
+    }
     /// Leave an error for whoever ran the application.
     fn fail(&mut self, error: MikuiError);
 }
@@ -250,12 +270,12 @@ impl<H: ShellHost> Shell<H> {
         &mut self,
         window: &mut RunningWindow,
         platform: &mut dyn Platform,
-        run: impl FnOnce(&mut H) -> R,
+        run: impl FnOnce(&mut H, &mut dyn Platform) -> R,
     ) -> R {
         let id = window.id();
         self.lend(window, |host| {
             host.settle(id, platform);
-            let result = run(host);
+            let result = run(host, platform);
             host.settle(id, platform);
             result
         })
@@ -297,7 +317,9 @@ impl<H: ShellHost> Shell<H> {
         let mut result = Ok(());
         match context.event {
             PlatformEvent::Started => {
-                result = self.settled(window, context.platform, |host| host.start(id));
+                result = self.settled(window, context.platform, |host, platform| {
+                    host.start_on(id, platform)
+                });
             }
             PlatformEvent::Native(_)
             | PlatformEvent::Redraw(_)
@@ -313,15 +335,18 @@ impl<H: ShellHost> Shell<H> {
                 }
                 let event = context.event;
                 let mut outdated = self.outdated;
-                result = self.settled(window, context.platform, |host| {
-                    host.event(id, event, &mut outdated)
+                result = self.settled(window, context.platform, |host, platform| {
+                    host.event_on(id, event, &mut outdated, platform)
                 });
                 self.outdated = outdated;
             }
-            PlatformEvent::CloseRequested(_) => self.lend(window, H::close),
+            PlatformEvent::CloseRequested(_) => {
+                let platform = &mut *context.platform;
+                self.lend(window, |host| host.close_on(platform));
+            }
             PlatformEvent::Wake => {
                 // A clipboard call may be what woke the loop.
-                self.settled(window, context.platform, |_| {});
+                self.settled(window, context.platform, |_, _| {});
                 // A view or a task changed the tree, and no input will. A run
                 // that changed nothing counts too, or the next wake runs the
                 // view again within the same frame.
@@ -348,7 +373,7 @@ impl<H: ShellHost> Shell<H> {
                 }
             }
             PlatformEvent::Waiting => {
-                let next = self.settled(window, context.platform, H::waiting);
+                let next = self.settled(window, context.platform, |host, _| host.waiting());
                 if let Some(next) = next {
                     // Only now: handing over may have taken a while.
                     let now = self.host.with_app(|app| app.clock.now());

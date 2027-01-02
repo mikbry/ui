@@ -433,3 +433,28 @@ fn set_effects(&mut self, id: WindowId, effects: &[EffectRequest]) -> Result<Vec
 - Alternative rejected: one design system and adapter list for the whole
   process. Two mounts on one page, or an inspector window with its own look,
   could not differ.
+
+## Amendment of 2027-01-02
+
+### What a window system reported, and the window itself
+
+Two more methods of the platform trait, both with a default that gives
+nothing, so a platform without a window system does not implement them
+([#1166](https://github.com/mikbry/ui/issues/1166)):
+
+```rust
+fn take_window_report(&mut self) -> Option<WindowReport> { None }
+fn host_window(&self, id: WindowId) -> Option<Rc<dyn HostWindow>> { None }
+```
+
+- `take_window_report` gives what is behind the event that is being delivered:
+  a neutral `WindowEvent`, resumed, suspended, or typed text. The event itself
+  says less (`Input`, `Redraw`, `Resized`, `Native`), and the order of a turn
+  rests on those coarse events. So the report is asked for during the turn and
+  is not a further variant of `PlatformEvent`. Taking it takes it away: one
+  handler reads it.
+- `host_window` gives the window as `HostWindow`, for whoever draws in it. No
+  type of a window system crosses the trait; the platform that made the window
+  finds its own type again through `HostWindow::as_any`.
+- Cost: a host that wants the full report must ask the platform inside the
+  handler of the event, not later.

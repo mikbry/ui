@@ -17,15 +17,13 @@ use crate::winit_platform::{self as on_loop, DebugInput, WinitPlatform};
 /// to the host: the host does not know the loop.
 #[derive(Clone, Debug)]
 pub(in crate::app) enum Native {
-    Window(winit::window::WindowId, WindowEvent),
+    /// An event of this host's window.
+    Window(WindowEvent),
     Resumed,
     Suspended,
     /// Text of a key press that a test sent.
     Typed(String),
 }
-
-/// Gives the window of the loop with an id.
-type Windows = Box<dyn Fn(WindowId) -> Option<Arc<Window>>>;
 
 /// What the host and whoever runs the loop share.
 #[derive(Default)]
@@ -34,26 +32,19 @@ pub(in crate::app) struct Shared {
     pub(in crate::app) native: Option<Native>,
     /// The host cannot return an error: it leaves it here for the loop.
     pub(in crate::app) failure: Option<MikuiError>,
-    /// The window of the loop with this id.
-    windows: Option<Windows>,
 }
 
-impl Shared {
-    fn window(&self, id: WindowId) -> Option<Arc<Window>> {
-        self.windows.as_ref().and_then(|windows| windows(id))
-    }
-}
-
-impl From<&on_loop::Native> for Native {
-    fn from(native: &on_loop::Native) -> Self {
-        match native {
-            on_loop::Native::Window(id, event) => {
-                Self::Window(*id, mikui_native::winit_events::window_event(event))
-            }
-            on_loop::Native::Resumed => Self::Resumed,
-            on_loop::Native::Suspended => Self::Suspended,
-            on_loop::Native::Typed(text) => Self::Typed(text.clone()),
-        }
+impl Native {
+    /// What the platform reported, for the host.
+    fn of(report: mikui_core::platform::WindowReport) -> Option<Self> {
+        use mikui_core::platform::WindowReport;
+        Some(match report {
+            WindowReport::Event(event) => Self::Window(event),
+            WindowReport::Resumed => Self::Resumed,
+            WindowReport::Suspended => Self::Suspended,
+            WindowReport::Typed(text) => Self::Typed(text),
+            _ => return None,
+        })
     }
 }
 
@@ -102,12 +93,16 @@ impl ShellHost for WinitHost {
         self.app.hand_over(window, platform);
     }
 
-    fn start(&mut self, window: WindowId) -> Result<(), MikuiError> {
-        let native = self.shared.borrow().window(window);
-        let mut end = None;
-        self.app
-            .shell_resumed(|_| native.ok_or_else(|| "no window".into()), &mut end);
-        ended(end)
+    fn start(&mut self, _: WindowId) -> Result<(), MikuiError> {
+        self.open(None)
+    }
+
+    fn start_on(
+        &mut self,
+        window: WindowId,
+        platform: &mut dyn Platform,
+    ) -> Result<(), MikuiError> {
+        self.open(platform.host_window(window))
     }
 
     fn event(
@@ -116,10 +111,92 @@ impl ShellHost for WinitHost {
         _: &PlatformEvent,
         outdated: &mut bool,
     ) -> Result<(), MikuiError> {
-        // What winit reported says more than the neutral event does.
         let native = self.shared.borrow_mut().native.take();
+        self.reported(window, native, outdated, None)
+    }
+
+    fn event_on(
+        &mut self,
+        window: WindowId,
+        _: &PlatformEvent,
+        outdated: &mut bool,
+        platform: &mut dyn Platform,
+    ) -> Result<(), MikuiError> {
+        // What the window system reported says more than the neutral event
+        // does. A test hands it over in the cell.
+        let native = self.shared.borrow_mut().native.take();
+        let native = native.or_else(|| platform.take_window_report().and_then(Native::of));
+        self.reported(window, native, outdated, Some(platform))
+    }
+
+    fn waiting(&mut self) -> Option<Instant> {
+        self.app.on_about_to_wait_tick()
+    }
+
+    fn close(&mut self) {
+        let native = self.shared.borrow_mut().native.take();
+        self.closed(native);
+    }
+
+    fn close_on(&mut self, platform: &mut dyn Platform) {
+        let native = self.shared.borrow_mut().native.take();
+        let native = native.or_else(|| platform.take_window_report().and_then(Native::of));
+        self.closed(native);
+    }
+
+    fn fail(&mut self, error: MikuiError) {
+        self.shared.borrow_mut().failure = Some(error);
+    }
+}
+
+impl WinitHost {
+    /// Start in `window`, which the platform opened.
+    fn open(
+        &mut self,
+        window: Option<Rc<dyn mikui_core::platform::HostWindow>>,
+    ) -> Result<(), MikuiError> {
+        // The renderer of this crate draws in a window of winit (end: phase 4).
+        let native = window.and_then(|window| {
+            window
+                .as_any()
+                .downcast_ref::<mikui_native::winit_window::WinitWindow>()
+                .map(|window| Arc::clone(window.window()))
+        });
+        let mut end = None;
+        self.app
+            .shell_resumed(|_| native.ok_or_else(|| "no window".into()), &mut end);
+        ended(end)
+    }
+
+    /// What the window system reported for an event of `window`.
+    fn reported(
+        &mut self,
+        window: WindowId,
+        native: Option<Native>,
+        outdated: &mut bool,
+        platform: Option<&mut dyn Platform>,
+    ) -> Result<(), MikuiError> {
+        let native = match native {
+            Some(Native::Window(event)) => Some(event),
+            Some(Native::Resumed) => {
+                return match platform {
+                    Some(platform) => self.start_on(window, platform),
+                    None => self.start(window),
+                }
+            }
+            Some(Native::Suspended) => {
+                self.app.set_surface_suspended(true);
+                return Ok(());
+            }
+            Some(Native::Typed(text)) => {
+                self.app.debug_type(&text);
+                return Ok(());
+            }
+            // Nothing native behind it: only hand over what is due.
+            None => None,
+        };
         match native {
-            Some(Native::Window(native_id, event)) => {
+            Some(event) => {
                 let presses = matches!(
                     event,
                     WindowEvent::MouseInput { .. } | WindowEvent::Touch(_)
@@ -131,42 +208,23 @@ impl ShellHost for WinitHost {
                     self.app.rebuild_scene_from_tree();
                 }
                 let mut end = None;
-                self.app.shell_window_event(native_id, event, &mut end);
+                self.app.host_window_event(event, &mut end);
                 ended(end)
             }
-            Some(Native::Resumed) => self.start(window),
-            Some(Native::Suspended) => {
-                self.app.set_surface_suspended(true);
-                Ok(())
-            }
-            Some(Native::Typed(text)) => {
-                self.app.debug_type(&text);
-                Ok(())
-            }
-            // Nothing native behind it: only hand over what is due.
             None => Ok(()),
         }
     }
 
-    fn waiting(&mut self) -> Option<Instant> {
-        self.app.on_about_to_wait_tick()
-    }
-
-    fn close(&mut self) {
-        let native = self.shared.borrow_mut().native.take();
-        if let Some(Native::Window(native_id, event)) = native {
-            let mut end = None;
-            self.app.shell_window_event(native_id, event, &mut end);
+    fn closed(&mut self, native: Option<Native>) {
+        let mut end = None;
+        if let Some(Native::Window(event)) = native {
+            self.app.host_window_event(event, &mut end);
             if let Err(error) = ended(end) {
                 self.fail(error);
             }
         }
         // The renderer goes before the platform closes its window.
         self.app.state = None;
-    }
-
-    fn fail(&mut self, error: MikuiError) {
-        self.shared.borrow_mut().failure = Some(error);
     }
 }
 
@@ -197,7 +255,7 @@ impl Shell<WinitHost> {
         platform: &mut dyn Platform,
         run: impl FnOnce(&mut WgpuApp) -> R,
     ) -> R {
-        self.settled(window, platform, |host| run(&mut host.app))
+        self.settled(window, platform, |host, _| run(&mut host.app))
     }
 
     /// Deliver an event while the host shares `shared` with the platform.
@@ -356,29 +414,15 @@ fn run_shell(
         });
     }
     let shared = platform.shared();
-    let windows = Rc::clone(&shared);
-    host.shared.borrow_mut().windows = Some(Box::new(move |id| windows.borrow().window(id)));
     let mut shell = Shell::with_host(host);
     let on_loop = Rc::clone(&shared);
     let result = application.run_on(platform, move |mut context| {
-        // The host gets what the loop reports, and the loop what the host
-        // leaves: an event the host took is taken from the loop too.
-        let native = on_loop.borrow().native.as_ref().map(Native::from);
-        let reported = native.is_some();
-        shell.host.shared.borrow_mut().native = native;
+        // The host asks the platform for what the window system reported.
+        // An error the host left goes to the loop, which ends on it.
         shell.deliver(&mut context);
-        let (left, failure) = {
-            let mut host = shell.host.shared.borrow_mut();
-            (host.native.take().is_some(), host.failure.take())
-        };
-        {
-            let mut on_loop = on_loop.borrow_mut();
-            if reported && !left {
-                on_loop.native = None;
-            }
-            if let Some(failure) = failure {
-                on_loop.failure = Some(failure);
-            }
+        let failure = shell.host.shared.borrow_mut().failure.take();
+        if let Some(failure) = failure {
+            on_loop.borrow_mut().failure = Some(failure);
         }
         observe(&mut context, &shell.host.app);
     });
