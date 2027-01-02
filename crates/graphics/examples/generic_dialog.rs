@@ -504,6 +504,7 @@ mod native {
             event: DeviceEvent,
         ) {
             let device_id = mikui_native::winit_events::device_id(device_id);
+            let event = mikui_native::winit_events::device_event(&event);
             if self.router.route_device_event(device_id, &event) {
                 self.rebuild();
             }

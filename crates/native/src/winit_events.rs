@@ -69,6 +69,16 @@ pub fn window_event(event: &event::WindowEvent) -> neutral::WindowEvent {
     }
 }
 
+/// The neutral form of what winit reports of a device: that it came, that
+/// it went, or raw input, which is not carried.
+pub fn device_event(event: &event::DeviceEvent) -> neutral::DeviceEvent {
+    match event {
+        event::DeviceEvent::Added => neutral::DeviceEvent::Added,
+        event::DeviceEvent::Removed => neutral::DeviceEvent::Removed,
+        _ => neutral::DeviceEvent::Input,
+    }
+}
+
 /// winit's device ids are opaque: equal ones give equal neutral ones.
 pub fn device_id(id: event::DeviceId) -> neutral::DeviceId {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();

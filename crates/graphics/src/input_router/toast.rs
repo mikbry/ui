@@ -265,8 +265,7 @@ mod tests {
     #[cfg(winit_shell)]
     #[test]
     fn toast_route_preserves_the_native_drawer_grip_and_its_dismissal() {
-        use mikui_core::platform::window_event::{DeviceId, PhysicalPosition};
-        use winit::event::DeviceEvent;
+        use mikui_core::platform::window_event::{DeviceEvent, DeviceId, PhysicalPosition};
 
         let (_, _, toast, mut router) = setup();
         let drawer = WgpuDrawer {

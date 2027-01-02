@@ -157,6 +157,18 @@ impl DeviceId {
     }
 }
 
+/// What a window system reports of a device itself, apart from any window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DeviceEvent {
+    /// The device is there from now on.
+    Added,
+    /// The device is gone: what it held is let go.
+    Removed,
+    /// Raw input of the device, which no window was given. Not carried.
+    Input,
+}
+
 /// Where a finger is in its contact with the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TouchPhase {

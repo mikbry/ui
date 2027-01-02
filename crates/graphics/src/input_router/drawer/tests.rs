@@ -2,13 +2,12 @@ use std::time::Duration;
 
 #[cfg(winit_shell)]
 use mikui_core::platform::window_event::{
-    DeviceId, ElementState, MouseButton, PhysicalPosition, PhysicalSize, WindowEvent,
+    DeviceEvent, DeviceId, ElementState, MouseButton, PhysicalPosition, PhysicalSize, WindowEvent,
 };
 use mikui_core::{
     headless::DialogCloseReason,
     overlay::{DismissOn, Side},
 };
-use winit::event::DeviceEvent;
 
 use super::*;
 use crate::{

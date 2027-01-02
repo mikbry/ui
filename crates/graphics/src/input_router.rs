@@ -125,11 +125,9 @@ use crate::platform::PhysicalPosition;
 #[cfg(winit_shell)]
 use crate::platform::WindowEvent;
 #[cfg(native_shell)]
-use crate::platform::{DeviceId, ElementState};
+use crate::platform::{DeviceEvent, DeviceId, ElementState};
 #[cfg(native_shell)]
 use crate::platform::{KeyCode, PhysicalKey};
-#[cfg(winit_shell)]
-use winit::event::DeviceEvent;
 
 use mikui_core::input::Routed;
 use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
@@ -1273,9 +1271,10 @@ impl InputRouter {
         }
     }
 
-    #[cfg(winit_shell)]
-    /// Forward winit device events to end a Drawer grip if its device is removed.
-    /// `device_id` is the neutral one, from `mikui_native::winit_events::device_id`.
+    /// Forward device events to end a Drawer grip if its device is removed.
+    /// Both are the neutral ones of `mikui_core::platform::window_event`; a
+    /// host on winit converts its own with `device_id` and `device_event` of
+    /// `mikui_native::winit_events`.
     /// Returns whether a held grip was cleared, so the host can repaint.
     #[cfg(native_shell)]
     pub fn route_device_event(&mut self, device_id: DeviceId, event: &DeviceEvent) -> bool {

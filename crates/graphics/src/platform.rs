@@ -59,6 +59,7 @@ pub fn physical_key_from_mac_code(code: u16) -> PhysicalKey {
 #[cfg(not(winit_shell))]
 pub use mikui_core::platform::window_event::NativeKeyCode;
 pub use mikui_core::platform::window_event::{
-    DeviceId, ElementState, Ime, Key, KeyCode, ModifiersState, MouseButton, MouseScrollDelta,
-    NamedKey, PhysicalKey, PhysicalPosition, PhysicalSize, Theme, Touch, TouchPhase, WindowEvent,
+    DeviceEvent, DeviceId, ElementState, Ime, Key, KeyCode, ModifiersState, MouseButton,
+    MouseScrollDelta, NamedKey, PhysicalKey, PhysicalPosition, PhysicalSize, Theme, Touch,
+    TouchPhase, WindowEvent,
 };
