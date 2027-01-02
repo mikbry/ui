@@ -9,15 +9,24 @@
 //! wake. [`PlatformEvent::Waiting`] is not delivered. Without
 //! `block_for_wake` (not on `wasm32`), the loop ends when none is left.
 //! `Break` leaves undelivered events, timers and completions for the next run.
+//!
+//! A test that wants what a window system reports queues a [`WindowReport`]
+//! with [`TestPlatform::push_report`]; the handler takes it with
+//! [`Platform::take_window_report`]. After [`TestPlatform::with_windows`],
+//! [`Platform::host_window`] gives a [`TestHostWindow`], which records what is
+//! asked of it; without it the platform has no window to give, as before.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
+use super::window_event::{PhysicalPosition, PhysicalSize, Theme, WindowEvent};
 use super::{
-    ApplicationState, CursorKind, Menu, Platform, PlatformError, PlatformEvent, ShareRequest,
-    TimerToken, WakeHandle, WakeSource, WindowId, WindowOptions,
+    ApplicationState, CursorKind, HostWindow, Menu, Platform, PlatformError, PlatformEvent,
+    ShareRequest, TimerToken, WakeHandle, WakeSource, WindowId, WindowOptions, WindowReport,
 };
 use crate::geometry::Rect;
 
@@ -33,6 +42,110 @@ pub struct TestWindow {
     pub ime_area: Option<(Rect, bool)>,
     /// How often a redraw was asked for.
     pub redraw_requests: usize,
+}
+
+/// The size of a window whose options name none, in logical pixels.
+const SIZE: (u32, u32) = (1280, 720);
+
+/// The window of the test platform as whoever draws in it sees it: one
+/// screen pixel for a logical one, no theme of a system, always focused.
+#[derive(Debug)]
+pub struct TestHostWindow {
+    size: PhysicalSize<u32>,
+    redraws: Cell<usize>,
+    /// Redraws asked of the window that the loop has not queued yet.
+    asked: Cell<bool>,
+    cursor: Cell<CursorKind>,
+    ime_allowed: Cell<bool>,
+    ime_password: Cell<bool>,
+    ime_area: Cell<Option<(PhysicalPosition<f64>, PhysicalSize<f64>)>>,
+}
+
+impl TestHostWindow {
+    fn new(options: &WindowOptions) -> Self {
+        let size = options
+            .size
+            .map_or(PhysicalSize::new(SIZE.0, SIZE.1), |size| {
+                PhysicalSize::new(size.width.round() as u32, size.height.round() as u32)
+            });
+        Self {
+            size,
+            redraws: Cell::new(0),
+            asked: Cell::new(false),
+            cursor: Cell::new(CursorKind::Default),
+            ime_allowed: Cell::new(false),
+            ime_password: Cell::new(false),
+            ime_area: Cell::new(None),
+        }
+    }
+
+    /// How often a redraw was asked of the window itself.
+    pub fn redraw_requests(&self) -> usize {
+        self.redraws.get()
+    }
+
+    /// The last cursor set on the window itself.
+    pub fn cursor(&self) -> CursorKind {
+        self.cursor.get()
+    }
+
+    /// Whether the input method is on.
+    pub fn ime_allowed(&self) -> bool {
+        self.ime_allowed.get()
+    }
+
+    /// Whether the input method was told of a password field.
+    pub fn ime_password(&self) -> bool {
+        self.ime_password.get()
+    }
+
+    /// Where the input method was last told the caret is.
+    pub fn ime_cursor_area(&self) -> Option<(PhysicalPosition<f64>, PhysicalSize<f64>)> {
+        self.ime_area.get()
+    }
+}
+
+impl HostWindow for TestHostWindow {
+    fn inner_size(&self) -> PhysicalSize<u32> {
+        self.size
+    }
+
+    fn scale_factor(&self) -> f64 {
+        1.0
+    }
+
+    fn theme(&self) -> Option<Theme> {
+        None
+    }
+
+    fn has_focus(&self) -> bool {
+        true
+    }
+
+    fn request_redraw(&self) {
+        self.redraws.set(self.redraws.get() + 1);
+        self.asked.set(true);
+    }
+
+    fn set_cursor(&self, cursor: CursorKind) {
+        self.cursor.set(cursor);
+    }
+
+    fn set_ime_allowed(&self, allowed: bool) {
+        self.ime_allowed.set(allowed);
+    }
+
+    fn set_ime_cursor_area(&self, position: PhysicalPosition<f64>, size: PhysicalSize<f64>) {
+        self.ime_area.set(Some((position, size)));
+    }
+
+    fn set_ime_password(&self, password: bool) {
+        self.ime_password.set(password);
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 /// When clipboard callbacks run.
@@ -76,8 +189,15 @@ struct Signal {
 /// See the [module documentation](self).
 pub struct TestPlatform {
     windows: BTreeMap<WindowId, TestWindow>,
+    /// Whether an open window can be had as a [`HostWindow`].
+    gives_windows: bool,
+    /// The open windows as whoever draws in them sees them.
+    host_windows: BTreeMap<WindowId, Rc<TestHostWindow>>,
     last_window: u64,
-    events: VecDeque<PlatformEvent>,
+    /// Each with what a window system would report behind it, if a test says.
+    events: VecDeque<(PlatformEvent, Option<WindowReport>)>,
+    /// The report behind the event being delivered, until a handler takes it.
+    report: Option<WindowReport>,
     /// Windows with a redraw not yet delivered, each once, oldest first.
     redraws: VecDeque<WindowId>,
     now: Duration,
@@ -118,8 +238,11 @@ impl TestPlatform {
         let waker = Arc::clone(&signal);
         Self {
             windows: BTreeMap::new(),
+            gives_windows: false,
+            host_windows: BTreeMap::new(),
             last_window: 0,
             events: VecDeque::new(),
+            report: None,
             redraws: VecDeque::new(),
             now: Duration::ZERO,
             shared_now: Arc::default(),
@@ -148,9 +271,40 @@ impl TestPlatform {
         }
     }
 
+    /// Give each window as a [`HostWindow`] ([`Platform::host_window`]), for
+    /// what draws in a window. Without this the platform gives none, as a
+    /// platform without a window system.
+    #[must_use]
+    pub fn with_windows(mut self) -> Self {
+        self.gives_windows = true;
+        self
+    }
+
     /// Queue an event. It is dropped at delivery if its window is not open.
     pub fn push_event(&mut self, event: PlatformEvent) {
-        self.events.push_back(event);
+        self.events.push_back((event, None));
+    }
+
+    /// Queue what a window system reports for `window`. It is delivered as
+    /// the event a platform with a window system gives for it: a request to
+    /// close as [`PlatformEvent::CloseRequested`], a request to draw as
+    /// [`PlatformEvent::Redraw`], anything else as [`PlatformEvent::Native`].
+    /// The handler takes the report with [`Platform::take_window_report`].
+    pub fn push_report(&mut self, window: WindowId, report: WindowReport) {
+        let event = match &report {
+            WindowReport::Event(WindowEvent::CloseRequested) => {
+                PlatformEvent::CloseRequested(window)
+            }
+            WindowReport::Event(WindowEvent::RedrawRequested) => PlatformEvent::Redraw(window),
+            _ => PlatformEvent::Native(window),
+        };
+        self.events.push_back((event, Some(report)));
+    }
+
+    /// The window `id` as whoever draws in it sees it, after
+    /// [`with_windows`](Self::with_windows).
+    pub fn test_host_window(&self, id: WindowId) -> Option<&TestHostWindow> {
+        self.host_windows.get(&id).map(Rc::as_ref)
     }
 
     /// Make `run` wait for wakes from other threads instead of ending when
@@ -251,8 +405,8 @@ impl TestPlatform {
         }
     }
 
-    fn take_event(&mut self) -> Option<PlatformEvent> {
-        while let Some(event) = self.events.pop_front() {
+    fn take_event(&mut self) -> Option<(PlatformEvent, Option<WindowReport>)> {
+        while let Some((event, report)) = self.events.pop_front() {
             let window = match &event {
                 PlatformEvent::CloseRequested(window)
                 | PlatformEvent::Redraw(window)
@@ -263,7 +417,7 @@ impl TestPlatform {
                 _ => None,
             };
             if window.is_none_or(|id| self.windows.contains_key(&id)) {
-                return Some(event);
+                return Some((event, report));
             }
         }
         None
@@ -271,6 +425,18 @@ impl TestPlatform {
 
     // Redraws and timers take turns, so that neither can starve the other.
     fn take_redraw(&mut self) -> Option<WindowId> {
+        // What was asked of the windows themselves joins the queue.
+        let asked: Vec<_> = self
+            .host_windows
+            .iter()
+            .filter(|(_, window)| window.asked.take())
+            .map(|(&id, _)| id)
+            .collect();
+        for id in asked {
+            if !self.redraws.contains(&id) {
+                self.redraws.push_back(id);
+            }
+        }
         if self.after_redraw && !self.timers.is_empty() {
             return None;
         }
@@ -303,7 +469,8 @@ impl TestPlatform {
             if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
                 return Err(PlatformError::Failed("test loop deadline passed".into()));
             }
-            let event = if let Some(event) = self.take_event() {
+            let event = if let Some((event, report)) = self.take_event() {
+                self.report = report;
                 event
             } else if !self.yields_to_other_work() && self.source.take() {
                 self.after_wake = true;
@@ -323,7 +490,10 @@ impl TestPlatform {
                 }
                 return Ok(());
             };
-            if app.deliver(self, event).is_break() || self.take_stop() {
+            let flow = app.deliver(self, event);
+            // A report that no handler took ends with its event.
+            self.report = None;
+            if flow.is_break() || self.take_stop() {
                 return Ok(());
             }
         }
@@ -360,6 +530,10 @@ impl Platform for TestPlatform {
     fn create_window(&mut self, options: &WindowOptions) -> Result<WindowId, PlatformError> {
         self.last_window += 1;
         let id = WindowId::new(self.last_window);
+        if self.gives_windows {
+            self.host_windows
+                .insert(id, Rc::new(TestHostWindow::new(options)));
+        }
         self.windows.insert(
             id,
             TestWindow {
@@ -374,6 +548,7 @@ impl Platform for TestPlatform {
 
     fn close_window(&mut self, id: WindowId) {
         self.windows.remove(&id);
+        self.host_windows.remove(&id);
         self.redraws.retain(|&window| window != id);
     }
 
@@ -438,6 +613,15 @@ impl Platform for TestPlatform {
 
     fn stop(&mut self) {
         self.stopped = true;
+    }
+
+    fn take_window_report(&mut self) -> Option<WindowReport> {
+        self.report.take()
+    }
+
+    fn host_window(&self, id: WindowId) -> Option<Rc<dyn HostWindow>> {
+        let window = Rc::clone(self.host_windows.get(&id)?);
+        Some(window)
     }
 
     fn request_redraw(&mut self, id: WindowId) {

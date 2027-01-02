@@ -59,7 +59,7 @@ pub use contract::{
     PlatformError, PlatformEvent, TimerToken, WindowId, WindowOptions, WindowReport,
 };
 pub use host_window::HostWindow;
-pub use test_platform::{ClipboardCompletion, TestPlatform, TestWindow};
+pub use test_platform::{ClipboardCompletion, TestHostWindow, TestPlatform, TestWindow};
 pub use wake::{WakeClosed, WakeHandle, WakeReceiver, WakeSender, WakeSource};
 
 /// A native-share request. Every field is optional; a [`PlatformHost`]
