@@ -1,6 +1,8 @@
 //! What the live NSAccessibility elements answer for each component at rest,
 //! compared with `accessibility_tree/stored/<case>.txt`. Each case is the
-//! Components application itself, in a process of its own. Where nothing is
+//! Components application itself, in a process of its own. `HOSTED` are the
+//! cases of other applications, which this program runs itself, in a process
+//! of its own too: see `accessibility_tree/host.rs`. Where nothing is
 //! drawn the case is skipped, and `MIKUI_REQUIRE_DISPLAY=1` makes that a
 //! failure.
 //!
@@ -15,6 +17,29 @@ fn main() {
     cases::main();
 }
 
+#[cfg(target_os = "macos")]
+#[path = "accessibility_tree/host.rs"]
+mod host;
+#[cfg(target_os = "macos")]
+#[path = "../../../crates/mikui/examples/live_table.rs"]
+#[allow(dead_code)]
+mod live_table;
+#[cfg(target_os = "macos")]
+#[path = "accessibility_tree/reader.rs"]
+mod reader;
+#[cfg(target_os = "macos")]
+#[path = "accessibility_tree/rest.rs"]
+mod rest;
+#[cfg(target_os = "macos")]
+#[path = "accessibility_tree/steps.rs"]
+mod steps;
+// A test helper: not all of it is used here, and its `objc` declarations
+// differ from those beside it in the constness of a pointer.
+#[cfg(target_os = "macos")]
+#[allow(dead_code, clashing_extern_declarations)]
+#[path = "../../../crates/graphics/tests/common/visible.rs"]
+mod visible;
+
 #[cfg(not(target_os = "macos"))]
 fn main() {
     println!("accessibility_tree: unsupported platform; nothing was checked");
@@ -22,6 +47,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod cases {
+    use super::host;
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -143,6 +169,18 @@ mod cases {
         case("typography.selection", &["selection|AXStaticText|#6"]),
     ];
 
+    /// Cases of an application that `host.rs` runs, named as `CASES` are, or
+    /// by the application alone for its tree at rest.
+    const HOSTED: &[Case] = &[
+        case("live-table", &[]),
+        case("live-table.change", &["host|change"]),
+        // The change first, so the rows that stay show changed texts.
+        case(
+            "live-table.filter",
+            &["host|change", "set-value|AXTextField|Filter|77"],
+        ),
+    ];
+
     enum Seen {
         Tree(String),
         Nothing,
@@ -167,23 +205,37 @@ mod cases {
 
     fn run(id: &str, folder: &Path) -> Seen {
         let path = folder.join(format!("{id}.txt"));
-        let mut command = Command::new(BINARY);
         let component = id.split_once('.').map_or(id, |(component, _)| component);
+        let hosted = HOSTED.iter().find(|case| case.id == id);
+        let mut command = match hosted {
+            Some(_) => {
+                let mut command = Command::new(std::env::current_exe().expect("this program"));
+                command.env(host::CASE, component);
+                command
+            }
+            None => {
+                let mut command = Command::new(BINARY);
+                command.arg(component).env("MIKUI_APPKIT", "tree");
+                command
+            }
+        };
         if let Some((_, after, _)) = LEAVES.iter().find(|(name, ..)| *name == component) {
             command.env("MIKUI_APPKIT_TREE_AFTER_MS", after);
         }
         command
             .env_remove("MIKUI_APPKIT_TREE_STEPS")
             .env_remove("MIKUI_APPKIT_TREE_STEP_MS");
-        if let Some(case) = CASES.iter().find(|case| case.id == id) {
+        if let Some(case) = hosted.or_else(|| CASES.iter().find(|case| case.id == id)) {
             command.env("MIKUI_APPKIT_TREE_STEPS", case.steps.join("\n"));
             if let Some(wait) = case.wait {
                 command.env("MIKUI_APPKIT_TREE_STEP_MS", wait);
             }
         }
+        if hosted.is_some() {
+            // The window the application itself would open.
+            command.env_remove("MIKUI_APPKIT");
+        }
         let mut child = command
-            .arg(component)
-            .env("MIKUI_APPKIT", "tree")
             .env("MIKUI_APPKIT_TREE_PATH", &path)
             .env_remove("HEADLESS")
             .spawn()
@@ -281,6 +333,13 @@ mod cases {
     }
 
     pub fn main() {
+        if let Ok(case) = std::env::var(host::CASE) {
+            if let Err(error) = host::run(&case) {
+                eprintln!("{case}: {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
         let update = std::env::var("MIKUI_UPDATE_ACCESSIBILITY_TREE").as_deref() == Ok("1");
         if update && std::env::var_os("CI").is_some() {
             println!("the stored trees are not written under CI");
@@ -306,7 +365,7 @@ mod cases {
             .iter()
             .map(String::as_str)
             .chain([NAVIGATION])
-            .chain(CASES.iter().map(|case| case.id))
+            .chain(CASES.iter().chain(HOSTED).map(|case| case.id))
             .map(|id| format!("{id}.txt"))
             .collect();
         for file in files.difference(&known) {
@@ -320,7 +379,7 @@ mod cases {
         let ids: Vec<&str> = all
             .iter()
             .map(String::as_str)
-            .chain(CASES.iter().map(|case| case.id))
+            .chain(CASES.iter().chain(HOSTED).map(|case| case.id))
             .filter(|id| filter.as_deref().is_none_or(|filter| id.contains(filter)))
             .collect();
         if ids.is_empty() {
@@ -375,6 +434,17 @@ mod cases {
                         .map(str::len)
                         .sum();
                     let (record, tree) = tree.split_at(at);
+                    if HOSTED.iter().any(|case| case.id == id) {
+                        if tree.is_empty() {
+                            println!("{id}: the tree is empty");
+                            failed += 1;
+                            continue;
+                        }
+                        compared += 1;
+                        let seen = [record, tree].concat();
+                        failed += usize::from(!check(id, &seen, update, out.as_deref()));
+                        continue;
+                    }
                     let (head, pane, rest) = split(tree);
                     let case = CASES.iter().find(|case| case.id == id);
                     let refused = REFUSED_TODAY.iter().any(|(name, _)| *name == id);

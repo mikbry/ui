@@ -3,6 +3,8 @@
 mod ax;
 #[path = "../tests/accessibility_tree/reader.rs"]
 mod reader;
+#[path = "../tests/accessibility_tree/rest.rs"]
+mod rest;
 mod smoke;
 #[path = "../tests/accessibility_tree/steps.rs"]
 mod steps;
