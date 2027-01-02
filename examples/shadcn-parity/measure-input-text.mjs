@@ -263,7 +263,9 @@ async function onePage(url, withPageFn, { coldStart = false, scrollbars = false,
     if (state === 'pass' && adapter !== 'none') {
       await new Promise((r) => setTimeout(r, SETTLE_MS));
       if (replaceable) {
-        adapter = await raceTimeout(evaluate(cdp, `globalThis[${ADAPTER_NOTE}]`), 5000, `${url}: the page stopped answering`);
+        // No answer is nothing new: a busy page does not fail here.
+        try { adapter = await raceTimeout(evaluate(cdp, `globalThis[${ADAPTER_NOTE}]`), 5000, 'note read timed out'); }
+        catch { /* As read before. */ }
       }
     }
     if (!(replaceable && adapter === 'none')) {

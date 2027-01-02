@@ -391,6 +391,9 @@ async function checkAdapterReplacement() {
   await replaced('answers-late', [`const note = Symbol.for('mikui.firstAdapter'); window[note] = 'pending'; say('pass');
     setTimeout(() => { window[note] = 'none'; }, 1500);`, NEVER_ASKS], { browsers: 2 });
   await replaced('fails-without-asking', [`say('fail');`], { browsers: 1, result: 'fail' });
+  // Too busy to answer after its result: that is no reason to fail it.
+  await replaced('busy-after-result', [`say('pass');
+    setTimeout(() => { const end = Date.now() + 6000; while (Date.now() < end); }, 200);`], { browsers: 1 });
   await replaced('never-states', [''], { browsers: 1, result: '(none)', env: { WEBGPU_SMOKE_REAL_WAIT_MS: '3000' } });
   // The loads that a check starts itself find `GPU` as it is. A wrapper of the
   // function has no name in its source. `Page` is as the caller had it: enabled
@@ -411,6 +414,32 @@ async function checkAdapterReplacement() {
   `;
   await replaced('gone-after-the-load', [NEVER_ASKS], { browsers: 1, body: reload('added', [true, true]) });
   await replaced('without-before', [NEVER_ASKS], { browsers: 1, before: false, body: reload('added', [false, false]) });
+}
+
+// No second browser beside one that did not stop. Here it ignores both the
+// request to close and the signal.
+async function checkAdapterRefusedStop() {
+  const { ended, output, launches } = await runScript('adapter-refused-stop', `
+    import { ChildProcess } from 'node:child_process';
+    import { createServer } from 'node:http';
+    import { withPage, closeServer } from ${JSON.stringify(measure)};
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) { if (!data.includes('"Browser.close"')) send.call(this, data); };
+    ChildProcess.prototype.kill = function () { this.emit('error', new Error('kill EPERM')); return false; };
+    const server = createServer((request, response) => response.setHeader('content-type', 'text/html')
+      .end(${JSON.stringify(`<!doctype html><script>const say = result => document.documentElement.dataset.smoke = result;${NONE}</script>`)}));
+    await new Promise(done => server.listen(0, '127.0.0.1', done));
+    try {
+      await withPage('http://127.0.0.1:' + server.address().port + '/', () => console.log('callback'),
+        { args: ['--enable-unsafe-webgpu'] });
+    } catch (error) { console.error(error.message); process.exitCode = 1; }
+    finally { server.closeAllConnections(); server.close(); closeServer(); }
+  `, { firstHangs: false });
+  assert.deepEqual(ended, [1, null], output);
+  assert.match(output, /the browser without a WebGPU adapter could not be stopped/);
+  assert.doesNotMatch(output, /one new browser|^callback$/m);
+  assert.equal(launches.length, 1, output);
+  console.log('PASS browser startup adapter refused-stop');
 }
 
 // The measured comparison starts several browsers at once, so a port that comes
@@ -618,6 +647,7 @@ try {
   await run('cdp-exit', [/Chrome exited before CDP was ready/, /exitCode=24/, /startup tail sentinel/], 5000);
   await checkPageFaults();
   await checkAdapterReplacement();
+  await checkAdapterRefusedStop();
   // These mostly wait for a deadline, so they wait together.
   const twice = { launches: 2, deadline: 20000 };
   const slow = await Promise.allSettled([
