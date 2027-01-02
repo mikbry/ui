@@ -296,7 +296,11 @@ mod appkit {
         attachment.invalidate();
         node.focusable = true;
         node.enabled = false;
-        assert!(attachment.publish(attachment.generation().unwrap(), vec![node], Some(1)));
+        assert!(attachment.publish(
+            attachment.generation().unwrap(),
+            vec![node.clone()],
+            Some(1)
+        ));
         assert!(!writable(NSAccessibilityFocusedAttribute));
         assert_eq!(child(), element);
         assert!(!press(element));
@@ -304,6 +308,25 @@ mod appkit {
             query::<Bool>(element, c"isAccessibilityFocused"),
             Bool::from(false)
         );
+
+        // Where a test has the window count as shown, a window that covers it
+        // does not discard the action that waits. This holds until it closes.
+        attachment.invalidate();
+        node.enabled = true;
+        assert!(attachment.publish(
+            attachment.generation().unwrap(),
+            vec![node.clone()],
+            Some(1)
+        ));
+        assert!(press(element));
+        post(window, NSWindowDidChangeOcclusionStateNotification);
+        assert!(attachment.take_action().is_none());
+        attachment.invalidate();
+        assert!(attachment.publish(attachment.generation().unwrap(), vec![node], Some(1)));
+        window.__debug_assume_shown();
+        assert!(press(element));
+        post(window, NSWindowDidChangeOcclusionStateNotification);
+        assert!(attachment.take_action().is_some());
 
         // Native close must retire the graph before the content view releases.
         send_void(window, c"close");

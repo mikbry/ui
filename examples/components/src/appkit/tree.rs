@@ -14,6 +14,7 @@ pub(super) struct Dump(Rest);
 
 impl Dump {
     pub(super) fn new(path: PathBuf, window: &AppKitWindow) -> Self {
+        window.__debug_assume_shown();
         crate::appkit::visible::report_visible(window);
         // SAFETY: on main, on a live window whose class `report_visible`
         // made for this process.
