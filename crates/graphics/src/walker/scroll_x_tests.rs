@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use mikui_core::components::{Button, Mikui, ScrollArea, Text, View};
+use mikui_core::components::{Button, Mikui, ScrollArea, Table, TableCell, TableRow, Text, View};
 use mikui_runtime::view_geometry::{Frameless, Unbordered, ViewGeometry};
 use mikui_runtime::{Direction, NodeId, NodeKind};
 use mikui_text::BitmapTextSystem;
@@ -480,4 +480,34 @@ fn a_frameless_area_keeps_its_range_without_the_end_padding() {
     let (out, _) = walk(&mut app, &[], &[]);
     // The start padding, then the child. The border is not counted.
     assert_eq!(out.scroll_content_lens[&area], 616.);
+}
+
+/// The cell cuts such a line at its edge, so nothing of it can be scrolled to.
+#[test]
+fn a_line_cut_by_its_capped_cell_gives_nothing_to_scroll() {
+    const LONG: &str =
+        "An unbroken line that is far wider than the column and the area it stands in";
+    for direction in [Direction::Ltr, Direction::Rtl] {
+        let table = Table::new().row(
+            TableRow::new()
+                .cell(TableCell::text(LONG).class("max-w-10 whitespace-nowrap"))
+                .cell(TableCell::text("next")),
+        );
+        let mut app = Mikui::new().child(
+            View::new()
+                .direction(direction)
+                .child(ScrollArea::new().class("w-48").child(table)),
+        );
+        let area = areas(&app)[0];
+        let (out, bars) = walk(&mut app, &[(area, 50.)], &[]);
+        let text = app.tree().nodes().find(
+            |node| matches!(&node.kind, NodeKind::Text(text) if text.content.as_str() == LONG),
+        );
+        let text = rect_of(&out, text.expect("setup: the line").id);
+        assert!(text.size.width > 192., "setup: a line of {text:?}");
+        let viewport = out.scroll_viewports[&area].rect.size.width;
+        assert_eq!(out.scroll_content_widths[&area], viewport, "{direction:?}");
+        assert_eq!(out.scroll_offsets_x[&area], 0., "{direction:?}");
+        assert!(bars.is_empty(), "{direction:?}: {bars:?}");
+    }
 }

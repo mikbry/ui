@@ -1086,6 +1086,32 @@ fn a_line_wider_than_its_capped_cell_is_clipped_to_the_cell() {
 }
 
 #[test]
+fn a_clipped_line_is_selected_only_inside_its_cell() {
+    let fonts = Fonts::new();
+    let table = capped(LONG, "max-w-10 whitespace-nowrap");
+    let mut app = fonts.app(Mikui::new().child(View::new().selectable(true).child(table)));
+    app.set_surface_size(800, 600, 1.0);
+    redraw(&mut app, &fonts);
+    let (cell, text) = {
+        let core = app.core().expect("setup: a core").borrow();
+        let cell = node_of(core.tree(), |kind| matches!(kind, NodeKind::TableCell(_)));
+        let text = node_of(
+            core.tree(),
+            |kind| matches!(kind, NodeKind::Text(text) if text.content.as_str() == LONG),
+        );
+        (rect_of(&app, cell), rect_of(&app, text))
+    };
+    let at = |x: f32| {
+        let y = text.origin.y + text.size.height / 2.0;
+        app.text_at(crate::types::Point::new(x, y))
+    };
+    assert!(at(right(cell) - 4.0).is_some(), "the line in its cell");
+    // The padding of the next cell, where the line would go on.
+    assert!(right(text) > right(cell) + 4.0, "setup: a line that spills");
+    assert_eq!(at(right(cell) + 4.0), None);
+}
+
+#[test]
 fn a_clipped_line_keeps_its_start_right_to_left() {
     let fonts = Fonts::new();
     let mut app = shown(&fonts, capped(LONG, "max-w-10 whitespace-nowrap"));

@@ -3752,7 +3752,8 @@ impl Scrolled {
 
 /// From the viewport's inline start to the furthest inline end of what the
 /// area shows. A box that scrolls or clips its own content counts, what it
-/// holds does not.
+/// holds does not. Of a text that its table cell cuts, the part in the cell
+/// counts.
 fn inline_extent(
     tree: &AppTree,
     layout: &mikui_layout::LayoutResult,
@@ -3768,6 +3769,10 @@ fn inline_extent(
             continue;
         };
         if let Some(rect) = node_rect(layout, id) {
+            let clip = matches!(node.kind, NodeKind::Text(_))
+                .then(|| text_clip(layout, id))
+                .flatten();
+            let rect = clip.map_or(rect, |clip| clip.intersect(rect));
             extent = extent.max(if rtl {
                 viewport.width_end() - rect.origin.x
             } else {
@@ -5851,12 +5856,16 @@ fn walk_node_dispatch(
                 stats.saw_custom = true;
             }
             let clip = text_clip(layout.geometry, node.id);
+            let first_hit = ctx.hits.len();
             if let Some(clip) = clip {
                 ctx.scene.push_clip(clip);
             }
             render_text(node, t, ctx, rect, layout, layouts);
-            if clip.is_some() {
+            if let Some(clip) = clip {
                 ctx.scene.pop_clip();
+                for hit in &mut ctx.hits[first_hit..] {
+                    hit.clip_rect = Some(hit.clip_rect.map_or(clip, |inner| inner.intersect(clip)));
+                }
             }
         }
         NodeKind::Button(button)
