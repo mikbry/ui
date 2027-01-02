@@ -184,6 +184,9 @@ mod declared_transform_tests;
 mod device;
 mod element_presentation;
 mod file_input;
+#[cfg(test)]
+#[path = "canvas/hover_tests.rs"]
+mod hover_tests;
 #[path = "canvas_links.rs"]
 mod links;
 mod overlay;
@@ -1289,7 +1292,12 @@ impl CanvasApp {
         let now = self.motion_time_ms.unwrap_or_else(now_ms).max(0.);
         self.frame_time = std::time::Duration::from_secs_f64(now / 1000.);
         let text_walk = self.text_owner.walk(self.text_system.as_ref());
-        let frame = self.layout_scene(2);
+        let mut frame = self.layout_scene(2);
+        // A scroll moves boxes under a pointer that stands still: what it
+        // hovers is known only now, and is drawn by one more walk.
+        if frame.is_some() && self.update_hover() {
+            frame = self.layout_scene(2);
+        }
         // No scene, so not all that is shown was asked for: nothing ages.
         if frame.is_some() {
             text_walk.finish();
@@ -1302,6 +1310,49 @@ impl CanvasApp {
         // Last, after the focus repairs that read a dead id.
         self.interaction.prune(self.core.tree());
         frame
+    }
+
+    /// Take what the pointer hovers from the last walk's hits. `true` when it
+    /// changed, which another walk draws.
+    fn update_hover(&mut self) -> bool {
+        let hovered_node = self
+            .links
+            .hovered
+            .or_else(|| {
+                self.pointer
+                    .hovered(&self.hit_tests, self.device_pixel_ratio)
+            })
+            .or_else(|| {
+                let point = self.pointer.cursor_logical(self.device_pixel_ratio)?;
+                mikui_graphics::slider_input::disabled_thumb_at(
+                    self.core.tree(),
+                    &self.hit_tests,
+                    point,
+                )
+            })
+            .filter(|&id| {
+                self.overlay_node_allowed(id)
+                    && !self.over_bar()
+                    && !self
+                        .pointer
+                        .cursor_logical(self.device_pixel_ratio)
+                        .is_some_and(|point| {
+                            self.dropdowns.contains(point) || !self.overlay_hit_allowed(id, point)
+                        })
+            });
+        let moved =
+            std::mem::replace(&mut self.interaction.hovered_node, hovered_node) != hovered_node;
+        let cursor = self
+            .pointer
+            .present_cursor(self.device_pixel_ratio)
+            .filter(|&point| !self.over_bar() && !self.dropdowns.contains(point));
+        let passive =
+            self.registry
+                .hover_passive(self.core.tree(), &self.hit_tests, cursor, |id| {
+                    self.overlay_node_allowed(id)
+                        && cursor.is_some_and(|point| self.overlay_hit_allowed(id, point))
+                });
+        moved || passive
     }
 
     fn layout_scene(&mut self, remaining: u8) -> Option<(Scene, CanvasRenderMode)> {
@@ -1376,42 +1427,9 @@ impl CanvasApp {
         });
         self.comboboxes
             .prepare(&mut self.retired.scope(self.core.tree_mut()), editor);
-        let hovered_node = self
-            .links
-            .hovered
-            .or_else(|| {
-                self.pointer
-                    .hovered(&self.hit_tests, self.device_pixel_ratio)
-            })
-            .or_else(|| {
-                let point = self.pointer.cursor_logical(self.device_pixel_ratio)?;
-                mikui_graphics::slider_input::disabled_thumb_at(
-                    self.core.tree(),
-                    &self.hit_tests,
-                    point,
-                )
-            })
-            .filter(|&id| {
-                self.overlay_node_allowed(id)
-                    && !self.over_bar()
-                    && !self
-                        .pointer
-                        .cursor_logical(self.device_pixel_ratio)
-                        .is_some_and(|point| {
-                            self.dropdowns.contains(point) || !self.overlay_hit_allowed(id, point)
-                        })
-            });
-        self.interaction.hovered_node = hovered_node;
-        let cursor = self
-            .pointer
-            .present_cursor(self.device_pixel_ratio)
-            .filter(|&point| !self.over_bar() && !self.dropdowns.contains(point));
         // A change is drawn by the walk below.
-        self.registry
-            .hover_passive(self.core.tree(), &self.hit_tests, cursor, |id| {
-                self.overlay_node_allowed(id)
-                    && cursor.is_some_and(|point| self.overlay_hit_allowed(id, point))
-            });
+        self.update_hover();
+        let hovered_node = self.interaction.hovered_node;
         if self
             .dismissed_tooltip
             .is_some_and(|id| hovered_node != Some(id) && self.interaction.focused_node != Some(id))

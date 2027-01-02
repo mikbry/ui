@@ -706,3 +706,28 @@ fn a_covered_or_clipped_badge_is_not_hovered() {
         point_at(&page, &output, None);
     }
 }
+
+#[test]
+fn a_list_of_ghost_badges_keeps_its_hits_once() {
+    let rows = 200;
+    let list = (0..rows).fold(View::new(), |list, _| {
+        let badge = Badge::new("New").variant(BadgeVariant::Ghost).nova();
+        list.child(row([badge]).child(Button::new("Open")))
+    });
+    let mut page = Page::new(list);
+    let output = page.frame(0);
+    assert!(output.hit_tests.len() >= rows);
+    let kept = page.registry.passive.borrow().kept();
+    let most = rows + output.hit_tests.len() + output.layouts.len();
+    assert!(
+        kept <= most,
+        "{kept} entries for {rows} rows, at most {most}"
+    );
+
+    // Each row still answers for itself.
+    for node in [page.badges()[0], page.badges()[rows - 1]] {
+        let at = middle(place(&output, node));
+        assert!(point_at(&page, &output, Some(at)));
+        assert_eq!(page.registry.passive.borrow().hovered, Some(node));
+    }
+}
