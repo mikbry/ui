@@ -9900,7 +9900,7 @@ impl WgpuApp {
         }
         if self.route_toast(&event) || self.route_resizable(&event) {
             if let WindowEvent::Touch(touch) = &event {
-                self.forget_ended_finger(touch);
+                self.finger_taken(touch);
             }
             return;
         }
