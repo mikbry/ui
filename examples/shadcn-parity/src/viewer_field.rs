@@ -288,7 +288,8 @@ fn checkbox() -> FieldGroup {
         ("finder-pref-9k2-connected-servers-6l2", "Connected servers"),
     ]
     .into_iter()
-    .fold(FieldGroup::new().compact(), |group, (id, label)| {
+    // Not `compact`: the reference does not mark this group as a checkbox group.
+    .fold(FieldGroup::new().class("gap-3"), |group, (id, label)| {
         group.child(checkbox_row(label, Checkbox::new().id(id)))
     });
     FieldGroup::new()

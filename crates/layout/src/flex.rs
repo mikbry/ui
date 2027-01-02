@@ -1387,6 +1387,59 @@ fn margin_bottom_px(style: &ResolvedStyle) -> f32 {
         .unwrap_or(0.0)
 }
 
+/// Adds what a Field's legend and description stand by, beside the column's
+/// `gap`, to the top and bottom margins of the column's children. It reads the
+/// tree as it is laid out, so a part added later moves the ones before it.
+/// `child` gives the node of each margin; these are the column's children in
+/// flow, in order.
+pub fn add_field_margins(
+    tree: &AppTree,
+    column: NodeId,
+    gap: f32,
+    margins: &mut [(f32, f32)],
+    child: impl Fn(usize) -> NodeId,
+) {
+    use mikui_runtime::FieldSlot;
+    let Some(
+        FieldSlot::Set { .. } | FieldSlot::Group | FieldSlot::Field { .. } | FieldSlot::Content,
+    ) = tree.field_slot(column)
+    else {
+        return;
+    };
+    let set = matches!(tree.field_slot(column), Some(FieldSlot::Set { .. }));
+    let recipe = mikui_style::field::field();
+    // A description with a link is the unmarked row around its text and link.
+    let describes = |id| match tree.field_slot(id) {
+        Some(part) => part == FieldSlot::Description,
+        None => tree.get(id).is_some_and(|node| {
+            node.children
+                .iter()
+                .any(|&id| tree.field_slot(id) == Some(FieldSlot::Description))
+        }),
+    };
+    let count = margins.len();
+    for (i, margin) in margins.iter_mut().enumerate() {
+        let id = child(i);
+        if set && matches!(tree.field_slot(id), Some(FieldSlot::Legend { .. })) {
+            // The gap that follows it is taken back.
+            let followed = if i + 1 < count { gap } else { 0.0 };
+            margin.1 += recipe.legend_margin_bottom as f32 - followed;
+        }
+        if !describes(id) {
+            continue;
+        }
+        let after_legend =
+            i > 0 && tree.field_slot(child(i - 1)) == Some(FieldSlot::Legend { compact: false });
+        margin.0 -= if after_legend {
+            recipe.description_after_legend_pull as f32
+        } else if i + 2 == count {
+            recipe.description_second_last_pull as f32
+        } else {
+            0.0
+        };
+    }
+}
+
 /// `h-*` as an explicit pixel height, or `None` for `h-auto` / unset (both
 /// mean "content-driven" — [`ResolvedStyle::height_auto`] only matters in
 /// that it additionally opts out of an *inherited* definite height from an
@@ -4214,13 +4267,14 @@ fn layout_column_children(
         );
     }
 
-    let margins: Vec<(f32, f32)> = plans
+    let mut margins: Vec<(f32, f32)> = plans
         .iter()
         .map(|p| {
             let s = &tree.get(p.id).expect("visible child must exist").resolved;
             (margin_top_px(s), margin_bottom_px(s))
         })
         .collect();
+    add_field_margins(tree, node.id, gap, &mut margins, |i| plans[i].id);
 
     let mut heights: Vec<f32> = computed.iter().map(|c| c.size.height).collect();
     let margin_sum: f32 = margins.iter().map(|(t, b)| t + b).sum();

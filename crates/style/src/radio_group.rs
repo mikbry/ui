@@ -5,7 +5,9 @@ use crate::recipe::{Color, Token};
 pub const STACK: &str = "flex flex-col gap-2";
 pub const FIELDSET: &str = "w-full flex flex-col gap-3";
 pub const CAPTION: &str = "w-full flex flex-col";
-pub const CAPTION_GAP: u32 = 6;
+/// A compact legend's 6 px, less the 4 px by which a description that is last
+/// but one stands nearer, as in a Field set.
+pub const CAPTION_GAP: u32 = 2;
 pub const FIELDSET_WIDTH: u32 = 320;
 pub const CARD_WIDTH: u32 = 384;
 pub const CARD_PADDING: u32 = 11;

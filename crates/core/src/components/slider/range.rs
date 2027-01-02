@@ -13,6 +13,8 @@ type Description = fn([f32; 2]) -> String;
 // With the description under the title, the slider stands further off than the
 // two stand from each other.
 const DESCRIBED_GROUP: &str = "flex flex-col gap-4 w-full max-w-80";
+// A description under the title stands closer to it than two parts of a Field do.
+const DESCRIBED_TITLE: &str = "flex flex-col gap-1";
 
 pub struct RangeSlider {
     label: String,
@@ -112,7 +114,7 @@ impl LowerToTree for RangeSlider {
         let row = if beside {
             tree.push_view(group, style::TITLE_ROW)?
         } else if stacked {
-            tree.push_view(group, field.field_vertical)?
+            tree.push_view(group, DESCRIBED_TITLE)?
         } else {
             group
         };
@@ -245,7 +247,7 @@ mod tests {
             (
                 described(),
                 DESCRIBED_GROUP,
-                Some(field_recipe().field_vertical),
+                Some(DESCRIBED_TITLE),
                 Some(field_recipe().description),
             ),
             (

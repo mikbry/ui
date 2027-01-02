@@ -71,7 +71,7 @@ fn no_close_button() -> Dialog {
 
 fn long_dialog(label: &str, description: &str) -> Dialog {
     let paragraphs = (0..10).fold(View::new().class("flex flex-col w-full"), |view, _| {
-        view.child(Text::new(LOREM).class("text-sm leading-normal"))
+        view.child(Text::new(LOREM).class("mb-4 text-sm leading-normal"))
     });
     Dialog::new(label, label)
         .description(description)

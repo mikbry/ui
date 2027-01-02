@@ -14,8 +14,8 @@ use mikui_style::measured::shadcn_nova::choice_card;
 
 use super::{
     slider, textarea, view_input::ViewInput, Badge, Button, ButtonSize, Checkbox, Component,
-    InputButtonGroup, InputGroup, Label, LowerToTree, LoweringRegistry, RadioGroup, Select,
-    Separator, Slider, Switch, TextField, Textarea, Toggle,
+    InputButtonGroup, InputGroup, Label, LowerToTree, LoweringRegistry, RadioCards, RadioFields,
+    RadioGroup, Select, Separator, Slider, Switch, TextField, Textarea, Toggle,
 };
 
 /// A supported control with its original state and callbacks. The renderer
@@ -884,6 +884,9 @@ impl FieldGroup {
         self
     }
 
+    /// Puts the fields of this group closer together. When all of them are
+    /// checkbox fields, a [`FieldSet`] around the group has a gap of 12 px
+    /// between its parts in place of 16.
     pub fn compact(mut self) -> Self {
         self.compact = true;
         self
@@ -941,6 +944,23 @@ impl FieldGroup {
     pub fn separator(mut self) -> Self {
         self.items.push(GroupItem::Separator);
         self
+    }
+
+    /// Whether this group is what the reference marks as a checkbox or radio
+    /// group: compact checkbox fields, or radios with nothing beside them.
+    fn is_option_group(&self) -> bool {
+        if let [GroupItem::Content(content)] = self.items.as_slice() {
+            let content: &dyn std::any::Any = &**content;
+            return content.is::<RadioGroup>()
+                || content.is::<RadioCards>()
+                || content.is::<RadioFields>();
+        }
+        self.compact
+            && !self.items.is_empty()
+            && self.items.iter().all(|item| {
+                matches!(item, GroupItem::Field(field)
+                    if matches!(field.control, FieldControl::Checkbox(_)))
+            })
     }
 
     fn lower(
@@ -1204,7 +1224,7 @@ impl LowerToTree for FieldSet {
     ) -> Result<NodeId, ClassParseError> {
         let _origin = self.origin.enter();
         let style = field_recipe();
-        let class = if self.compact || self.group.compact {
+        let class = if self.group.is_option_group() {
             style.set_compact
         } else {
             style.set

@@ -170,9 +170,13 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-p,
-pre {
-  margin: 0;
+/* In the lowest layer: outside one it would beat every class of the reference
+   and of our own components that gives a paragraph its margin. */
+@layer parity-reset {
+  p,
+  pre {
+    margin: 0;
+  }
 }
 
 button,

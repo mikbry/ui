@@ -589,8 +589,8 @@ test('Hover Card repeats the pinned profile and exposes physical and logical sid
 test('Field exposes the composition, recipe and real bindings for every pinned example', () => {
   const {sources,examples} = collectSources();
   const sample = readFileSync(new URL('./src/viewer_field.rs', import.meta.url), 'utf8');
-  // The two classes the reference's own examples set.
-  assert.doesNotMatch(sample, /mikui_style::|set_presentation|set_property|\.(?:nova|rhea|recipe)\(|\.class\("(?!(?:w-full flex flex-col items-center|w-fit)")/);
+  // The three classes the reference's own examples set.
+  assert.doesNotMatch(sample, /mikui_style::|set_presentation|set_property|\.(?:nova|rhea|recipe)\(|\.class\("(?!(?:w-full flex flex-col items-center|w-fit|gap-3)")/);
   for (const {id} of readJson('./viewer-field-rows.json')) {
     const {rust,ref} = examples['field/' + id];
     assert.match(sources[rust['Field parts']].code, /impl LowerToTree for Field/);
