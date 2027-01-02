@@ -54,6 +54,7 @@ pub struct FieldRecipe {
     pub legend: &'static str,
     pub legend_compact: &'static str,
     pub set: &'static str,
+    /// A set whose group is a checkbox or radio group.
     pub set_compact: &'static str,
     pub group: &'static str,
     pub group_nested: &'static str,

@@ -6,7 +6,10 @@
 //! variant `legend`, `-mt-1.5` on the description.
 
 use mikui_core::components::field::set_field_errors;
-use mikui_core::components::{Field, FieldGroup, FieldSet, Mikui, Text, TextField, View};
+use mikui_core::components::{
+    Checkbox, Field, FieldGroup, FieldOrientation, FieldSet, Mikui, RadioCards, RadioGroup,
+    RadioItem, Text, TextField, View,
+};
 use mikui_layout::{compute_layout, LayoutResult, LeafMeasure, Measured, Size};
 use mikui_runtime::{AppTree, ButtonVariant, FieldSlot, NodeId, ResolvedStyle, TextVariant};
 
@@ -106,7 +109,7 @@ fn a_legend_stands_by_its_own_margin_not_the_gap() {
     let described = || FieldSet::new("L", fields()).description("d");
     // The description is last but one; the set's gap of 16 px follows it.
     assert_eq!(set(described()), [0.0, 16.0]);
-    assert_eq!(set(described().compact_legend(true)), [2.0, 12.0]);
+    assert_eq!(set(described().compact_legend(true)), [2.0, 16.0]);
     assert_eq!(set(FieldSet::new("L", fields())), [6.0]);
     assert_eq!(
         set(FieldSet::new("L", fields()).compact_legend(true)),
@@ -115,6 +118,43 @@ fn a_legend_stands_by_its_own_margin_not_the_gap() {
     // Whatever gap the set was given.
     assert_eq!(set(FieldSet::new("L", fields()).class("gap-8")), [6.0]);
     assert_eq!(set(described().class("gap-8")), [0.0, 32.0]);
+}
+
+/// The reference's set has `gap-4`, and `gap-3` when a checkbox or radio group
+/// is its direct child, whatever the legend.
+#[test]
+fn only_a_checkbox_or_radio_group_brings_the_sets_parts_nearer() {
+    let checkbox = || Field::new("c", Checkbox::new()).orientation(FieldOrientation::Horizontal);
+    let radios = || RadioGroup::new().option("a").option("b");
+    let cards = || RadioCards::new("n").option("a", "d");
+    let fields_of_radios = || RadioGroup::fields("n").item(RadioItem::new("a", "A"));
+    // The distance from the description to the group.
+    let gap = |legend: bool, group: FieldGroup| {
+        set(FieldSet::new("L", group)
+            .description("d")
+            .compact_legend(legend))[1]
+    };
+    for legend in [false, true] {
+        let options = FieldGroup::new()
+            .compact()
+            .child(checkbox())
+            .child(checkbox());
+        assert_eq!(gap(legend, options), 12.0);
+        assert_eq!(gap(legend, FieldGroup::new().content(radios())), 12.0);
+        assert_eq!(gap(legend, FieldGroup::new().content(cards())), 12.0);
+        assert_eq!(
+            gap(legend, FieldGroup::new().content(fields_of_radios())),
+            12.0
+        );
+        // Not marked as a checkbox group, or not only checkboxes.
+        assert_eq!(gap(legend, FieldGroup::new().child(checkbox())), 16.0);
+        assert_eq!(gap(legend, fields().compact()), 16.0);
+        // With something beside them, the radios are in a plain group.
+        let mixed = FieldGroup::new()
+            .content(radios())
+            .child(Field::new("Name", TextField::new("")));
+        assert_eq!(gap(legend, mixed), 16.0);
+    }
 }
 
 #[test]

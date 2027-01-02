@@ -6,7 +6,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use mikui_core::components::{
-    Field, FieldGroup, FieldSet, Mikui, RangeSlider, Text, TextField, View,
+    Checkbox, Field, FieldGroup, FieldSet, Mikui, RadioGroup, RangeSlider, Text, TextField, View,
 };
 use mikui_runtime::FieldSlot;
 use mikui_web::render::{render_tree, WebRendererRegistry};
@@ -53,6 +53,24 @@ fn app() -> Mikui {
                 .description("d"),
         ))
         .child(set("bare", FieldSet::new("L", fields())))
+        .child(set(
+            "checkboxes",
+            FieldSet::new(
+                "L",
+                FieldGroup::new()
+                    .compact()
+                    .child(Field::new("c", Checkbox::new())),
+            )
+            .description("d"),
+        ))
+        .child(set(
+            "radios",
+            FieldSet::new(
+                "L",
+                FieldGroup::new().content(RadioGroup::new().option("a").option("b")),
+            )
+            .description("d"),
+        ))
         .child(set(
             "linked-set",
             FieldSet::new("L", fields()).description_link("p", "l", "#"),
@@ -136,6 +154,22 @@ fn a_legend_has_its_own_distance_to_what_follows() {
         let legend = find(&host, &format!(".{class} legend"));
         let below = find(&host, &format!(".{class} {below}"));
         assert_eq!(distance(&legend, &below), expected, "{class}");
+    }
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn only_a_checkbox_or_radio_group_brings_the_sets_parts_nearer() {
+    let host = mount();
+    for (class, expected) in [
+        ("legend", 16.),
+        ("compact", 16.),
+        ("checkboxes", 12.),
+        ("radios", 12.),
+    ] {
+        let description = find(&host, &format!(".{class} [data-slot=field-description]"));
+        let group = description.next_element_sibling().unwrap();
+        assert_eq!(distance(&description, &group), expected, "{class}");
     }
     host.remove();
 }
