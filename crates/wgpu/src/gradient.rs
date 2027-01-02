@@ -1,33 +1,9 @@
-use mikui_svg::{Color, Gradient, GradientKind, Paint, Shape, Stop};
+use mikui_vector::{Color, GradientKind, Paint, Shape, Stop};
 
-use crate::{PathPaint, PlacedStroke, PlacedVectorPath, Stroke, VectorPath};
-
-/// Coordinate system used to resolve the gradient into local path units.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GradientUnits {
-    /// Coordinates were resolved against the original path bounds.
-    ObjectBoundingBox,
-    /// Coordinates were resolved in the path's local user space.
-    UserSpaceOnUse,
-}
-
-/// A path fill or stroke shaded with a resolved SVG gradient.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PlacedGradientPath {
-    /// Fill geometry or the original stroke centerline, in y-up units.
-    pub path: VectorPath,
-    /// Stroke parameters, or `None` to fill the path.
-    pub stroke: Option<Stroke>,
-    /// Screen position of the path origin, in y-down pixels.
-    pub origin_px: [f32; 2],
-    /// Pixels per path unit, applied after the path's own transform.
-    pub scale_px_per_unit: f32,
-    /// Units used before resolving the coordinates in `gradient`.
-    pub units: GradientUnits,
-    /// Resolved geometry in pre-transform path units. Stops carry
-    /// straight-alpha sRGB and must have nondecreasing offsets in [0, 1].
-    pub gradient: Gradient,
-}
+use crate::{
+    GradientUnits, PathPaint, PlacedGradientPath, PlacedStroke, PlacedVectorPath, Stroke,
+    VectorPath,
+};
 
 /// Lower parsed SVG shapes in document order, with each fill before its
 /// stroke. The caller supplies the placement (including any viewBox mapping).
@@ -109,8 +85,14 @@ pub(crate) struct MappedGradient<'a> {
     stops: &'a [Stop],
 }
 
-impl PlacedGradientPath {
-    pub(crate) fn map_gradient(&self) -> Option<MappedGradient<'_>> {
+/// What the GPU lane reads of a placed gradient. The placement itself is plain
+/// data of `mikui-vector`.
+pub(crate) trait MapGradient {
+    fn map_gradient(&self) -> Option<MappedGradient<'_>>;
+}
+
+impl MapGradient for PlacedGradientPath {
+    fn map_gradient(&self) -> Option<MappedGradient<'_>> {
         let stops = self.gradient.stops.as_slice();
         if stops.is_empty() {
             return None;
