@@ -333,9 +333,13 @@ function track(where, animation) {
   const names = new Set(keyframes.flatMap(frame => Object.keys(frame.properties)));
   const [property] = names;
   const values = keyframes.map(frame => frame.properties[property]);
-  if (names.size !== 1 || values.some(v => !Number.isFinite(Number(v?.own ?? v)))) fail(where, 'an animation that is not of one number');
+  // A transform is one number only as a turn: its angle, and 0 for none.
+  const amount = value => property !== 'transform' ? value?.own ?? value
+    : value?.own === 'none' ? 0 : /^rotate\((-?[\d.]+)deg\)$/.exec(value)?.[1];
+  if (names.size !== 1 || values.some(v => !Number.isFinite(Number(amount(v))))) fail(where, 'an animation that is not of one number');
   if (keyframes.some(({ offset }, i) => values[i].own !== undefined && offset > 0 && offset < 1)) fail(where, 'an own value between the ends');
-  return { property, duration, iterations, keyframes };
+  const numbers = values.map(value => value.own === undefined ? Number(amount(value)) : null);
+  return { property, duration, iterations, keyframes, numbers };
 }
 
 // One number of a frame of an opening or a closing: what it animates, and what
@@ -725,15 +729,16 @@ function rust(data, source, parts) {
       list.push(item(constant, label, 'f32', chosen, axes, arms, enums));
     }
     if (!animation) return list;
-    const value = read => read.own === undefined ? `Some(${float(Number(read))})` : 'None';
-    const frames = animation.keyframes.map(({ offset, easing, properties }) => `        Keyframe {
+    const turns = animation.property === 'transform';
+    const frames = animation.keyframes.map(({ offset, easing }, i) => `        Keyframe {
             offset: ${float(offset)},
-            value: ${value(properties[animation.property])},
+            value: ${animation.numbers[i] === null ? 'None' : `Some(${float(animation.numbers[i])})`},
             easing: [${easing.map(float).join(', ')}],
         },
 `).join('');
     const iterations = animation.iterations === 'infinite' ? 'Infinite' : `Count(${float(animation.iterations)})`;
-    return [...list, `pub const ${constant}_${animation.property.toUpperCase()}: Animation = Animation {
+    const about = turns ? '/// The angle in degrees, clockwise. `None` is the element\'s own: no turn.\n' : '';
+    return [...list, `${about}pub const ${constant}_${turns ? 'ANGLE' : animation.property.toUpperCase()}: Animation = Animation {
     duration: Duration::from_millis(${animation.duration}),
     iterations: Iterations::${iterations},
     keyframes: &[
@@ -805,13 +810,17 @@ function css(data, source, parts) {
     const frames = animation.keyframes.filter(frame => frame.properties[animation.property].own === undefined)
       .map(({ offset, easing, properties }) =>
         `    ${percent(offset)} { ${animation.property}: ${frame(properties[animation.property])}; animation-timing-function: ${bezier(easing)}; }\n`).join('');
+    // The animation may be put on what is inside the part, which then turns
+    // about its middle and leaves the part's own transform free.
+    const inner = part.animates ? ` ${part.animates}` : '';
+    const about = inner && animation.property === 'transform' ? '      transform-origin: center;\n' : '';
     return `${text}
   @keyframes ${name} {
 ${frames}  }
 
   @media (prefers-reduced-motion: no-preference) {
-    :where(:root:not([data-mikui-reduced-motion]) [data-mikui-root] ${element})${pseudo} {
-      animation: ${name} ${animation.duration}ms ${bezier(animation.keyframes[0].easing)} ${animation.iterations};
+    :where(:root:not([data-mikui-reduced-motion]) ${within} ${element}${inner})${pseudo} {
+${about}      animation: ${name} ${animation.duration}ms ${bezier(animation.keyframes[0].easing)} ${animation.iterations};
     }
   }
 `;
@@ -886,6 +895,7 @@ export function generate(directory = here, root = resolve(here, '../../..')) {
           sources: specified[id].sources,
           motion: part.motion,
           also: specified[id].also,
+          animates: specified[id].animates,
           unlayered: specified[id].unlayered,
           ring: ring?.part === id ? ring : undefined,
           combines,

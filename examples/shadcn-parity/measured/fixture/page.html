@@ -69,6 +69,10 @@
         position: relative; z-index: 2; }
       .tile > .mark { display: block; width: 6px; height: 6px; border-radius: min(calc(var(--corner) * 0.5), 6px); }
       .tile[data-tone=loud] > .mark { width: 10px; }
+      .wheel { width: 40px; height: 20px; animation: turn 200ms linear infinite; }
+      .slide { animation: slide 2s linear infinite; }
+      @keyframes turn { to { transform: rotate(180deg); } }
+      @keyframes slide { to { transform: translateX(4px); } }
       @keyframes breathe { 40% { opacity: 0.3; animation-timing-function: linear; } }
     </style>
     <script>
@@ -167,5 +171,7 @@
     <div data-tray="small" style="width: 240px"><div class="tray"><div class="tray-head">Title</div><div class="tray-foot">x</div><div class="tray-odd"></div><div class="tray-torn"></div><div class="tray-aside"></div></div></div>
     <div class="stack"><div class="tile" data-tone="plain" data-place="upper"><b class="mark"></b></div><div class="tile" data-tone="plain" data-place="lower"><b class="mark"></b></div></div>
     <div class="stack"><div class="tile" data-tone="loud" data-place="upper"><b class="mark"></b></div><div class="tile" data-tone="loud" data-place="lower"><b class="mark"></b></div></div>
+    <div class="wheel"><i></i></div>
+    <div class="slide"></div>
   </body>
 </html>

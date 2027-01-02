@@ -253,7 +253,7 @@ fn spinner() -> FieldGroup {
         )
         .content(
             editor("Refreshing data...")
-                .addon_content(InlineStart, Spinner::new())
+                .addon_content(InlineStart, Spinner::new().icon(document(glyph::LOADER)))
                 .addon(InlineEnd, "Please wait..."),
         )
 }

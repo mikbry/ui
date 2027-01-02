@@ -4,7 +4,7 @@
 // reported as not compared, never as equal.
 import { THRESHOLDS } from './viewer-diff.mjs';
 import { compareEdge, EDGE_SAME, edgeOf, ROUGH_SAME } from './viewer-edge.mjs';
-import { INK_LEAST, INK_SAME, inkOf, inkRows } from './viewer-ink.mjs';
+import { GLYPH_GRID, GLYPH_SAME, glyphOf, INK_LEAST, INK_SAME, inkApart, inkOf, inkRows } from './viewer-ink.mjs';
 import { apart, COLOUR_SAME, COLOUR_SMALL, colourWords, compareSurface } from './viewer-surface.mjs';
 import { centre, contains } from './viewer-pairing.mjs';
 import { describeFinding, NOBODY } from './viewer-verdicts.mjs';
@@ -112,6 +112,7 @@ export function exampleRead(page, id, before = null) {
     controls: page.controls.filter(own).map(relative),
     ...(page.unnamed && { unnamed: page.unnamed.filter(own).map(relative) }),
     ...(page.tableRows && { tableRows: page.tableRows.filter(own).map(relative) }),
+    ...(page.spinners && { spinners: page.spinners.filter(own).map(relative) }),
   };
 }
 
@@ -931,6 +932,36 @@ function compareInk(pairs, boxes, { scale, images: [had, has] }, canvas, add, no
   }
 }
 
+// ---- the glyphs of Spinners ----
+
+// A canvas states a Spinner by its role; a DOM read lists those of the page beside its controls.
+const spinnersOf = read => (read.canvas ? read.controls.filter(c => c.kind === 'status' && Math.abs(c.width - c.height) <= 0.5) : read.spinners ?? []);
+
+/** Of paired Spinners, which paint nothing where the reference has ink, or have it in other places of the box. */
+function compareSpinners(reference, pane, { scale, images: [had, has] }, add, notCompared) {
+  if (!reference.spinners?.length) return;
+  const skip = reason => notCompared(`Spinner: ${reason}`);
+  const wanted = [...reference.spinners].sort(reading), own = spinnersOf(pane), pairs = [];
+  nearest(wanted, own, pairs, PAIR_NEAR);
+  for (const _ of wanted.slice(pairs.length)) skip('the pane names none at the place of one in the reference');
+  for (const _ of own.slice(pairs.length)) skip('the reference has none at the place of one in the pane');
+  for (const [a, b] of pairs) {
+    const [expected, actual] = [[had, a], [has, b]].map(([picture, box]) => glyphOf(picture.image, scale, picture.origin, box, GLYPH_GRID));
+    const name = `${wanted.length > 1 ? `Spinner ${wanted.indexOf(a) + 1}` : 'Spinner'} at ${scale}x`;
+    if (!expected.reason && actual.blank) {
+      add(name, 'glyph', 'painted', 'not to be seen', 'wrong');
+      continue;
+    }
+    const reason = expected.reason ?? actual.reason;
+    if (reason) {
+      skip(reason);
+      continue;
+    }
+    const elsewhere = inkApart(expected.cells, actual.cells);
+    if (elsewhere > GLYPH_SAME) add(name, 'ink in other places', '0 %', `${Math.round(elsewhere * 100)} %`, 'wrong');
+  }
+}
+
 // ---- the edges of parts ----
 
 /**
@@ -1183,6 +1214,7 @@ export function compareStructure(reference, read, ink = null, shown = null) {
   if (ink) {
     compareInk(inked, [reference, pane].map(paintedBoxes), ink, pane.canvas, add, notCompared);
     compareEdges(edged, ink, pane.canvas, add, notCompared);
+    compareSpinners(reference, pane, ink, add, notCompared);
   }
   // At 2x the colours are those of 1x.
   const surfaces = ink && !ink.only ? ink : shown;

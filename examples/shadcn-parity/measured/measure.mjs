@@ -839,7 +839,10 @@ async function measurePage(tools, page, system, spec, address, targets, instance
           if (round(again) === round(plain[i][property])) mixes[i][property] = found;
         }
       }
+      // The box of a part that turns is not its own: nothing moves while it is read.
+      await evaluate(cdp, inPage(() => { window.moving = finish(); }));
       const rects = await boxes(cdp, list);
+      await evaluate(cdp, inPage(() => { for (const animation of window.moving) animation.play(); }));
       const declared = await read(list, {}, false, holds, true);
       return list.map((target, i) => ({
         target, plain: plain[i], declared: declared[i], recolored: recolored[i], resized: resized.map(r => r[i]),
@@ -1176,4 +1179,33 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error(`${file} differs from a new measurement`);
     process.exitCode = 1;
   }
+}
+
+// The angle of a computed `transform`, in degrees from 0 to 360.
+export function angleOf(transform) {
+  if (transform === 'none') return 0;
+  const found = /^matrix\(([^)]*)\)$/.exec(transform)?.[1].split(',').map(Number);
+  if (!found) return NaN;
+  return (Math.atan2(found[1], found[0]) * 180 / Math.PI + 360) % 360;
+}
+
+// How far apart two angles are, in degrees: 359.9 and 0 are 0.1 apart.
+export function angleApart(a, b) {
+  const apart = Math.abs(a - b) % 360;
+  return Math.min(apart, 360 - apart);
+}
+
+// The point that stays where it is between two screen matrices [a, b, c, d, e, f]
+// of one element, or nothing where they do not differ by a turn.
+export function fixedPoint([a, b, c, d, e, f], [g, h, i, j, k, l]) {
+  const scale = a * d - b * c;
+  const [va, vb, vc, vd] = [d / scale, -b / scale, -c / scale, a / scale];
+  const [ve, vf] = [-(va * e + vc * f), -(vb * e + vd * f)];
+  // The second after the inverse of the first: what moves the first onto it.
+  const m = [g * va + i * vb, h * va + j * vb, g * vc + i * vd, h * vc + j * vd,
+    g * ve + i * vf + k, h * ve + j * vf + l];
+  const determinant = (1 - m[0]) * (1 - m[3]) - m[2] * m[1];
+  if (!(Math.abs(determinant) > 1e-3)) return undefined;
+  return [((1 - m[3]) * m[4] + m[2] * m[5]) / determinant,
+    (m[1] * m[4] + (1 - m[0]) * m[5]) / determinant];
 }

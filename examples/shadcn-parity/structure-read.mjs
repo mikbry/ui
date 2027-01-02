@@ -333,6 +333,13 @@ function readDom(parse, paintedStyle, skip, opened, overlay, motion) {
     const r = placed(el);
     if (r && shown(el) && paints(el)) unnamed.push(drawn(el, r));
   }
+  // The boxes of the Spinners, by part or role: an svg without a slot is listed without a name above.
+  // One inside a Button or Badge of mikui has neither, only its class; so has an icon that the
+  // reference turns in the place of a Spinner.
+  const spinners = [...document.querySelectorAll('[data-slot="spinner"],[role="status"],.mikui-spinner,svg.animate-spin')].flatMap(el => {
+    const r = placed(el);
+    return r && shown(el) && Math.abs(r.width - r.height) <= 0.5 ? [box(r)] : [];
+  });
   // For a change in time: what a pseudo-element draws, as the thumb of a switch on the DOM pane. Its place
   // is that of its own `left` and `top`, else at the start and in the middle, moved by its translation.
   for (const el of motion ? document.querySelectorAll('body *') : []) {
@@ -426,7 +433,7 @@ function readDom(parse, paintedStyle, skip, opened, overlay, motion) {
   const tableRows = [...document.querySelectorAll('tr')].filter(el => shown(el) && placed(el))
     .map(el => ({ ...box(placed(el)), section: el.parentElement.localName, line: parseFloat(getComputedStyle(el).borderBottomWidth) > 0 }));
   const ground = colour(getComputedStyle(document.body).backgroundColor, 1);
-  return { background: ground[3] ? ground.slice(0, 3) : [255, 255, 255], texts, controls, unnamed, scrolls, ...(tableRows.length && { tableRows }), ...(opened && { panel, ...(field && { field }) }) };
+  return { background: ground[3] ? ground.slice(0, 3) : [255, 255, 255], texts, controls, unnamed, spinners, scrolls, ...(tableRows.length && { tableRows }), ...(opened && { panel, ...(field && { field }) }) };
 }
 
 /**

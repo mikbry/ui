@@ -325,6 +325,8 @@ pub struct WgpuRendererRegistry {
     pub(crate) editor: std::cell::RefCell<crate::walker::EditorPaint>,
     /// Filled only between the two `debug_*_field_paint` calls.
     field_paint: std::cell::RefCell<Option<Vec<(NodeId, crate::walker::FieldPaint)>>>,
+    /// Filled only between the two `debug_*_turns` calls.
+    turns: std::cell::RefCell<Option<Vec<(crate::types::NodeTransform, crate::types::Rect)>>>,
     #[cfg(native_shell)]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     visible_viewport: Option<crate::types::Rect>,
@@ -445,10 +447,12 @@ impl WgpuRendererRegistry {
     pub fn set_animation_time(&mut self, seconds: Option<f32>) {
         self.animation_seconds = seconds.filter(|s| s.is_finite());
         #[cfg(target_arch = "wasm32")]
-        // One turn a second.
-        self.set_spinner_rotation(
-            self.animation_seconds.unwrap_or_default().fract() * std::f32::consts::TAU,
-        );
+        {
+            let elapsed =
+                std::time::Duration::try_from_secs_f32(self.animation_seconds.unwrap_or_default())
+                    .unwrap_or_default();
+            self.set_spinner_rotation(crate::components::spinner::rotation(elapsed));
+        }
     }
 
     /// Browser hosts drive animation from their own frame clock. Native
@@ -478,6 +482,7 @@ impl WgpuRendererRegistry {
             painted_tooltips: Default::default(),
             editor: Default::default(),
             field_paint: Default::default(),
+            turns: Default::default(),
             #[cfg(native_shell)]
             resizable: Default::default(),
             visible_viewport: None,
@@ -631,6 +636,29 @@ impl WgpuRendererRegistry {
     #[doc(hidden)]
     pub fn debug_take_field_paint(&self) -> Vec<(NodeId, crate::walker::FieldPaint)> {
         self.field_paint.borrow_mut().take().unwrap_or_default()
+    }
+
+    /// Starts to record what is painted turning.
+    #[doc(hidden)]
+    pub fn debug_record_turns(&self) {
+        *self.turns.borrow_mut() = Some(Vec::new());
+    }
+
+    /// Each turning transform pushed, with the rect of what it turns, in paint
+    /// order; recording stops.
+    #[doc(hidden)]
+    pub fn debug_take_turns(&self) -> Vec<(crate::types::NodeTransform, crate::types::Rect)> {
+        self.turns.borrow_mut().take().unwrap_or_default()
+    }
+
+    pub(crate) fn note_turn(
+        &self,
+        transform: crate::types::NodeTransform,
+        turned: crate::types::Rect,
+    ) {
+        if let Some(list) = self.turns.borrow_mut().as_mut() {
+            list.push((transform, turned));
+        }
     }
 
     pub(crate) fn records_field_paint(&self) -> bool {

@@ -4,6 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpus } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -226,11 +227,18 @@ const POPUP_BOX = `(() => {
 // they take no room, and nothing shows what a page gives them.
 const BARS_BESIDE = '--disable-features=OverlayScrollbar,OverlayScrollbars';
 
+// A canvas call of Carousel can take longer than the deadline of the others on a slow machine.
+export const SLOW_CALLS = { carousel: { webgpu: 180000 } };
+/** How long a call may take while `pane` of `component` is read, where `deadline` is that of the others. */
+export const callDeadline = (component, pane, deadline) => Math.max(deadline, SLOW_CALLS[component]?.[pane] ?? 0);
+
 /**
  * With `expired`, nothing more is read of a page once it says so: one control can
  * take a hundred reads, each of them slow on a busy machine. `send` goes on, to clean up.
+ * `page.reading` is the `{ component, theme, pane }` that is read, or null; `onCall`
+ * is told it and the seconds of each call made while it is set.
  */
-export async function openBrowser({ withPage, evaluate }, deadline, { scrollbars = false, expired = () => false } = {}) {
+export async function openBrowser({ withPage, evaluate }, deadline, { scrollbars = false, expired = () => false, onCall = () => {} } = {}) {
   let release, ready, failed;
   const opened = new Promise((done, fail) => { ready = done; failed = fail; });
   const url = `data:text/html,${encodeURIComponent('<html data-smoke="pass"><body></body></html>')}`;
@@ -240,15 +248,20 @@ export async function openBrowser({ withPage, evaluate }, deadline, { scrollbars
   const page = {
     dead: false,
     // Every call has a deadline: a hung or crashed browser must not hang the run.
-    async send(method, params = {}, ms = deadline) {
+    async send(method, params = {}, ms = callDeadline(page.reading?.component, page.reading?.pane, deadline)) {
       if (page.dead) throw new PaneError(STOPPED);
+      const reading = page.reading, began = Date.now();
       let timer;
       try {
         return await Promise.race([cdp.send(method, params), new Promise((_, fail) => {
           timer = setTimeout(() => { page.dead = true; fail(new PaneError(STOPPED)); }, ms);
         })]);
-      } finally { clearTimeout(timer); }
+      } finally {
+        clearTimeout(timer);
+        if (reading) onCall(reading, (Date.now() - began) / 1000);
+      }
     },
+    reading: null,
     async evaluate(expression) {
       if (expired()) throw new PaneError(BUDGET);
       return evaluate(page, expression, { awaitPromise: true });
@@ -287,6 +300,7 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
   const { options, port, loadTimeout } = context;
   if (context.expired()) throw new PaneError(BUDGET);
   const canvas = pane === 'webgpu';
+  page.reading = { component, theme, pane };
   const override = options.panes?.[pane] ?? {};
   const [dom, reference, webgpu] = paneUrls({ component, theme });
   const path = override.url?.(component, theme) ?? { reference, dom, webgpu }[pane];
@@ -1452,6 +1466,7 @@ async function loadViewer(context, page, component, theme) {
   }
   const panes = {};
   for (const [pane, id] of VIEWER_FRAMES) {
+    page.reading = { component, theme, pane };
     try {
       const smoke = await wait(`(frame => !frame.dataset.loading && frame.contentDocument?.documentElement.dataset.component === '${component}'
         && frame.contentDocument.documentElement.dataset.smoke)(document.getElementById('${id}'))`, 'pane did not load in time');
@@ -1459,6 +1474,7 @@ async function loadViewer(context, page, component, theme) {
       panes[pane] = { evaluate: await frameOf(id) };
     } catch (error) { panes[pane] = { reason: reasonOf(error, `${component} ${PANE_NAMES[pane]} in the viewer:`) }; }
   }
+  page.reading = null;
   return panes;
 }
 
@@ -1521,6 +1537,7 @@ async function viewerKeyboardJob(context, worker, job, out) {
     if (pane !== 'reference' && !renderers.includes(pane)) continue;
     let { reason } = panes[pane];
     if (!reason) {
+      page.reading = { component, theme, pane };
       try {
         const walk = await paneWalk(context, page, pane, panes[pane], rows.map(row => row.id));
         if (walk.reason) {
@@ -1533,6 +1550,7 @@ async function viewerKeyboardJob(context, worker, job, out) {
       } catch (error) { reason = reasonOf(error, `${component} ${PANE_NAMES[pane]} ${VIEWER_KEYBOARD}:`); }
     }
     panes[pane] = { reason };
+    page.reading = null;
   }
   const empty = walks.reference?.steps.length === 0;
   for (const renderer of renderers) {
@@ -2026,9 +2044,16 @@ export async function runComparison(input = {}) {
     wants: (renderer, component, example, theme, slot) => renderers.includes(renderer)
       && (!options.only || options.only.has(`${renderer}/${component}/${example}/${theme}/${slot}`)),
     id, options, port, adapter: null, browser: null, rows: [], states: [], structure: [], brokenImages: new Set(), unstable: new Set(),
-    pictures: {}, differences: {}, barLoads: 0, reads: [],
+    pictures: {}, differences: {}, barLoads: 0, reads: [], canvasCalls: [],
     loadTimeout: options.loadTimeout ?? Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000),
     expired: () => Date.now() > end,
+  };
+
+  // The longest single calls while a canvas pane was read, for the log.
+  const onCall = ({ component, theme, pane }, seconds) => {
+    if (pane !== 'webgpu') return;
+    context.canvasCalls.push({ name: `${component} ${theme}`, seconds });
+    context.canvasCalls.sort((a, b) => b.seconds - a.seconds).splice(5);
   };
 
   const jobs = [];
@@ -2105,13 +2130,15 @@ export async function runComparison(input = {}) {
         if (session?.page.dead) { await session.close(); session = null; }
         for (let attempt = 1; !session; attempt++) {
           // A launch can fail once on a busy machine.
-          try { session = await openBrowser({ withPage, evaluate }, Math.max(30000, context.loadTimeout), { ...browser, expired: context.expired }); }
+          try { session = await openBrowser({ withPage, evaluate }, Math.max(30000, context.loadTimeout), { ...browser, expired: context.expired, onCall }); }
           catch (error) {
             reasonOf(error, 'browser start:');
             if (attempt === 3) throw new PaneError('browser did not start');
           }
         }
         context.browser ??= session.page.product;
+        // One browser serves many jobs: what the last one read must not set the deadline of this one.
+        session.page.reading = null;
         return session.page;
       },
     };
@@ -2181,6 +2208,8 @@ export async function runComparison(input = {}) {
   options.log(`seconds per component: ${options.components.map(c => `${c} ${Math.round(spent[c] ?? 0)}`).join(', ')}`);
   options.log(`longest jobs, seconds: ${times.sort((a, b) => b.seconds - a.seconds).slice(0, 5).map(t => `${t.name} ${Math.round(t.seconds)}`).join(', ')}`);
   if (context.reads.length) options.log(`longest reads over time, seconds: ${context.reads.sort((a, b) => b.seconds - a.seconds).slice(0, 8).map(t => `${t.name} ${Math.round(t.seconds)}`).join(', ')}`);
+  if (context.canvasCalls.length) options.log(`longest single canvas calls, seconds: ${context.canvasCalls.map(c => `${c.name} ${c.seconds.toFixed(1)}`).join(', ')}`);
+  options.log(`processor: ${cpus()[0]?.model ?? 'unknown'}, ${cpus().length} processors`);
   if (Object.keys(walked).length) options.log(`seconds of those in the walks with the Tab key: ${Object.entries(walked).map(([c, n]) => `${c} ${Math.round(n)}`).join(', ')}`);
   if (Object.keys(walkedViewer).length) options.log(`seconds of those in the walks from pane to pane: ${Object.entries(walkedViewer).map(([c, n]) => `${c} ${Math.round(n)}`).join(', ')}`);
   if (context.brokenImages.size) options.log(`images that did not load: ${[...context.brokenImages].sort().join(', ')}`);

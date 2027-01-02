@@ -255,16 +255,6 @@ run wasm32: cargo build -p web-showcase --target wasm32-unknown-unknown --locked
 run wasm32: cargo build -p mikui-graphics --no-default-features --target wasm32-unknown-unknown --locked
 run wasm32: cargo build -p mikui-web --features webgpu --target wasm32-unknown-unknown --locked
 run wasm32: cargo build -p shadcn-parity --features webgpu-canvas --target wasm32-unknown-unknown --locked
-run wasm32-browser-tests: set -euo pipefail
-run wasm32-browser-tests: if command -v google-chrome >/dev/null; then
-run wasm32-browser-tests: bin="$(command -v google-chrome)"
-run wasm32-browser-tests: elif command -v google-chrome-stable >/dev/null; then
-run wasm32-browser-tests: bin="$(command -v google-chrome-stable)"
-run wasm32-browser-tests: else
-run wasm32-browser-tests: echo "::error::Neither google-chrome nor google-chrome-stable found on PATH — ubuntu-latest is expected to ship Google Chrome by default (#314)"
-run wasm32-browser-tests: exit 1
-run wasm32-browser-tests: fi
-run wasm32-browser-tests: "$bin" --version
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::combobox
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --features webgpu --lib -- canvas::reveal
@@ -348,17 +338,6 @@ run cbindgen-header-clean: echo "::error::crates/c/include/mikui.h is out of dat
 run cbindgen-header-clean: exit 1
 run cbindgen-header-clean: fi
 run cargo-deny: rm rust-toolchain.toml
-run browser-scripts: set -euo pipefail
-run browser-scripts: if command -v google-chrome >/dev/null; then
-run browser-scripts: bin="$(command -v google-chrome)"
-run browser-scripts: elif command -v google-chrome-stable >/dev/null; then
-run browser-scripts: bin="$(command -v google-chrome-stable)"
-run browser-scripts: else
-run browser-scripts: echo "::error::Neither google-chrome nor google-chrome-stable found on PATH — ubuntu-latest is expected to ship Google Chrome by default (#1211)"
-run browser-scripts: exit 1
-run browser-scripts: fi
-run browser-scripts: "$bin" --version
-run browser-scripts: echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
 run browser-scripts: examples/web-showcase/run-browser-checks.sh
 run terminal-scripts: crates/console/tests/run_pty_scripts.sh
 run ci-scripts: node --test .github/scripts/*.test.mjs
@@ -369,6 +348,85 @@ run cargo-prune: cargo clean --workspace --locked --release
 run cargo-prune: for target in wasm32-unknown-unknown aarch64-apple-ios aarch64-linux-android; do
 run cargo-prune: cargo clean --workspace --locked --target "$target"
 run cargo-prune: done
+run chrome: set -euo pipefail
+run chrome: file=.github/chrome-version
+run chrome: value() { awk -v key="$1" '$1 == key { print $2 }' "$file"; }
+run chrome: version="$(value version)"
+run chrome: chrome_sum="$(value chrome-linux64)"
+run chrome: driver_sum="$(value chromedriver-linux64)"
+run chrome: if [ -z "$version" ] || [ -z "$chrome_sum" ] || [ -z "$driver_sum" ]; then
+run chrome: echo "::error::$file names no version or lacks a checksum"
+run chrome: exit 1
+run chrome: fi
+run chrome: dir="$RUNNER_TEMP/chrome-$version"
+run chrome: mkdir -p "$dir/bin"
+run chrome: fetch() {
+run chrome: for attempt in 1 2 3 4; do
+run chrome: if curl -sSfL --max-time 300 -o "$dir/$1.zip" "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/$1.zip"; then
+run chrome: return 0
+run chrome: fi
+run chrome: if [ "$attempt" = 4 ]; then
+run chrome: echo "::error::$1 $version could not be downloaded in $attempt attempts"
+run chrome: return 1
+run chrome: fi
+run chrome: echo "::warning::Attempt $attempt to download $1 $version failed. Trying again."
+run chrome: sleep $((attempt * 15))
+run chrome: done
+run chrome: }
+run chrome: fetch chrome-linux64 &
+run chrome: first=$!
+run chrome: fetch chromedriver-linux64 &
+run chrome: second=$!
+run chrome: failed=0
+run chrome: wait "$first" || failed=1
+run chrome: wait "$second" || failed=1
+run chrome: [ "$failed" = 0 ] || exit 1
+run chrome: unpack() {
+run chrome: if ! echo "$2  $dir/$1.zip" | shasum -a 256 -c - >/dev/null; then
+run chrome: echo "::error::$1.zip does not have the SHA-256 of $file"
+run chrome: exit 1
+run chrome: fi
+run chrome: unzip -q -o "$dir/$1.zip" -d "$dir"
+run chrome: }
+run chrome: unpack chrome-linux64 "$chrome_sum"
+run chrome: unpack chromedriver-linux64 "$driver_sum"
+run chrome: chrome="$dir/chrome-linux64/chrome"
+run chrome: chromedriver="$dir/chromedriver-linux64/chromedriver"
+run chrome: for name in chrome google-chrome google-chrome-stable; do
+run chrome: sudo ln -sfn "$chrome" "/usr/local/bin/$name"
+run chrome: ln -sfn "$chrome" "$dir/bin/$name"
+run chrome: done
+run chrome: sudo ln -sfn "$chromedriver" /usr/local/bin/chromedriver
+run chrome: ln -sfn "$chromedriver" "$dir/bin/chromedriver"
+run chrome: "$dir/bin/chrome" --version
+run chrome: "$dir/bin/chromedriver" --version
+run chrome: model="$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo 2>/dev/null || true)"
+run chrome: echo "Processor: ${model:-unknown}, $(getconf _NPROCESSORS_ONLN) processors"
+run chrome: "$dir/bin/chromedriver" --port=9515 >"$dir/driver.log" 2>&1 &
+run chrome: pid=$!
+run chrome: trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+run chrome: url=http://127.0.0.1:9515
+run chrome: if ! curl -sSf --max-time 10 --retry 20 --retry-delay 1 --retry-connrefused "$url/status" >/dev/null; then
+run chrome: cat "$dir/driver.log"
+run chrome: echo "::error::chromedriver did not start"
+run chrome: exit 1
+run chrome: fi
+run chrome: answer="$(curl -sS --max-time 120 -H 'content-type: application/json' -d '{"capabilities":{"alwaysMatch":{"browserName":"chrome","goog:chromeOptions":{"args":["--headless","--no-sandbox"]}}}}' "$url/session" || true)"
+run chrome: got="$(node -e 'const { value } = JSON.parse(process.argv[1]); console.log(value.sessionId ?? "", value.capabilities?.browserVersion ?? "")' "$answer" 2>/dev/null || true)"
+run chrome: read -r session actual <<< "$got"
+run chrome: if [ -n "$session" ]; then
+run chrome: curl -sS --max-time 30 -X DELETE "$url/session/$session" >/dev/null || true
+run chrome: fi
+run chrome: if [ "$actual" != "$version" ]; then
+run chrome: echo "$answer"
+run chrome: cat "$dir/driver.log"
+run chrome: echo "::error::Expected a session with Chrome $version, got '${actual:-none}'"
+run chrome: exit 1
+run chrome: fi
+run chrome: echo "A session got Chrome $actual"
+run chrome: echo "CHROME_BIN=$chrome" >> "$GITHUB_ENV"
+run chrome: echo "CHROMEWEBDRIVER=$dir/chromedriver-linux64" >> "$GITHUB_ENV"
+run chrome: echo "$dir/bin" >> "$GITHUB_PATH"
 run parity-setup: examples/shadcn-parity/block-reference-hosts.sh
 run parity-setup: sudo apt-get update
 run parity-setup: sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
@@ -378,18 +436,8 @@ run parity-setup: echo "::error::Lavapipe ICD JSON not found after installing me
 run parity-setup: exit 1
 run parity-setup: fi
 run parity-setup: echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
-run parity-setup: set -euo pipefail
-run parity-setup: if command -v google-chrome >/dev/null; then
-run parity-setup: bin="$(command -v google-chrome)"
-run parity-setup: elif command -v google-chrome-stable >/dev/null; then
-run parity-setup: bin="$(command -v google-chrome-stable)"
-run parity-setup: else
-run parity-setup: echo "::error::Neither google-chrome nor google-chrome-stable found on PATH"
-run parity-setup: exit 1
-run parity-setup: fi
-run parity-setup: "$bin" --version
-run parity-setup: echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
 run parity-setup: .github/actions/parity-setup/artifact.sh unpack "$RUNNER_TEMP/parity-build/build.tar.gz"
+run parity-setup: node examples/shadcn-parity/webgpu-warm-up.mjs
 run rust: set -euo pipefail
 run rust: wanted="${RUSTUP_TOOLCHAIN:-$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel = "\(.*\)"$/\1/p')}"
 run rust: if [ -z "$wanted" ]; then

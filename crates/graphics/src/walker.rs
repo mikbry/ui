@@ -9349,6 +9349,9 @@ struct SizedButton {
     label_width: f32,
     start: f32,
     end: f32,
+    /// The box of what each side shows: an icon, or the Spinner.
+    start_box: Size,
+    end_box: Size,
     inline_bias: f32,
 }
 
@@ -9388,9 +9391,30 @@ impl SizedButton {
         } else {
             metrics.gap as f32
         };
-        let adornment = metrics.icon as f32 + gap;
-        let start = if details.has_start() { adornment } else { 0.0 };
-        let end = if details.has_end() { adornment } else { 0.0 };
+        let icon = Size::new(metrics.icon as f32, metrics.icon as f32);
+        // The Spinner goes by the Button's size, also in an Input Group's
+        // action. `inline` keeps the icon's.
+        let spinner = mikui_style::button::spinner_size(size)
+            .map_or(icon, |(width, height)| Size::new(width, height));
+        let sized = |position| {
+            if details.loading == Some(position) {
+                spinner
+            } else {
+                icon
+            }
+        };
+        let start_box = sized(mikui_runtime::ButtonIconPosition::Start);
+        let end_box = sized(mikui_runtime::ButtonIconPosition::End);
+        let start = if details.has_start() {
+            start_box.width + gap
+        } else {
+            0.0
+        };
+        let end = if details.has_end() {
+            end_box.width + gap
+        } else {
+            0.0
+        };
         let padding_start = metrics.padding_for(details.tightens_start()) as f32;
         let padding_end = metrics.padding_for(details.tightens_end()) as f32;
         let width = if metrics.square {
@@ -9405,26 +9429,33 @@ impl SizedButton {
             label_width,
             start,
             end,
+            start_box,
+            end_box,
             inline_bias: (padding_start - padding_end) / 2.0,
         })
     }
 
-    /// Another icon side for a square button, which keeps its width.
+    /// Another icon side for a square button, which keeps its width. The
+    /// Spinner takes it too.
     fn set_icon(&mut self, icon: u32) {
-        let more = icon as f32 - self.metrics.icon as f32;
-        for side in [&mut self.start, &mut self.end] {
+        let box_ = Size::new(icon as f32, icon as f32);
+        for (side, old) in [
+            (&mut self.start, &mut self.start_box),
+            (&mut self.end, &mut self.end_box),
+        ] {
             if *side > 0.0 {
-                *side += more;
+                *side += box_.width - old.width;
             }
+            *old = box_;
         }
         self.metrics.icon = icon;
     }
 
-    /// The icon's box, its top on a pixel row of the device as the browser's.
-    fn adornment_rect(&self, x: f32, rect: Rect, ratio: f32) -> Rect {
-        let size = self.metrics.icon as f32;
-        let top = ((rect.center().y - size / 2.0) * ratio).round() / ratio;
-        Rect::new(Point::new(x, top), Size::new(size, size))
+    /// The box of an icon or Spinner, its top on a pixel row of the device as
+    /// the browser's.
+    fn adornment_rect(size: Size, x: f32, rect: Rect, ratio: f32) -> Rect {
+        let top = ((rect.center().y - size.height / 2.0) * ratio).round() / ratio;
+        Rect::new(Point::new(x, top), size)
     }
 }
 
@@ -10263,13 +10294,13 @@ fn render_button(
         };
         let text_x = content_x + left;
         // Snapped to device pixels where it rests, and moved from there.
-        let adorn = |x: f32| {
+        let adorn = |size: Size, x: f32| {
             let ratio = ctx.registry.device_pixel_ratio;
             if shift == press {
-                parts.adornment_rect(x, chrome, ratio)
+                SizedButton::adornment_rect(size, x, chrome, ratio)
             } else {
                 let at_rest = edges.chrome(hit_rect, effective_stroke_width);
-                let mut at = parts.adornment_rect(x, at_rest, ratio);
+                let mut at = SizedButton::adornment_rect(size, x, at_rest, ratio);
                 at.origin.y += shift;
                 at
             }
@@ -10280,7 +10311,9 @@ fn render_button(
             } else {
                 content_x
             };
-            icon::render_document(&indicator, ctx.scene, adorn(x), text_color);
+            let side = parts.metrics.icon as f32;
+            let at = adorn(Size::new(side, side), x);
+            icon::render_document(&indicator, ctx.scene, at, text_color);
         }
         if !button.label.is_empty() {
             let link_hovered = !button.disabled
@@ -10303,14 +10336,16 @@ fn render_button(
                     .or(link_hovered.then_some(mikui_style::button::LINK_UNDERLINE)),
             );
         }
-        for (position, icon) in [
+        for (position, icon, size) in [
             (
                 mikui_runtime::ButtonIconPosition::Start,
                 &details.leading_icon,
+                parts.start_box,
             ),
             (
                 mikui_runtime::ButtonIconPosition::End,
                 &details.trailing_icon,
+                parts.end_box,
             ),
         ] {
             let start = position == mikui_runtime::ButtonIconPosition::Start;
@@ -10326,16 +10361,16 @@ fn render_button(
                 if rtl {
                     chrome.origin.x + end_pad
                 } else {
-                    chrome.width_end() - end_pad - parts.metrics.icon as f32
+                    chrome.width_end() - end_pad - size.width
                 }
             } else if start != rtl {
                 content_x + if start { extra } else { end_width }
             } else {
                 text_x + parts.label_width + parts.metrics.gap as f32
             };
-            let icon_rect = adorn(icon_x);
+            let icon_rect = adorn(size, icon_x);
             if details.loading == Some(position) {
-                crate::components::spinner::paint(ctx, icon_rect, text_color);
+                crate::components::spinner::paint(ctx, icon_rect, text_color, None);
             } else if let Some(icon) = icon {
                 icon::render_document(icon, ctx.scene, icon_rect, text_color);
             }
@@ -11849,6 +11884,274 @@ mod tests {
                 matches!(primitive, Primitive::Scrim(scrim) if scrim.rect == visible && scrim.color.a == layer.scrim.alpha)
             }).count(), usize::from(modal));
         }
+    }
+
+    /// The center and side of each Spinner painted, read back from its arc.
+    fn painted_spinners(output: &WalkOutput) -> Vec<(Point, f32)> {
+        let mut found = Vec::new();
+        for pair in output.scene.primitives.windows(2) {
+            let Primitive::PushTransform(turn) = pair[0] else {
+                continue;
+            };
+            #[cfg(feature = "slug")]
+            if let Primitive::VectorPath(arc) = &pair[1] {
+                found.push((turn.pivot, arc.scale_px_per_unit * 24.0));
+            }
+            // A round sample is as wide as the stroke, two units of 24.
+            #[cfg(not(feature = "slug"))]
+            if let Primitive::Quad(sample) = &pair[1] {
+                found.push((turn.pivot, sample.rect.size.width * 12.0));
+            }
+        }
+        found
+    }
+
+    fn button_rects(core: &CoreMikui, output: &WalkOutput) -> Vec<Rect> {
+        let buttons = |layout: &&NodeLayout| {
+            let node = core.tree().get(layout.node).unwrap();
+            matches!(node.kind, NodeKind::Button(_))
+        };
+        let layouts = output.layouts.iter().filter(buttons);
+        layouts.map(|layout| layout.rect).collect()
+    }
+
+    #[test]
+    fn spinner_takes_its_size_from_a_size_class() {
+        use mikui_core::components::{Spinner, View};
+        use mikui_style::measured::shadcn_nova::spinner::{root_height, Place};
+
+        for (class, side) in [
+            ("", root_height(Place::Alone)),
+            ("size-3", 12.0),
+            ("size-6", 24.0),
+            ("size-8", 32.0),
+        ] {
+            let core = CoreMikui::new().child(
+                View::new()
+                    .class("flex items-center")
+                    .child(Spinner::new().class(class)),
+            );
+            let output = walk(&core);
+            let [(_, painted)] = painted_spinners(&output)[..] else {
+                panic!("one spinner");
+            };
+            assert!((painted - side).abs() < 0.001, "{class}: {painted}");
+        }
+    }
+
+    #[test]
+    fn a_loading_button_draws_its_spinner_at_the_generated_size() {
+        use mikui_core::components::{Button, ButtonIconPosition, ButtonSize, View};
+        use mikui_runtime::Direction;
+
+        const DOT: &str =
+            r##"<svg viewBox="0 0 24 24" fill="none" stroke="#000"><path d="M12 12h.01"/></svg>"##;
+        let document = || mikui_svg::parse_svg(DOT).unwrap();
+        let sizes = [
+            None,
+            Some(ButtonSize::Xs),
+            Some(ButtonSize::Sm),
+            Some(ButtonSize::Default),
+            Some(ButtonSize::Lg),
+            Some(ButtonSize::IconXs),
+            Some(ButtonSize::IconSm),
+            Some(ButtonSize::Icon),
+            Some(ButtonSize::IconLg),
+            Some(ButtonSize::Inline),
+        ];
+        for size in sizes {
+            let name = size.map(ButtonSize::as_str);
+            let metrics = mikui_style::button::button(name.unwrap_or("default"), false);
+            let side =
+                mikui_style::button::spinner_size(name).map_or(metrics.icon as f32, |side| side.0);
+            let square = metrics.square;
+            let cases = [
+                (ButtonIconPosition::Start, false, false),
+                (ButtonIconPosition::End, false, false),
+                (ButtonIconPosition::Start, true, false),
+                (ButtonIconPosition::End, true, false),
+                (ButtonIconPosition::End, false, true),
+                (ButtonIconPosition::End, true, true),
+            ];
+            // A square button has nothing to stand apart from, and `inline`
+            // has no border for `justify-between` to count.
+            let spread = !square && size != Some(ButtonSize::Inline);
+            for (position, rtl, between) in cases.into_iter().filter(|case| spread || !case.2) {
+                let button = |loading: bool| {
+                    let label = if square { "" } else { "Save" };
+                    let mut button = Button::new(label).on_press(|| {});
+                    if square {
+                        button = button.accessible_name("Save");
+                    }
+                    if let Some(size) = size {
+                        button = button.size(size);
+                    }
+                    if between {
+                        button = button.class("justify-between");
+                    }
+                    let start = position == ButtonIconPosition::Start;
+                    if loading {
+                        button = button.loading(position);
+                    } else {
+                        button = button.icon(position, document());
+                    }
+                    // The other side's icon, which stays as it is.
+                    if !square {
+                        let other = if start {
+                            ButtonIconPosition::End
+                        } else {
+                            ButtonIconPosition::Start
+                        };
+                        button = button.icon(other, document());
+                    }
+                    button
+                };
+                let direction = if rtl { Direction::Rtl } else { Direction::Ltr };
+                let core = CoreMikui::new().child(
+                    View::new()
+                        .direction(direction)
+                        .class("flex items-center")
+                        .child(button(true))
+                        .child(button(false)),
+                );
+                let output = walk(&core);
+                let what = format!("{name:?} {position:?} rtl={rtl} between={between}");
+                let [loading, plain] = button_rects(&core, &output)[..] else {
+                    panic!("two buttons");
+                };
+                let [(center, painted)] = painted_spinners(&output)[..] else {
+                    panic!("one spinner: {what}");
+                };
+                assert!((painted - side).abs() < 0.001, "{what}: {painted}");
+                let more = if square {
+                    0.0
+                } else {
+                    side - metrics.icon as f32
+                };
+                assert!(
+                    (loading.size.width - plain.size.width - more).abs() < 0.001,
+                    "{what}: {loading:?} {plain:?}"
+                );
+                // The outer edge of the Spinner is the padding from the edge.
+                let at_left = (position == ButtonIconPosition::Start) != rtl;
+                let inset = if at_left {
+                    center.x - side / 2.0 - loading.origin.x
+                } else {
+                    loading.width_end() - center.x - side / 2.0
+                };
+                let expected = if square {
+                    (loading.size.width - side) / 2.0
+                } else {
+                    (metrics.icon_padding + metrics.border) as f32
+                };
+                assert!(
+                    (inset - expected).abs() < 0.001,
+                    "{what}: {inset} {center:?} {loading:?} {plain:?}"
+                );
+                #[cfg(feature = "slug")]
+                {
+                    let mut icons: Vec<f32> = output
+                        .scene
+                        .primitives
+                        .iter()
+                        .filter_map(|primitive| match primitive {
+                            Primitive::VectorPath(path) => Some(path.scale_px_per_unit * 24.0),
+                            _ => None,
+                        })
+                        .collect();
+                    // Without the Spinner's arc, every path is an ordinary icon.
+                    let arc = icons.iter().position(|s| (s - side).abs() < 0.001);
+                    icons.remove(arc.expect("the arc"));
+                    assert_eq!(icons.len(), if square { 1 } else { 3 }, "{what}");
+                    for icon in icons {
+                        assert!((icon - metrics.icon as f32).abs() < 0.001, "{what}: {icon}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_chosen_icon_size_also_sizes_a_buttons_spinner() {
+        use mikui_core::components::{Button, ButtonIconPosition, ButtonSize, View};
+        use mikui_style::element::ButtonIconSize;
+
+        let mut core = CoreMikui::new().child(
+            View::new().class("flex items-center").child(
+                Button::new("")
+                    .accessible_name("Save")
+                    .size(ButtonSize::IconXs)
+                    .loading(ButtonIconPosition::Start)
+                    .on_press(|| {}),
+            ),
+        );
+        let before = button_rects(&core, &walk(&core))[0];
+        let id = core
+            .tree()
+            .nodes()
+            .find(|node| matches!(node.kind, NodeKind::Button(_)))
+            .map(|node| node.id)
+            .unwrap();
+        core.tree_mut().set_presentation(id, ButtonIconSize(20));
+        let output = walk(&core);
+        let [(center, painted)] = painted_spinners(&output)[..] else {
+            panic!("one spinner");
+        };
+        assert!((painted - 20.0).abs() < 0.001, "{painted}");
+        assert_eq!(button_rects(&core, &output)[0], before);
+        assert_eq!(center.x, before.center().x);
+    }
+
+    #[test]
+    fn a_loading_input_group_action_has_the_buttons_spinner() {
+        use mikui_core::components::{
+            Button, ButtonIconPosition, ButtonSize, InputGroup, InputGroupAlign, TextField,
+        };
+        use mikui_style::measured::shadcn_nova::spinner::{root_height, Place};
+
+        for (size, place, label) in [
+            (ButtonSize::Xs, Place::Xs, "Send"),
+            (ButtonSize::IconXs, Place::IconXs, ""),
+        ] {
+            let action = Button::new(label)
+                .accessible_name("Send")
+                .size(size)
+                .loading(ButtonIconPosition::Start)
+                .on_press(|| {});
+            let core = CoreMikui::new().child(
+                InputGroup::new(TextField::new(""))
+                    .nova()
+                    .addon_end_action(InputGroupAlign::InlineEnd, action),
+            );
+            let output = walk(&core);
+            let [(center, painted)] = painted_spinners(&output)[..] else {
+                panic!("one spinner");
+            };
+            let side = root_height(place);
+            assert!((painted - side).abs() < 0.001, "{size:?}: {painted}");
+            let button = button_rects(&core, &output)[0];
+            assert!(
+                center.x - side / 2.0 >= button.origin.x
+                    && center.x + side / 2.0 <= button.width_end(),
+                "{size:?}: {center:?} {button:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_badges_spinner_keeps_the_badges_size() {
+        use mikui_core::components::{Badge, ButtonIconPosition};
+        use mikui_style::measured::shadcn_nova::spinner::{root_height, Place};
+
+        let core = CoreMikui::new().child(
+            Badge::new("Syncing")
+                .nova()
+                .spinner(ButtonIconPosition::Start),
+        );
+        let [(_, painted)] = painted_spinners(&walk(&core))[..] else {
+            panic!("one spinner");
+        };
+        assert!((painted - root_height(Place::Badge)).abs() < 0.001);
     }
 
     #[test]

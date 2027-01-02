@@ -118,6 +118,16 @@ pub(crate) fn build_svg(
     if let Some((x, y, w, h)) = view_box {
         svg.set_attribute("viewBox", &format!("{x} {y} {w} {h}"))?;
     }
+    append_shapes(document, &svg, parsed)?;
+    Ok(svg)
+}
+
+/// A `path` under `parent` for each shape of `parsed`.
+pub(crate) fn append_shapes(
+    document: &Document,
+    parent: &Element,
+    parsed: &VectorDocument,
+) -> Result<(), JsValue> {
     for shape in &parsed.shapes {
         let Some(d) = path_data(&shape.path) else {
             continue;
@@ -161,9 +171,9 @@ pub(crate) fn build_svg(
                 )?;
             }
         }
-        svg.append_child(&path)?;
+        parent.append_child(&path)?;
     }
-    Ok(svg)
+    Ok(())
 }
 
 /// The CSS paint value and opacity of `paint`, or `None` for a gradient.

@@ -83,6 +83,7 @@ pub mod measured {
         pub mod separator;
         pub mod skeleton;
         pub mod slider;
+        pub mod spinner;
         pub mod switch;
         pub mod table_cell;
         pub mod table_row;
