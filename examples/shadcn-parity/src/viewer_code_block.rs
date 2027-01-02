@@ -642,7 +642,8 @@ fn markdown() -> View {
 
   return debounced
 }"##;
-    column().child(question("How do I debounce a search input in React?"))
+    // Replay stays an action of the block: only its own actions can start it.
+    View::new().class("w-full max-w-112 min-h-112 flex flex-col gap-4 py-6").child(question("How do I debounce a search input in React?"))
  .child(words("Wrap the value in a useDebounce hook. It returns the latest value once it stops changing for delay milliseconds."))
  .child(replay(copy(CodeBlock::highlighted(source,"tsx").title("tsx"))))
  .child(words("Pass the debounced value to your fetch instead of the raw input."))
