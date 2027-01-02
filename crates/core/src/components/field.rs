@@ -884,6 +884,9 @@ impl FieldGroup {
         self
     }
 
+    /// Puts the fields of this group closer together. When all of them are
+    /// checkbox fields, a [`FieldSet`] around the group has a gap of 12 px
+    /// between its parts in place of 16.
     pub fn compact(mut self) -> Self {
         self.compact = true;
         self
