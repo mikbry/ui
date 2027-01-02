@@ -1,4 +1,4 @@
 # The Chrome of every CI browser job. To change it, take a version of Chrome for Testing and the SHA-256 of its two linux64 zips.
-version 159.0.8154.112
-chrome-linux64 6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb
-chromedriver-linux64 98c73c3882ea75f7783d6e746ce5e9d03e81132a28c40394e68a52859acd9fa2
+version 159.0.8154.107
+chrome-linux64 76051ef38b0273029d6593f9a6667e626dc7b7ae1651d036c62986782777bc6c
+chromedriver-linux64 a338d50cb169cf28bd6ad24b32384d4eac482bc24711ae150ddac052d9ada770
