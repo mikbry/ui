@@ -1,22 +1,12 @@
 //! Windowing vocabulary shared by the retained shell (#605).
 //!
 //! What a window reports has the neutral types of
-//! [`mikui_core::platform::window_event`], whatever the window system. The
-//! window itself is winit's with the `winit` feature; without it (the owned
-//! macOS AppKit host) a stand-in with the methods the shell calls, so
-//! `WgpuApp` compiles without winit or its window-side objc2 crates.
+//! [`mikui_core::platform::window_event`], whatever the window system, and
+//! the window itself is a [`mikui_core::platform::HostWindow`]. Only the code
+//! that opens a window of winit names winit's type.
 
 #[cfg(winit_shell)]
-pub use winit::window::{CursorIcon, Window};
-/// What the window itself gives and takes: winit's types for its own window.
-#[cfg(winit_shell)]
-pub use winit::{
-    dpi::{
-        LogicalSize as WindowLogicalSize, PhysicalPosition as WindowPosition,
-        PhysicalSize as WindowSize,
-    },
-    window::Theme as WindowTheme,
-};
+pub use winit::window::Window;
 
 /// The physical key for a macOS virtual key code, as AppKit reports it.
 #[cfg(all(winit_shell, feature = "appkit-host", target_os = "macos"))]
@@ -72,42 +62,3 @@ pub use mikui_core::platform::window_event::{
     DeviceId, ElementState, Ime, Key, KeyCode, ModifiersState, MouseButton, MouseScrollDelta,
     NamedKey, PhysicalKey, PhysicalPosition, PhysicalSize, Theme, Touch, TouchPhase, WindowEvent,
 };
-#[cfg(not(winit_shell))]
-pub use stand_in::*;
-
-#[cfg(not(winit_shell))]
-mod stand_in {
-    pub use super::Theme as WindowTheme;
-    /// What the window itself gives and takes.
-    pub use super::{PhysicalPosition as WindowPosition, PhysicalSize as WindowSize};
-    use super::{PhysicalSize, Theme};
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum CursorIcon {
-        Default,
-        Pointer,
-        Text,
-    }
-    /// Placeholder for the winit window the owned host never creates.
-    #[derive(Debug)]
-    pub struct Window;
-    #[allow(clippy::unused_self)]
-    impl Window {
-        pub fn request_redraw(&self) {}
-        pub fn scale_factor(&self) -> f64 {
-            1.0
-        }
-        pub fn inner_size(&self) -> PhysicalSize<u32> {
-            PhysicalSize::new(0, 0)
-        }
-        pub fn theme(&self) -> Option<Theme> {
-            None
-        }
-        pub fn has_focus(&self) -> bool {
-            false
-        }
-        pub fn set_cursor(&self, _icon: CursorIcon) {}
-        pub fn set_ime_allowed(&self, _allowed: bool) {}
-        pub fn set_ime_cursor_area<P, S>(&self, _position: P, _size: S) {}
-    }
-}

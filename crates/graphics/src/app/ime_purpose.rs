@@ -36,12 +36,7 @@ impl WgpuApp {
         }
         #[cfg(winit_shell)]
         if let Some(state) = self.state.as_ref() {
-            use winit::window::ImePurpose;
-            state.window.set_ime_purpose(if password {
-                ImePurpose::Password
-            } else {
-                ImePurpose::Normal
-            });
+            state.window.set_ime_password(password);
         }
         #[cfg(not(winit_shell))]
         let _ = password;

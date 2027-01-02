@@ -56,9 +56,11 @@ use winit::{
 };
 
 #[cfg(winit_shell)]
+use crate::platform::Window;
+#[cfg(winit_shell)]
 use crate::platform::WindowEvent;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::platform::{CursorIcon, Ime, MouseScrollDelta, Theme, Window};
+use crate::platform::{Ime, MouseScrollDelta, Theme};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform::ElementState;
@@ -260,11 +262,6 @@ mod layout_store_gpu_tests;
 // #1206: select-all follows the logical key and the host's chord.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod select_all_tests;
-
-#[cfg(all(winit_shell, target_os = "macos"))]
-use mikui_native::macos_ime;
-#[cfg(all(winit_shell, target_os = "linux"))]
-use mikui_native::wayland_ime;
 
 // All native hosts publish the same live component state. A retained props
 // update can leave the lowering-time role and status missing or out of date.
@@ -1061,15 +1058,6 @@ const RESIZE_ACTIVE_WINDOW_FRAMES: u32 = 60;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::walker::is_keyboard_focusable_custom;
 
-#[cfg(not(target_arch = "wasm32"))]
-fn winit_cursor_icon(cursor: PointerCursor) -> CursorIcon {
-    match cursor {
-        PointerCursor::Default => CursorIcon::Default,
-        PointerCursor::Pointer => CursorIcon::Pointer,
-        PointerCursor::Text => CursorIcon::Text,
-    }
-}
-
 /// The next instant the caret blink's phase
 /// ([`mikui_runtime::animation::caret_visible`]) flips, given it last
 /// computed `elapsed` at `anchor + elapsed` (#351, ported onto the shared
@@ -1155,7 +1143,11 @@ struct WgpuAppState {
     /// never otherwise read — same idiom `rustc`'s own `dead_code` lint
     /// recognizes for an unused local binding, applied here to a field.
     _vibrancy_handle: Option<mikui_native::VibrancyHandle>,
-    window: Arc<Window>,
+    /// As the neutral contract: only the platform names its type.
+    window: Rc<dyn mikui_core::platform::HostWindow>,
+    /// winit's name of that window, which its events carry.
+    #[cfg(winit_shell)]
+    id: WindowId,
     /// As a trait object: only who made it names its type.
     renderer: Box<dyn OwnedWindowRenderer>,
 }
@@ -1775,7 +1767,7 @@ impl WgpuApp {
         self.state
             .as_ref()
             .and_then(|state| state.window.theme())
-            .map(|theme| theme == crate::platform::WindowTheme::Dark)
+            .map(|theme| theme == Theme::Dark)
             .or(self.host_system_dark)
     }
 
@@ -3360,7 +3352,6 @@ impl WgpuApp {
     fn resync_viewport_for_ui_scale_change(&mut self) {
         if let Some(state) = self.state.as_ref() {
             let size = state.window.inner_size();
-            let size = crate::platform::PhysicalSize::new(size.width, size.height);
             if size.width == 0 || size.height == 0 {
                 return;
             }
@@ -3648,7 +3639,6 @@ impl WgpuApp {
                 return;
             };
             let size = state.window.inner_size();
-            let size = crate::platform::PhysicalSize::new(size.width, size.height);
             if size.width == 0 || size.height == 0 {
                 return;
             }
@@ -3667,7 +3657,7 @@ impl WgpuApp {
         let viewport = self.scene.viewport;
         let attrs = Window::default_attributes()
             .with_title(self.window_title.clone())
-            .with_inner_size(crate::platform::WindowLogicalSize::new(
+            .with_inner_size(winit::dpi::LogicalSize::new(
                 viewport.width as f64,
                 viewport.height as f64,
             ));
@@ -4520,7 +4510,11 @@ impl WgpuApp {
             return;
         }
         if let Some(state) = self.state.as_ref() {
-            state.window.set_cursor(winit_cursor_icon(cursor));
+            state.window.set_cursor(match cursor {
+                PointerCursor::Default => mikui_core::platform::CursorKind::Default,
+                PointerCursor::Pointer => mikui_core::platform::CursorKind::Pointer,
+                PointerCursor::Text => mikui_core::platform::CursorKind::Text,
+            });
         }
     }
 
@@ -4533,15 +4527,8 @@ impl WgpuApp {
             return;
         }
         if let Some(state) = self.state.as_ref() {
+            // The window ends what the input method was composing.
             state.window.set_ime_allowed(on);
-            #[cfg(all(winit_shell, target_os = "macos"))]
-            if !on {
-                macos_ime::discard_marked_text(&state.window);
-            }
-            #[cfg(all(winit_shell, target_os = "linux"))]
-            if !on {
-                wayland_ime::finish_session(&state.window);
-            }
         }
     }
 
@@ -8328,11 +8315,11 @@ impl WgpuApp {
             };
             let scale = self.cursor_scale_factor();
             state.window.set_ime_cursor_area(
-                crate::platform::WindowPosition::new(
+                crate::platform::PhysicalPosition::new(
                     rect.origin.x as f64 * scale,
                     rect.origin.y as f64 * scale,
                 ),
-                crate::platform::WindowSize::new(
+                crate::platform::PhysicalSize::new(
                     rect.size.width as f64 * scale,
                     rect.size.height as f64 * scale,
                 ),
@@ -9799,7 +9786,7 @@ impl WgpuApp {
             let dark = self.theme_mode.resolve_dark(
                 window
                     .theme()
-                    .map(|theme| theme == crate::platform::WindowTheme::Dark),
+                    .map(|theme| theme == winit::window::Theme::Dark),
             );
             self.apply_theme_preset(dark);
         }
@@ -9824,14 +9811,15 @@ impl WgpuApp {
                 renderer.set_clear_color(self.clear_color_for_theme(renderer.is_transparent()));
                 #[cfg(target_os = "linux")]
                 {
-                    let wayland = wayland_ime::is_wayland(&window);
+                    let wayland = mikui_native::wayland_ime::is_wayland(&window);
                     self.ime_platform = if wayland { "wayland" } else { "x11" };
                     // A host that runs through a `Platform` has asked for the wait.
                     self.ime_events_trail |= wayland;
                 }
                 self.state = Some(WgpuAppState {
                     _vibrancy_handle: vibrancy_handle,
-                    window,
+                    id: window.id(),
+                    window: Rc::new(mikui_native::winit_window::WinitWindow::new(window)),
                     renderer,
                 });
                 if self.core.is_some() {
@@ -9867,7 +9855,7 @@ impl WgpuApp {
         if self
             .state
             .as_ref()
-            .is_some_and(|state| state.window.id() == window_id)
+            .is_some_and(|state| state.id == window_id)
         {
             self.own_window_event(event, end);
         }
@@ -9957,8 +9945,6 @@ impl WgpuApp {
                         return;
                     };
                     let size = state.window.inner_size();
-                    let size = crate::platform::PhysicalSize::new(size.width, size.height);
-                    let size = crate::platform::PhysicalSize::new(size.width, size.height);
                     state.renderer.resize(size.width, size.height);
                     logical_viewport_from_physical_size(size, scale_factor * ui_scale as f64)
                 };

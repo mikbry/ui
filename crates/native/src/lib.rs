@@ -93,6 +93,9 @@ pub mod wayland_ime;
 pub mod winit_events;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub mod winit_platform;
+/// A window of winit as the neutral window contract.
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+pub mod winit_window;
 pub use model::*;
 
 pub mod system_text;

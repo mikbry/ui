@@ -47,6 +47,7 @@ mod clipboard;
 mod composition;
 mod contract;
 pub mod frame_probe;
+mod host_window;
 pub mod test_platform;
 mod wake;
 pub mod window_event;
@@ -57,6 +58,7 @@ pub use contract::{
     ApplicationState, CompositionEvent, CursorKind, Menu, MenuItem, MenuItemId, Platform,
     PlatformError, PlatformEvent, TimerToken, WindowId, WindowOptions,
 };
+pub use host_window::HostWindow;
 pub use test_platform::{ClipboardCompletion, TestPlatform, TestWindow};
 pub use wake::{WakeClosed, WakeHandle, WakeReceiver, WakeSender, WakeSource};
 
