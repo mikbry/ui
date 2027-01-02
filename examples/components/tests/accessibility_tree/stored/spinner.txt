@@ -1,0 +1,8 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Spinner" value=number:1
+    AXStaticText value=text:"Loading"
+    AXStaticText value=text:"Saving changes"
+    AXStaticText value=text:"Saving changes"

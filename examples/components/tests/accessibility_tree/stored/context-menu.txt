@@ -1,0 +1,7 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Context Menu" value=number:1
+    AXGroup label="Document" actions=set-focus
+    AXStaticText value=text:"Right-click or Shift+F10"

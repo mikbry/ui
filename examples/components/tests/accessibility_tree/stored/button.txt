@@ -1,0 +1,6 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Button" value=number:1
+    AXButton label="Keyboard focus" actions=press,set-focus

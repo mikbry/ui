@@ -1,0 +1,325 @@
+//! What the live NSAccessibility elements answer for each component at rest,
+//! compared with `accessibility_tree/stored/<case>.txt`. Each case is the
+//! Components application itself, in a process of its own. Where nothing is
+//! drawn the case is skipped, and `MIKUI_REQUIRE_DISPLAY=1` makes that a
+//! failure.
+//!
+//! `MIKUI_UPDATE_ACCESSIBILITY_TREE=1` writes the stored files, not under
+//! `CI`. `MIKUI_ACCESSIBILITY_TREE_OUT=<dir>` writes what was seen there.
+
+#[cfg(target_os = "macos")]
+fn main() {
+    cases::main();
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    println!("accessibility_tree: unsupported platform; nothing was checked");
+}
+
+#[cfg(target_os = "macos")]
+mod cases {
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    const BINARY: &str = env!("CARGO_BIN_EXE_components");
+    /// How long a case may take before it fails.
+    const DEADLINE: Duration = Duration::from_secs(90);
+    /// The exit code of a case whose window drew nothing.
+    const SKIPPED: i32 = 3;
+    const SIDE_BY_SIDE: usize = 4;
+    /// The navigation of the application is the same beside every component,
+    /// so it is stored once and a case names it. One that differs is written
+    /// out in its case.
+    const NAVIGATION: &str = "navigation";
+    const AS_STORED: &str = "  (as in navigation.txt)\n";
+    /// The case whose navigation is the one stored.
+    const NAVIGATION_FROM: &str = "button";
+    /// Components of which only the heading of the catalogue is published
+    /// today, each with the reason.
+    const REFUSED_TODAY: &[(&str, &str)] = &[
+        ("alert", "no title and no description is published"),
+        ("badge", "no badge text is published"),
+        ("kbd", "no key cap is published"),
+        ("radio-group", "no group and no radio is published"),
+        ("resizable", "no splitter and no panel label is published"),
+        ("separator", "a decorative line"),
+        ("skeleton", "decorative placeholders"),
+    ];
+    /// A component with a part that does not rest: how long to wait until it
+    /// has gone, in milliseconds, and the head of its stored file.
+    const LEAVES: &[(&str, &str, &str)] = &[(
+        "toast",
+        "6000",
+        "# Not stored: the toast \"Changes saved\" (Success), which leaves by itself\n\
+         # 4 s after the preview opens. Read after it has gone.\n",
+    )];
+
+    enum Seen {
+        Tree(String),
+        Nothing,
+        Failed(String),
+    }
+
+    fn stored() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/accessibility_tree/stored")
+    }
+
+    fn catalogue() -> Vec<String> {
+        let output = Command::new(BINARY).arg("--list").output().expect("--list");
+        assert!(output.status.success(), "{output:?}");
+        let ids: Vec<_> = String::from_utf8(output.stdout)
+            .expect("UTF-8")
+            .lines()
+            .filter_map(|line| line.strip_prefix("  ").map(str::to_owned))
+            .collect();
+        assert!(!ids.is_empty(), "--list names no component");
+        ids
+    }
+
+    fn run(id: &str, folder: &Path) -> Seen {
+        let path = folder.join(format!("{id}.txt"));
+        let mut command = Command::new(BINARY);
+        if let Some((_, after, _)) = LEAVES.iter().find(|(name, ..)| *name == id) {
+            command.env("MIKUI_APPKIT_TREE_AFTER_MS", after);
+        }
+        let mut child = command
+            .arg(id)
+            .env("MIKUI_APPKIT", "tree")
+            .env("MIKUI_APPKIT_TREE_PATH", &path)
+            .env_remove("HEADLESS")
+            .spawn()
+            .expect("a child process");
+        let deadline = Instant::now() + DEADLINE;
+        loop {
+            if let Some(status) = child.try_wait().expect("the child's status") {
+                if status.code() == Some(SKIPPED) {
+                    return Seen::Nothing;
+                }
+                if !status.success() {
+                    return Seen::Failed(status.to_string());
+                }
+                return match std::fs::read_to_string(&path) {
+                    Ok(tree) => Seen::Tree(tree),
+                    Err(error) => Seen::Failed(format!("no tree: {error}")),
+                };
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Seen::Failed(format!("not done after {DEADLINE:?}"));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn depth(line: &str) -> usize {
+        (line.len() - line.trim_start_matches(' ').len()) / 2
+    }
+
+    /// Splits a tree of the application into the lines below the navigation
+    /// pane and the rest. The one element of the window holds the two panes,
+    /// the navigation first.
+    fn split(tree: &str) -> (String, String, String) {
+        let lines: Vec<&str> = tree.split_inclusive('\n').collect();
+        let pane = lines
+            .iter()
+            .position(|line| depth(line) == 1)
+            .expect("the navigation pane");
+        let end = lines[pane + 1..]
+            .iter()
+            .position(|line| depth(line) <= 1)
+            .map_or(lines.len(), |at| pane + 1 + at);
+        (
+            lines[..=pane].concat(),
+            lines[pane + 1..end].concat(),
+            lines[end..].concat(),
+        )
+    }
+
+    /// Whether the preview pane, which starts `rest`, holds no more than the
+    /// heading the catalogue gives it.
+    fn empty(rest: &str) -> bool {
+        let pane = rest.lines().skip(1).take_while(|line| depth(line) > 1);
+        pane.count() <= 1
+    }
+
+    fn difference(id: &str, stored: &str, seen: &str) {
+        let (stored, seen): (Vec<_>, Vec<_>) = (stored.lines().collect(), seen.lines().collect());
+        let first = (0..stored.len().max(seen.len()))
+            .find(|&at| stored.get(at) != seen.get(at))
+            .unwrap_or(0);
+        println!("{id}: differs from line {}", first + 1);
+        for line in stored.iter().skip(first).take(5) {
+            println!("  stored: {line}");
+        }
+        for line in seen.iter().skip(first).take(5) {
+            println!("  seen:   {line}");
+        }
+        println!("  {} lines stored, {} seen", stored.len(), seen.len());
+    }
+
+    /// Writes or compares one file. Returns whether the case passed.
+    fn check(id: &str, seen: &str, update: bool, out: Option<&Path>) -> bool {
+        let file = format!("{id}.txt");
+        if let Some(out) = out {
+            std::fs::write(out.join(&file), seen).expect("write what was seen");
+        }
+        if update {
+            std::fs::write(stored().join(&file), seen).expect("write a stored tree");
+            return true;
+        }
+        match std::fs::read_to_string(stored().join(&file)) {
+            Ok(stored) if stored == seen => true,
+            Ok(stored) => {
+                difference(id, &stored, seen);
+                false
+            }
+            Err(error) => {
+                println!("{id}: no stored tree: {error}");
+                false
+            }
+        }
+    }
+
+    pub fn main() {
+        let update = std::env::var("MIKUI_UPDATE_ACCESSIBILITY_TREE").as_deref() == Ok("1");
+        if update && std::env::var_os("CI").is_some() {
+            println!("the stored trees are not written under CI");
+            std::process::exit(1);
+        }
+        let out = std::env::var_os("MIKUI_ACCESSIBILITY_TREE_OUT").map(PathBuf::from);
+        if let Some(out) = &out {
+            std::fs::create_dir_all(out).expect("the folder for what was seen");
+        }
+        let filter = std::env::args().skip(1).find(|arg| !arg.starts_with('-'));
+        let all = catalogue();
+        let mut failed = 0;
+
+        let files: BTreeSet<String> = std::fs::read_dir(stored())
+            .map(|folder| {
+                folder
+                    .map(|entry| entry.expect("a stored file").file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let known: BTreeSet<String> = all
+            .iter()
+            .map(String::as_str)
+            .chain([NAVIGATION])
+            .map(|id| format!("{id}.txt"))
+            .collect();
+        for file in files.difference(&known) {
+            println!("{file}: stored, and no component has this name");
+            failed += 1;
+        }
+        if update {
+            std::fs::create_dir_all(stored()).expect("the stored folder");
+        }
+
+        let ids: Vec<&str> = all
+            .iter()
+            .map(String::as_str)
+            .filter(|id| filter.as_deref().is_none_or(|filter| id.contains(filter)))
+            .collect();
+        if ids.is_empty() {
+            println!("no case has this name");
+            std::process::exit(1);
+        }
+
+        let folder = std::env::temp_dir().join(format!("mikui-ax-tree-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder for the cases");
+        let next = AtomicUsize::new(0);
+        let results = Mutex::new(Vec::new());
+        thread::scope(|scope| {
+            for _ in 0..SIDE_BY_SIDE {
+                scope.spawn(|| loop {
+                    let at = next.fetch_add(1, Ordering::SeqCst);
+                    let Some(id) = ids.get(at) else { break };
+                    let started = Instant::now();
+                    let seen = run(id, &folder);
+                    println!("test {id} ... {:.1}s", started.elapsed().as_secs_f32());
+                    results.lock().expect("not poisoned").push((at, seen));
+                });
+            }
+        });
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut results = results.into_inner().expect("not poisoned");
+        results.sort_by_key(|(at, _)| *at);
+
+        // The navigation to compare with: the stored one, or when writing, the
+        // one just seen.
+        let mut navigation = std::fs::read_to_string(stored().join("navigation.txt")).ok();
+        let from = results.iter().find_map(|(at, seen)| match seen {
+            Seen::Tree(tree) if ids[*at] == NAVIGATION_FROM => Some(split(tree).1),
+            _ => None,
+        });
+        if let Some(from) = from {
+            failed += usize::from(!check(NAVIGATION, &from, update, out.as_deref()));
+            if update {
+                navigation = Some(from);
+            }
+        }
+
+        let mut compared = 0;
+        let mut skipped = 0;
+        for (at, seen) in &results {
+            let id = ids[*at];
+            match seen {
+                Seen::Tree(tree) => {
+                    let (head, pane, rest) = split(tree);
+                    let refused = REFUSED_TODAY.iter().any(|(name, _)| *name == id);
+                    if empty(&rest) != refused {
+                        println!("{id}: empty preview: {}, expected: {refused}", empty(&rest));
+                        failed += 1;
+                        continue;
+                    }
+                    let pane = if navigation.as_deref() == Some(pane.as_str()) {
+                        AS_STORED.to_owned()
+                    } else {
+                        pane
+                    };
+                    let note = LEAVES
+                        .iter()
+                        .find(|(name, ..)| *name == id)
+                        .map_or("", |(.., note)| note);
+                    compared += 1;
+                    failed += usize::from(!check(
+                        id,
+                        &[note, &head, &pane, &rest].concat(),
+                        update,
+                        out.as_deref(),
+                    ));
+                }
+                Seen::Nothing => {
+                    println!("test {id} ... skipped, the window draws nothing");
+                    skipped += 1;
+                }
+                Seen::Failed(why) => {
+                    println!("test {id} ... FAILED: {why}");
+                    failed += 1;
+                }
+            }
+        }
+
+        let verb = if update { "written" } else { "compared" };
+        println!(
+            "accessibility_tree: {compared} of {} cases {verb}, {skipped} skipped, {failed} failures",
+            ids.len()
+        );
+        if results.len() != ids.len() {
+            println!("a case did not run");
+            failed += 1;
+        }
+        let display = std::env::var("MIKUI_REQUIRE_DISPLAY").as_deref() == Ok("1");
+        if failed > 0 || (display && skipped > 0) {
+            std::process::exit(1);
+        }
+    }
+}

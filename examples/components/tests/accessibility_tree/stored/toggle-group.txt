@@ -1,0 +1,15 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Toggle Group" value=number:1
+    AXStaticText value=text:"Single"
+    AXGroup label="Alignment"
+      AXRadioButton label="Align left" value=number:1 actions=press,set-focus
+      AXRadioButton label="Align center" value=number:0 disabled
+      AXRadioButton label="Align right" value=number:0 actions=press,set-focus
+    AXStaticText value=text:"Multiple"
+    AXGroup label="Formatting"
+      AXButton label="Bold" value=number:1 actions=press,set-focus
+      AXButton label="Italic" value=number:0 actions=press,set-focus
+      AXButton label="Underline" value=number:0 actions=press,set-focus

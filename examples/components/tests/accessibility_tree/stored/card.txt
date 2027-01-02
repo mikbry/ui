@@ -1,0 +1,8 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Card" value=number:1
+    AXStaticText value=text:"Team members"
+    AXStaticText value=text:"Invite teammates to collaborate."
+    AXStaticText value=text:"3 members · 2 pending invites"

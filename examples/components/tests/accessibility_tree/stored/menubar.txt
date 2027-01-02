@@ -1,0 +1,10 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Menubar" value=number:1
+    AXMenuBar label="Document commands"
+      AXMenuBarItem label="File" actions=press,set-focus
+      AXMenuBarItem label="Edit" actions=press,set-focus
+      AXMenuBarItem label="Share" disabled
+      AXMenuBarItem label="View" actions=press,set-focus

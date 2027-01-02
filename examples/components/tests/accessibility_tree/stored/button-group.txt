@@ -1,0 +1,11 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Button Group" value=number:1
+    AXButton label="Undo" actions=press,set-focus
+    AXButton label="Reset" actions=press,set-focus
+    AXButton label="Zoom in" actions=press,set-focus
+    AXButton label="Zoom out" actions=press,set-focus
+    AXButton label="Send" actions=press,set-focus
+    AXButton label="Schedule" actions=press,set-focus

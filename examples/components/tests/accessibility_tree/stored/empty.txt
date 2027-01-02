@@ -1,0 +1,14 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Empty" value=number:1
+    AXHeading label="No results" value=number:3
+    AXStaticText value=text:"Try a different search."
+    AXHeading label="No mentions" value=number:3
+    AXStaticText value=text:"Mentions will appear here."
+    AXHeading label="No projects" value=number:3
+    AXStaticText value=text:"Create or import a project."
+    AXStaticText value=text:"Personal workspace"
+    AXButton label="New project" actions=press,set-focus
+    AXButton label="Import" actions=press,set-focus

@@ -1,0 +1,15 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Input Group" value=number:1
+    AXStaticText value=text:"https://"
+    AXTextField label="Project name" value=text:"" selection="" actions=set-focus,set-value,set-selection,set-range
+    AXStaticText value=text:".dev"
+    AXButton label="Check" actions=press,set-focus
+    AXStaticText value=text:"Draft"
+    AXStaticText value=text:"Plain text"
+    AXButton label="Send" actions=press,set-focus
+    AXStaticText value=text:"@"
+    AXTextField label="Archived project" value=text:"archive" disabled characters=7 selection="" range=7+0
+    AXButton label="Go" actions=press,set-focus

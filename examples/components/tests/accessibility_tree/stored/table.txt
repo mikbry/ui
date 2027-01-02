@@ -1,0 +1,20 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Table" value=number:1
+    AXStaticText value=text:"Name"
+    AXStaticText value=text:"Status"
+    AXStaticText value=text:"Role"
+    AXStaticText value=text:"Ada Lovelace"
+    AXStaticText value=text:"Active"
+    AXStaticText value=text:"Admin"
+    AXStaticText value=text:"Grace Hopper"
+    AXStaticText value=text:"Invited"
+    AXStaticText value=text:"Member"
+    AXStaticText value=text:"Alan Turing"
+    AXStaticText value=text:"Active"
+    AXStaticText value=text:"Member"
+    AXStaticText value=text:"Total"
+    AXStaticText
+    AXStaticText value=text:"3 members"

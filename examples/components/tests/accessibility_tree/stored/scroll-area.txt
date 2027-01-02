@@ -1,0 +1,10 @@
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Scroll Area" value=number:1
+    AXStaticText value=text:"Item 01"
+    AXStaticText value=text:"Item 02"
+    AXStaticText value=text:"Item 03"
+    AXStaticText value=text:"Item 04"
+    AXStaticText value=text:"Item 05"

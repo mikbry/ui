@@ -1,7 +1,15 @@
 //! Opt-in host for the same retained catalogue as the default desktop loop.
 #[path = "../../appkit-surface-probe/examples/accessibility/ax.rs"]
 mod ax;
+#[path = "../tests/accessibility_tree/reader.rs"]
+mod reader;
 mod smoke;
+mod tree;
+// A test helper: not all of it is used here, and its `objc` declarations
+// differ from those of `ax` in the constness of a pointer.
+#[allow(dead_code, clashing_extern_declarations)]
+#[path = "../../../crates/graphics/tests/common/visible.rs"]
+mod visible;
 
 use crate::catalogue::{Catalogue, Entry, Event};
 use mikui_graphics::app::{AppKitAccessibility, AppKitFrame, AppKitRetainedInput};
@@ -20,7 +28,8 @@ use std::rc::Rc;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 /// Owned AppKit is the ordinary macOS window. `MIKUI_APPKIT=smoke` adds
-/// the foreground proof; `0` or `winit` selects the compatibility loop.
+/// the foreground proof and `tree` the accessibility dump; `0` or `winit`
+/// selects the compatibility loop.
 pub(super) fn selection(value: Option<&str>) -> Option<bool> {
     match value {
         Some("0" | "winit") => None,
@@ -53,6 +62,13 @@ pub(super) fn run(entry: &'static Entry, smoke: bool) -> Result<()> {
     let mut app = crate::desktop::renderer(core)?;
     catalogue.select(&mut app, entry)?;
     let proof = smoke.then(|| smoke::Proof::new(entry, &app));
+    let dump = (std::env::var("MIKUI_APPKIT").as_deref() == Ok("tree"))
+        .then(|| {
+            let path = std::env::var_os("MIKUI_APPKIT_TREE_PATH")
+                .ok_or("MIKUI_APPKIT=tree needs MIKUI_APPKIT_TREE_PATH")?;
+            Ok::<_, &str>(tree::Dump::new(path.into(), &window))
+        })
+        .transpose()?;
     let mut owner = AppKitAccessibility::new(&window, app);
     if !owner.set_enabled(true) {
         return Err("could not attach Components accessibility".into());
@@ -67,6 +83,7 @@ pub(super) fn run(entry: &'static Entry, smoke: bool) -> Result<()> {
         input: Vec::new(),
         retry: false,
         proof,
+        dump,
     };
     let mut result = Ok(());
     application.run(&window, |event| {
@@ -79,6 +96,9 @@ pub(super) fn run(entry: &'static Entry, smoke: bool) -> Result<()> {
     });
     result?;
     host.owner.set_enabled(false);
+    if host.dump.is_some() {
+        return Err("the window closed before the tree was written".into());
+    }
     if let Some(proof) = host.proof {
         proof.finish(&window);
     }
@@ -95,6 +115,7 @@ struct Host<'a> {
     input: Vec<Option<AppKitInputSnapshot>>,
     retry: bool,
     proof: Option<smoke::Proof>,
+    dump: Option<tree::Dump>,
 }
 
 impl Host<'_> {
@@ -119,7 +140,10 @@ impl Host<'_> {
                     self.window.request_redraw();
                     self.draw()?;
                 }
-                if let Some(snapshot) = native.snapshot(self.keyboard.session()) {
+                // A dump takes no input: a pointer over the window would
+                // change what it reads.
+                let snapshot = native.snapshot(self.keyboard.session());
+                if let Some(snapshot) = snapshot.filter(|_| self.dump.is_none()) {
                     if matches!(
                         snapshot.input(),
                         AppKitInput::Key {
@@ -207,6 +231,34 @@ impl Host<'_> {
                 proof.observe(self.window);
             }
         }
+        if frame.published && self.events.borrow().is_empty() {
+            let read = self.dump.as_mut().and_then(|d| d.observe(self.window));
+            if let Some(tree) = read {
+                self.finish_dump(&tree)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish_dump(&mut self, tree: &str) -> Result<()> {
+        // A clipped pane would leave elements out without a sign of it.
+        let mut clipped = false;
+        self.owner.update(
+            |app| {
+                // The navigation, then the preview.
+                for pane in app.scroll_area_ids().into_iter().take(2) {
+                    clipped |= app.scroll_area_by(pane, 1.0);
+                }
+            },
+            |_| false,
+        );
+        if clipped {
+            return Err("the window is too low to show all of this component".into());
+        }
+        if let Some(dump) = self.dump.take() {
+            dump.write(tree)?;
+        }
+        self.window.close();
         Ok(())
     }
 
@@ -272,5 +324,95 @@ mod tests {
             assert_eq!(super::selection(value), Some(false));
         }
         assert_eq!(super::selection(Some("smoke")), Some(true));
+        assert_eq!(super::selection(Some("tree")), Some(false));
+    }
+
+    // The format of the stored accessibility trees, on elements made here.
+    use super::ax::{class, send0, send1, Id};
+    use super::reader;
+
+    unsafe fn element() -> Id {
+        send0(class(c"NSAccessibilityElement"), c"new")
+    }
+
+    unsafe fn string(text: &std::ffi::CStr) -> Id {
+        send1(class(c"NSString"), c"stringWithUTF8String:", text.as_ptr())
+    }
+
+    /// The line of a fresh element after `set`.
+    fn line(set: impl FnOnce(Id)) -> String {
+        // SAFETY: a fresh element that only this thread sees.
+        unsafe {
+            let element = element();
+            send1::<_, ()>(element, c"setAccessibilityRole:", string(c"AXGroup"));
+            send1::<_, ()>(
+                element,
+                c"setAccessibilityEnabled:",
+                super::ax::Bool::from(true),
+            );
+            set(element);
+            let line = reader::line(element);
+            send0::<()>(element, c"release");
+            line
+        }
+    }
+
+    /// The line without the actions, which the base class answers itself.
+    fn answers(line: &str) -> &str {
+        line.split(" actions=").next().unwrap()
+    }
+
+    #[test]
+    fn stored_tree_writes_no_default_answer() {
+        assert_eq!(answers(&line(|_| {})), "AXGroup");
+    }
+
+    #[test]
+    fn stored_tree_keeps_a_number_apart_from_a_text() {
+        let text = line(|element| unsafe {
+            send1::<_, ()>(element, c"setAccessibilityValue:", string(c"1"));
+        });
+        let number = line(|element| unsafe {
+            let one: Id = send1(class(c"NSNumber"), c"numberWithInt:", 1i32);
+            send1::<_, ()>(element, c"setAccessibilityValue:", one);
+        });
+        assert_eq!(answers(&text), r#"AXGroup value=text:"1""#);
+        assert_eq!(answers(&number), "AXGroup value=number:1");
+    }
+
+    #[test]
+    fn stored_tree_keeps_an_empty_label_apart_from_a_missing_one() {
+        let empty = line(|element| unsafe {
+            send1::<_, ()>(element, c"setAccessibilityLabel:", string(c""));
+        });
+        assert_eq!(answers(&empty), r#"AXGroup label="""#);
+        assert_eq!(answers(&line(|_| {})), "AXGroup");
+    }
+
+    #[test]
+    fn stored_tree_counts_order_and_depth() {
+        let read = |labels: [&std::ffi::CStr; 2]| {
+            // SAFETY: fresh elements that only this thread sees.
+            unsafe {
+                let root = element();
+                let children: Id = send0(class(c"NSMutableArray"), c"array");
+                for label in labels {
+                    let child = element();
+                    send1::<_, ()>(child, c"setAccessibilityLabel:", string(label));
+                    send1::<_, ()>(children, c"addObject:", child);
+                    send0::<()>(child, c"release");
+                }
+                send1::<_, ()>(root, c"setAccessibilityChildren:", children);
+                let tree = reader::tree(root);
+                send0::<()>(root, c"release");
+                tree.lines()
+                    .map(|line| answers(line).to_owned())
+                    .collect::<Vec<_>>()
+            }
+        };
+        let first = read([c"a", c"b"]);
+        assert_eq!(first.len(), 2);
+        assert!(first[0].ends_with(r#"label="a" disabled"#), "{first:?}");
+        assert_ne!(first, read([c"b", c"a"]));
     }
 }

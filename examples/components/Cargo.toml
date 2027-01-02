@@ -36,3 +36,7 @@ mikui-graphics = { path = "../../crates/graphics", default-features = false, fea
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 mikui-a11y = { path = "../../crates/a11y" }
+
+[[test]]
+name = "accessibility_tree"
+harness = false
