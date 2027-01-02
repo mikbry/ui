@@ -55,7 +55,6 @@ pub(crate) fn touch(finger: u64, phase: TouchPhase, [x, y]: [f64; 2]) -> Touch {
         device_id: DeviceId::dummy(),
         phase,
         location: PhysicalPosition::new(x, y),
-        #[cfg(winit_shell)]
         force: None,
         id: finger,
     }

@@ -49,6 +49,7 @@ mod contract;
 pub mod frame_probe;
 pub mod test_platform;
 mod wake;
+pub mod window_event;
 
 pub use clipboard::{cut_focused_selection, CutOutcome};
 pub use composition::apply_composition;
