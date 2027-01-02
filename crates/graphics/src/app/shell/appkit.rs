@@ -14,7 +14,7 @@ use mikui_runtime::NodeId;
 use super::super::*;
 use super::{debug, rect_of, run_headless, Shell, ShellHost};
 use crate::appkit_host::AppKitHost;
-use crate::appkit_platform::{AppKitPlatform, Native, Shared};
+use mikui_native::appkit_platform::{AppKitPlatform, Native, Shared};
 
 /// The app, and the host of its window once it has one.
 struct RetainedHost {

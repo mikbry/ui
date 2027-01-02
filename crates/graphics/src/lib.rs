@@ -81,7 +81,7 @@ pub mod appkit;
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub mod appkit_host;
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
-pub mod appkit_platform;
+pub use mikui_native::appkit_platform;
 pub mod bridge;
 pub mod components;
 #[cfg(any(uikit_shell, all(test, native_shell)))]

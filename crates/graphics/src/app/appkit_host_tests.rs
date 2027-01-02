@@ -99,7 +99,7 @@ fn the_default_pasteboard_never_replaces_an_embedder_host() {
     let new = || WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
     let mut app = new();
     assert!(app.platform_host.is_none());
-    app.install_default_platform_host(Rc::new(crate::appkit_host::PasteboardHost));
+    app.install_default_platform_host(Rc::new(mikui_native::appkit_platform::PasteboardHost));
     assert!(
         app.platform_host.is_some(),
         "a plain app gets the pasteboard"
@@ -108,7 +108,7 @@ fn the_default_pasteboard_never_replaces_an_embedder_host() {
     let mine: Rc<dyn mikui_core::platform::PlatformHost> = Rc::new(Mine);
     let mut embedded = new();
     embedded.set_platform_host(Rc::clone(&mine));
-    embedded.install_default_platform_host(Rc::new(crate::appkit_host::PasteboardHost));
+    embedded.install_default_platform_host(Rc::new(mikui_native::appkit_platform::PasteboardHost));
     assert!(Rc::ptr_eq(embedded.platform_host.as_ref().unwrap(), &mine));
 }
 

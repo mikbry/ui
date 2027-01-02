@@ -11,8 +11,9 @@ use crate::{RenderOutcome, WgpuApp};
 use mikui_core::error::MikuiError;
 use mikui_native::appkit::{
     AppKitApplication, AppKitEvent, AppKitInput, AppKitInputSnapshot, AppKitRetainedEvent,
-    AppKitWindow, AppKitWindowChrome,
+    AppKitWindow,
 };
+pub use mikui_native::appkit_platform::AppKitHostOptions;
 use mikui_native::{
     install_menu_bar, poll_actions, KeyEquivalent, Menu, MenuBar, MenuItem, Modifiers,
 };
@@ -20,30 +21,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 const QUIT: u64 = 1;
-
-/// The general pasteboard as the app's clipboard when it supplies no host.
-pub(crate) struct PasteboardHost;
-
-impl mikui_core::platform::PlatformHost for PasteboardHost {
-    fn copy_to_clipboard(&self, text: &str) -> Result<(), MikuiError> {
-        if mikui_native::appkit::set_pasteboard_text(text) {
-            Ok(())
-        } else {
-            Err(MikuiError::generic("the pasteboard rejected the text"))
-        }
-    }
-
-    fn share(&self, _request: mikui_core::platform::ShareRequest) -> Result<(), MikuiError> {
-        Err(MikuiError::generic("the AppKit host has no share sheet"))
-    }
-
-    fn paste_from_clipboard(&self, callback: Box<dyn FnOnce(Result<String, MikuiError>)>) {
-        callback(
-            mikui_native::appkit::pasteboard_text()
-                .ok_or_else(|| MikuiError::generic("the pasteboard holds no text")),
-        );
-    }
-}
 
 /// Host-side changes applied on the owner thread, outside native dispatch.
 pub trait AppKitHooks {
@@ -66,26 +43,6 @@ pub trait AppKitHooks {
 /// No external changes: the plain `Mikui::run()` case.
 pub struct NoHooks;
 impl AppKitHooks for NoHooks {}
-
-/// Window and chrome options for [`run`].
-#[derive(Clone, Debug)]
-pub struct AppKitHostOptions {
-    pub title: String,
-    pub origin: [f64; 2],
-    pub content_size: [f64; 2],
-    pub chrome: AppKitWindowChrome,
-}
-
-impl Default for AppKitHostOptions {
-    fn default() -> Self {
-        Self {
-            title: "mikui".into(),
-            origin: [120.0; 2],
-            content_size: [800.0, 600.0],
-            chrome: AppKitWindowChrome::Standard,
-        }
-    }
-}
 
 /// One window's retained app, input, renderer and accessibility owner.
 pub struct AppKitHost<'a> {

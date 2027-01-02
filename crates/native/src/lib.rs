@@ -75,6 +75,8 @@
 //! their default spot) is a separate, still-unimplemented concern,
 //! explicitly out of #557's own scope too.
 
+#[cfg(target_os = "macos")]
+pub mod appkit_platform;
 #[doc(hidden)]
 pub mod loop_parts;
 /// AppKit text input for a window of winit.

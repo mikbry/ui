@@ -20,22 +20,21 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::appkit::{
+    set_cursor, AppKitApplication, AppKitCursor, AppKitEvent, AppKitRetainedEvent, AppKitWake,
+    AppKitWindow, AppKitWindowChrome,
+};
+use crate::{install_menu_bar, poll_actions, KeyEquivalent, MenuBar, MenuItem, Modifiers};
 use mikui_core::error::MikuiError;
 use mikui_core::geometry::Rect;
 use mikui_core::platform::{
     ApplicationState, CursorKind, Menu, Platform, PlatformError, PlatformEvent, PlatformHost,
     ShareRequest, TimerToken, WakeHandle, WakeSource, WindowId, WindowOptions,
 };
-use mikui_native::appkit::{
-    set_cursor, AppKitApplication, AppKitCursor, AppKitEvent, AppKitRetainedEvent, AppKitWake,
-    AppKitWindow,
-};
-use mikui_native::{install_menu_bar, poll_actions, KeyEquivalent, MenuBar, MenuItem, Modifiers};
 
-use crate::appkit_host::{AppKitHostOptions, PasteboardHost};
-use mikui_native::loop_parts::host_clipboard::{read_from, write_to};
-use mikui_native::loop_parts::measure::{DebugInput, Measure, Timed};
-use mikui_native::loop_parts::turns::{Step, Turns};
+use crate::loop_parts::host_clipboard::{read_from, write_to};
+use crate::loop_parts::measure::{DebugInput, Measure, Timed};
+use crate::loop_parts::turns::{Step, Turns};
 
 const QUIT: u64 = 1;
 /// The title and content size of a window whose options give none.
@@ -46,7 +45,7 @@ const MAX_SIZE: f64 = 9_900.0;
 
 /// What is behind the [`PlatformEvent::Native`] being delivered.
 #[derive(Debug)]
-pub(crate) enum Native {
+pub enum Native {
     BeforeDispatch(AppKitRetainedEvent),
     AfterDispatch,
     ResignedKey,
@@ -56,34 +55,34 @@ pub(crate) enum Native {
 
 /// What the platform and the host of its window share.
 #[derive(Default)]
-pub(crate) struct Shared {
+pub struct Shared {
     windows: Vec<(WindowId, &'static AppKitWindow)>,
     /// Set while the event it belongs to is delivered.
-    pub(crate) native: Option<Native>,
+    pub native: Option<Native>,
     /// The host put the event of a dispatch back to get it once more.
-    pub(crate) replay: bool,
+    pub replay: bool,
     /// The event in `native` is delivered for the second and last time.
-    pub(crate) again: bool,
+    pub again: bool,
     /// The host cannot return an error: it leaves it here, the loop ends, and
     /// whoever ran the application returns it.
-    pub(crate) failure: Option<MikuiError>,
+    pub failure: Option<MikuiError>,
     /// The host holds something that needs a turn.
-    pub(crate) queued: bool,
+    pub queued: bool,
     /// The host took an input that cannot wait for the loop to sleep.
-    pub(crate) urgent: bool,
+    pub urgent: bool,
     /// A redraw is asked for and not delivered.
     redraw: bool,
 }
 
 impl Shared {
-    pub(crate) fn window(&self, id: WindowId) -> Option<&'static AppKitWindow> {
+    pub fn window(&self, id: WindowId) -> Option<&'static AppKitWindow> {
         self.windows
             .iter()
             .find(|(window, _)| *window == id)
             .map(|&(_, window)| window)
     }
 
-    pub(crate) fn redraw_asked(&self) -> bool {
+    pub fn redraw_asked(&self) -> bool {
         self.redraw
     }
 
@@ -272,7 +271,7 @@ impl AppKitPlatform {
         }
     }
 
-    pub(crate) fn shared(&self) -> Rc<RefCell<Shared>> {
+    pub fn shared(&self) -> Rc<RefCell<Shared>> {
         Rc::clone(&self.state.shared)
     }
 
@@ -282,7 +281,7 @@ impl AppKitPlatform {
     }
 
     /// Time every delivered event and tell `measure`.
-    pub(crate) fn measure(&mut self, measure: Measure) {
+    pub fn measure(&mut self, measure: Measure) {
         self.state.measure = Some(measure);
     }
 
@@ -440,7 +439,7 @@ impl Platform for Running<'_> {
         // The menu is named as the window is.
         let quit = MenuItem::new(QUIT, "Quit")
             .key_equivalent(KeyEquivalent::with_modifiers('q', Modifiers::command()));
-        install_menu_bar(&MenuBar::new().menu(mikui_native::Menu::new(title).item(quit)));
+        install_menu_bar(&MenuBar::new().menu(crate::Menu::new(title).item(quit)));
         let id = WindowId::new(1);
         self.state.shared.borrow_mut().windows.push((id, window));
         Ok(id)
@@ -678,6 +677,54 @@ impl Turning for InLoop<'_, '_> {
         // A window that the handler closed ends the turn: no due timer
         // follows it.
         !self.driver.done && !self.window.is_closed()
+    }
+}
+
+/// The general pasteboard as the app's clipboard when it supplies no host.
+pub struct PasteboardHost;
+
+impl mikui_core::platform::PlatformHost for PasteboardHost {
+    fn copy_to_clipboard(&self, text: &str) -> Result<(), MikuiError> {
+        if crate::appkit::set_pasteboard_text(text) {
+            Ok(())
+        } else {
+            Err(MikuiError::generic("the pasteboard rejected the text"))
+        }
+    }
+
+    fn share(&self, _request: mikui_core::platform::ShareRequest) -> Result<(), MikuiError> {
+        Err(MikuiError::generic("the AppKit host has no share sheet"))
+    }
+
+    fn paste_from_clipboard(&self, callback: Box<dyn FnOnce(Result<String, MikuiError>)>) {
+        callback(
+            crate::appkit::pasteboard_text()
+                .ok_or_else(|| MikuiError::generic("the pasteboard holds no text")),
+        );
+    }
+}
+
+/// Window and chrome options for the window of an application.
+#[derive(Clone, Debug)]
+pub struct AppKitHostOptions {
+    /// The window's title.
+    pub title: String,
+    /// Where the window opens, in screen points.
+    pub origin: [f64; 2],
+    /// The size of the content, in points.
+    pub content_size: [f64; 2],
+    /// What the window shows around its content.
+    pub chrome: AppKitWindowChrome,
+}
+
+impl Default for AppKitHostOptions {
+    fn default() -> Self {
+        Self {
+            title: "mikui".into(),
+            origin: [120.0; 2],
+            content_size: [800.0, 600.0],
+            chrome: AppKitWindowChrome::Standard,
+        }
     }
 }
 

@@ -145,7 +145,7 @@ impl<'window> AppKitAccessibility<'window> {
     pub fn new(window: &'window AppKitWindow, mut app: WgpuApp) -> Self {
         // Every owned-AppKit launcher shares this owner, so each gets the
         // system pasteboard unless the embedder already supplied a host.
-        app.install_default_platform_host(Rc::new(crate::appkit_host::PasteboardHost));
+        app.install_default_platform_host(Rc::new(mikui_native::appkit_platform::PasteboardHost));
         // This owner's host drives caret, Toast and spinner timers.
         app.owner_loop = true;
         let tree_identity = app.core().map(|core| core.borrow().tree().identity());
