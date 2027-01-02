@@ -137,8 +137,8 @@ pub enum HintingMode {
     /// (e.g. a vertical stroke's two sides) is preserved the same way
     /// `Normal` preserves a horizontal stem's vertical width. This x-axis
     /// grid-fit is only meaningful relative to a pen x that itself lands
-    /// on the physical pixel grid, so `Full` also makes `mikui-vector2d-
-    /// wgpu`'s own `pack` snap this glyph's pen x there (see
+    /// on the physical pixel grid, so `Full` also makes `mikui-wgpu`'s
+    /// own `pack` snap this glyph's pen x there (see
     /// `PlacedSlugGlyph::snap_pen_x`) — unconditional on text size, since
     /// `Full`'s own x-axis widths matter at every size `Normal`'s y-axis
     /// widths already matter at. Every hinted mode, not only `Full`, gets

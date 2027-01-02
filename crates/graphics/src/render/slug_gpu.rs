@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use mikui_vector::Vec2;
-use mikui_vector2d_wgpu::{
+use mikui_wgpu::{
     BandRange, FillRule, GlyphBounds, PlacedSlugGlyph, SlugAdapter, SlugCurve, SlugGlyph,
 };
 
@@ -145,7 +145,7 @@ fn render_pixels(
 fn record_slug_draw(
     renderer: &OffscreenRenderer,
     adapter: &SlugAdapter,
-    prepared: Option<&mikui_vector2d_wgpu::PreparedSlug>,
+    prepared: Option<&mikui_wgpu::PreparedSlug>,
     draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
     clear: wgpu::Color,
 ) -> wgpu::CommandBuffer {
@@ -205,7 +205,7 @@ fn resident_slug_geometry_survives_eviction_with_submitted_and_recorded_draws() 
     let warm = prepare(std::slice::from_ref(&green));
     assert_eq!(warm.geometry_uploaded_bytes(), 0);
 
-    let record = |prepared: &mikui_vector2d_wgpu::PreparedSlug| {
+    let record = |prepared: &mikui_wgpu::PreparedSlug| {
         record_slug_draw(
             &renderer,
             &adapter,
@@ -542,7 +542,7 @@ fn overlapping_ui_and_slug_respect_command_order_both_ways() {
 fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
     use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
     use crate::types::{Color, Primitive, Scene, Size};
-    use mikui_vector2d_wgpu::{Bounds, FillRule, PathCommand, VectorPath};
+    use mikui_wgpu::{Bounds, FillRule, PathCommand, VectorPath};
 
     let square_path = || crate::types::PlacedVectorPath {
         path: Arc::new(VectorPath::new(

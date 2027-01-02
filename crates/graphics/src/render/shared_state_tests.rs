@@ -296,7 +296,7 @@ pub(super) fn scene(width: u32, height: u32) -> Scene {
 #[cfg(feature = "slug")]
 fn vectors(scene: &mut Scene) {
     use mikui_vector::{DashPattern, LineCap, LineJoin, Stroke};
-    use mikui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
+    use mikui_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 
     let path = |commands| {
         Arc::new(VectorPath::new(
@@ -373,7 +373,7 @@ struct Content {
     #[cfg(feature = "slug")]
     glyph_blobs: usize,
     #[cfg(feature = "slug")]
-    geometry: mikui_vector2d_wgpu::GeometryCacheStats,
+    geometry: mikui_wgpu::GeometryCacheStats,
 }
 
 fn content(window: &Window) -> Content {
