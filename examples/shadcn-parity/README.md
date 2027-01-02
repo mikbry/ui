@@ -227,6 +227,15 @@ supports, is compared in batches of rows. All three pages get the same batch
 example differs at rest when wrong pixels below the 24 px title space exceed
 0.2 % of the row, or when its height differs from the row file.
 
+**The same in every run.** All three pages have a fixed day, 1 January 2027, so
+that Calendar and Date Picker do not change from one day to the next, and the
+Carousel does not play by itself (`verify-carousel.mjs` checks that it does).
+In the two DOM panes, pictures are painted again once all are decoded and the
+page has its full height: the rounded corners of their boxes otherwise often
+differ by a few pixels between runs. This makes it rare, it does not end it: in
+3 of 144 runs the four corners of one picture still came out up to 4 levels
+apart, and why is not known ([still-page.mjs](still-page.mjs)).
+
 **States**, driven with real pointer and keyboard input, on controls sampled from
 the reference: hover on up to two of different kind, focus-visible on the first
 that can take focus, opening on the first popup or disclosure trigger. A state differs when the pane
