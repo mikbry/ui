@@ -45,16 +45,16 @@ gpu-tests = ["offscreen"]
 # mode (#140/#141/#142). Builds that pass `--no-default-features` retain the
 # original bitmap-only / triangulated-`Quad` behavior unchanged — that path is
 # the permanent debug-fallback and visual-regression oracle per ADR 0002, not
-# removed by this promotion. Enabling `slug` pulls in the `mikui-vector2d-wgpu`
+# removed by this promotion. Enabling `slug` pulls in the `mikui-wgpu`
 # adapter and turns on the ordered Slug render lane, on every target —
-# `mikui-vector2d-wgpu` has no platform-specific dependencies (it's `wgpu` +
+# `mikui-wgpu` has no platform-specific dependencies (it's `wgpu` +
 # `bytemuck`, the same pair `render::embedded::EmbeddedRenderer` already
 # requires for its own wasm32/browser WebGPU host), and `mikui-web`'s
 # `webgpu` feature (#277, #374) is the browser consumer of this feature. #67
 # also pulls in `mikui-vector` (the neutral encoder) so the renderer-side
 # `slug_text::place_slug_run` glue can turn an SFNT outline run into placed GPU
 # glyphs.
-slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector"]
+slug = ["dep:mikui-wgpu", "dep:mikui-vector"]
 # The standalone shell and winit event adapters are independent of text rendering.
 winit = ["dep:objc2-quartz-core", "dep:winit", "dep:pollster", "dep:wayland-client"]
 # Owned macOS AppKit host (#605): `WgpuApp`, `Mikui` and the retained entry
@@ -116,9 +116,9 @@ bytemuck = { workspace = true }
 # the `cfg(not(wasm32))` target table so the `slug` feature and its
 # `Primitive::SlugGlyph` variant resolve on every target; the dependency is
 # optional, so default (and all WASM) builds never compile it or its `wgpu`.
-[dependencies.mikui-vector2d-wgpu]
+[dependencies.mikui-wgpu]
 version = "0.10.0"
-path = "../vector2d-wgpu"
+path = "../wgpu"
 optional = true
 
 # Backend-neutral Slug encoder (#65), pulled in only by the `slug` feature.
@@ -138,7 +138,7 @@ mikui-native = { version = "0.10.0", path = "../native" }
 
 # Never built: it only keeps a new project, which has no lockfile, on a version
 # that `rust-version` can build. wgpu-hal takes any `ordered-float` below 6, and
-# 5.5 needs Rust 1.90. `mikui-vector2d-wgpu` has the same line. Remove both when
+# 5.5 needs Rust 1.90. `mikui-wgpu` has the same line. Remove both when
 # the minimum is 1.90 or later.
 [target.'cfg(any())'.dependencies]
 ordered-float = { version = ">=5.3, <5.5", default-features = false }

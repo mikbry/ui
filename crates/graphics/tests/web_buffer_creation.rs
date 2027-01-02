@@ -45,7 +45,7 @@ fn no_code_built_for_the_web_creates_a_mapped_buffer() {
     let graphics = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut found = Vec::new();
     check(&graphics.join("src"), &mut found);
-    check(&graphics.join("../vector2d-wgpu/src"), &mut found);
+    check(&graphics.join("../wgpu/src"), &mut found);
     check(&graphics.join("../web/src"), &mut found);
     assert!(found.is_empty(), "use `BufferInit` instead: {found:?}");
 }

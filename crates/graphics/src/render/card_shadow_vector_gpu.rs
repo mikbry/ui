@@ -61,7 +61,7 @@
 //! `Primitive::Shadow`, rendered by one analytic signed-distance GPU
 //! pipeline (`render::shadow`) with no layers left to disagree with each
 //! other. This file's own helpers were rewritten to drive that pipeline
-//! directly instead of `mikui_vector2d_wgpu::SlugAdapter`.
+//! directly instead of `mikui_wgpu::SlugAdapter`.
 //!
 //! #481 round 9 found a narrower bug in the round 8 shader itself (not a
 //! compositing-seam bug — a sign the layering-vs-analytic architecture
@@ -87,7 +87,7 @@ use crate::components;
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 use crate::theme::{ShadowStyle, WgpuTheme};
 use crate::types::{Color, CornerRadii, Point, Rect, Scene, Shadow, Size};
-use mikui_vector2d_wgpu::SlugAdapter;
+use mikui_wgpu::SlugAdapter;
 
 const W: u32 = 128;
 const H: u32 = 128;

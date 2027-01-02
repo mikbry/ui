@@ -302,7 +302,7 @@ jobs:
       # library target is what `wasm-pack`/`trunk` actually build for a
       # browser. The `mikui-graphics --no-default-features` leg pins the
       # bitmap-only consumer path on this target (`slug`'s own
-      # `mikui-vector2d-wgpu` adapter has no platform-specific dependencies
+      # `mikui-wgpu` adapter has no platform-specific dependencies
       # and builds for wasm32 too as of #374 — see `crates/graphics/Cargo.toml`'s
       # `slug` feature doc — so this is no longer the *only* wasm32 leg,
       # just the still-useful no-GPU-vector-pipeline one). `mikui-web
@@ -728,8 +728,8 @@ jobs:
           target: 'false'
           save: 'false'
       # The new acyclic adapter crate (default features).
-      - run: cargo clippy -p mikui-vector2d-wgpu --all-targets --locked -- -D warnings
-      - run: cargo test -p mikui-vector2d-wgpu --locked
+      - run: cargo clippy -p mikui-wgpu --all-targets --locked -- -D warnings
+      - run: cargo test -p mikui-wgpu --locked
       # The wgpu backend with the Slug lane on (now redundant with its own
       # default — kept explicit for resilience).
       - run: cargo clippy -p mikui-graphics --features slug --all-targets --locked -- -D warnings
@@ -789,7 +789,7 @@ jobs:
       # lane (or didn't). #323 was exactly this: `--no-default-features`
       # built successfully both before and after the fix, with `slug`
       # silently still resolved ON the whole time — only `cargo tree`'s
-      # resolved dependency graph (whether `mikui-vector2d-wgpu`, the Slug
+      # resolved dependency graph (whether `mikui-wgpu`, the Slug
       # GPU-resource crate `mikui-graphics` only pulls in when its `slug` feature
       # is active, is present) catches that. Pure manifest/lockfile
       # resolution, no compilation involved, immune to build-cache warmth —
@@ -798,35 +798,35 @@ jobs:
       - name: Assert atoms-on-wgpu --features slug resolves the Slug lane ON
         run: |
           set -euo pipefail
-          if ! cargo tree -p atoms-on-wgpu --features slug --locked | grep -q 'mikui-vector2d-wgpu'; then
-            echo "::error::atoms-on-wgpu --features slug no longer resolves mikui-graphics's slug feature — mikui-vector2d-wgpu missing from the graph"
+          if ! cargo tree -p atoms-on-wgpu --features slug --locked | grep -q 'mikui-wgpu'; then
+            echo "::error::atoms-on-wgpu --features slug no longer resolves mikui-graphics's slug feature — mikui-wgpu missing from the graph"
             exit 1
           fi
       - name: Assert atoms-on-wgpu default build resolves the Slug lane OFF (#323)
         run: |
           set -euo pipefail
-          if cargo tree -p atoms-on-wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
+          if cargo tree -p atoms-on-wgpu --locked | grep -q 'mikui-wgpu'; then
             echo "::error::slug leaked into atoms-on-wgpu's own default build via mikui-graphics's crate default (#323 regressed)"
             exit 1
           fi
       - name: Assert atoms-on-wgpu --no-default-features resolves the Slug lane OFF (#323)
         run: |
           set -euo pipefail
-          if cargo tree -p atoms-on-wgpu --no-default-features --locked | grep -q 'mikui-vector2d-wgpu'; then
+          if cargo tree -p atoms-on-wgpu --no-default-features --locked | grep -q 'mikui-wgpu'; then
             echo "::error::slug leaked into atoms-on-wgpu's --no-default-features build (bitmap opt-out path broken, #323 regressed)"
             exit 1
           fi
       - name: Assert host-embed-wgpu default build resolves the Slug lane ON
         run: |
           set -euo pipefail
-          if ! cargo tree -p host-embed-wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
-            echo "::error::host-embed-wgpu's default build no longer resolves mikui-graphics's slug feature — mikui-vector2d-wgpu missing from the graph (#259 regressed)"
+          if ! cargo tree -p host-embed-wgpu --locked | grep -q 'mikui-wgpu'; then
+            echo "::error::host-embed-wgpu's default build no longer resolves mikui-graphics's slug feature — mikui-wgpu missing from the graph (#259 regressed)"
             exit 1
           fi
       - name: Assert host-embed-wgpu --no-default-features resolves the Slug lane OFF (#323)
         run: |
           set -euo pipefail
-          if cargo tree -p host-embed-wgpu --no-default-features --locked | grep -q 'mikui-vector2d-wgpu'; then
+          if cargo tree -p host-embed-wgpu --no-default-features --locked | grep -q 'mikui-wgpu'; then
             echo "::error::slug leaked into host-embed-wgpu's --no-default-features build (bitmap opt-out path broken, #323 regressed)"
             exit 1
           fi
@@ -996,7 +996,7 @@ jobs:
       # compile — it does not prove the resolver actually picked the
       # Slug lane (or didn't), so each step below also asserts against
       # ground truth via `cargo tree`'s resolved dependency graph: whether
-      # `mikui-vector2d-wgpu` — the Slug GPU-resource crate, pulled in by
+      # `mikui-wgpu` — the Slug GPU-resource crate, pulled in by
       # `mikui-graphics` *only* when its `slug` feature is active — is present.
       # This is pure manifest/lockfile resolution with no compilation
       # involved, unlike an earlier version of this check that parsed a
@@ -1012,14 +1012,14 @@ jobs:
       - name: Assert native-showcase default resolves the Slug lane ON
         run: |
           set -euo pipefail
-          if ! cargo tree -p native-showcase --locked | grep -q 'mikui-vector2d-wgpu'; then
-            echo "::error::native-showcase's default build no longer resolves mikui-graphics's slug feature — mikui-vector2d-wgpu missing from the graph (#311 regressed)"
+          if ! cargo tree -p native-showcase --locked | grep -q 'mikui-wgpu'; then
+            echo "::error::native-showcase's default build no longer resolves mikui-graphics's slug feature — mikui-wgpu missing from the graph (#311 regressed)"
             exit 1
           fi
       - name: Assert native-showcase --no-default-features resolves the Slug lane OFF
         run: |
           set -euo pipefail
-          if cargo tree -p native-showcase --no-default-features --features wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
+          if cargo tree -p native-showcase --no-default-features --features wgpu --locked | grep -q 'mikui-wgpu'; then
             echo "::error::slug leaked into native-showcase's --no-default-features --features wgpu build (bitmap opt-out path broken)"
             exit 1
           fi
@@ -1082,7 +1082,7 @@ jobs:
       # `clippy` job lints this same leg, this job proves it builds); the
       # step below it builds `mikui-web --features webgpu`, which as of
       # #374 carries `mikui-graphics`'s own real default (`slug` ON — see that
-      # feature's Cargo.toml doc, `mikui-vector2d-wgpu` has no
+      # feature's Cargo.toml doc, `mikui-wgpu` has no
       # platform-specific dependencies) so this also proves the Slug GPU
       # pipeline + `#[wasm_bindgen]` canvas glue (`crates/web/src/canvas.rs`,
       # which registers a real SFNT face through it) links clean for a
@@ -1216,7 +1216,7 @@ jobs:
       - name: Block the hosts of the upstream reference
         run: examples/shadcn-parity/block-reference-hosts.sh
       - name: Run the tool tests
-        run: node --test examples/shadcn-parity/build-dependencies.test.mjs examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs examples/shadcn-parity/check-reference.test.mjs examples/shadcn-parity/checks.test.mjs examples/shadcn-parity/compare-parts.test.mjs examples/shadcn-parity/viewer-structure.test.mjs examples/shadcn-parity/viewer-surface.test.mjs examples/shadcn-parity/viewer-keyboard.test.mjs examples/shadcn-parity/page-reset.test.mjs
+        run: node --test examples/shadcn-parity/build-dependencies.test.mjs examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs examples/shadcn-parity/check-reference.test.mjs examples/shadcn-parity/checks.test.mjs examples/shadcn-parity/compare-parts.test.mjs examples/shadcn-parity/viewer-structure.test.mjs examples/shadcn-parity/viewer-surface.test.mjs examples/shadcn-parity/viewer-keyboard.test.mjs examples/shadcn-parity/still-page.test.mjs examples/shadcn-parity/page-reset.test.mjs
       # The stored copy of the upstream reference: texts, examples, catalogue,
       # vendored sources and styles, with their digests. Needs no network.
       # parity-reference.yml compares the same files with the pinned pages.

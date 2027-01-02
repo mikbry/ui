@@ -36,9 +36,16 @@ impl WgpuApp {
         let reconciled = self.reconcile_overlays();
         let (preview_changed, preview_deadline) = self.update_previews(now);
         let (card_changed, card_deadline) = self.update_hover_cards(now);
+        #[cfg(native_shell)]
+        let (look_changed, look_deadline) = self.update_finger_look(now);
+        #[cfg(not(native_shell))]
+        let (look_changed, look_deadline) = (false, None);
         (
-            reconciled || preview_changed || card_changed,
-            preview_deadline.into_iter().chain(card_deadline).min(),
+            reconciled || preview_changed || card_changed || look_changed,
+            [preview_deadline, card_deadline, look_deadline]
+                .into_iter()
+                .flatten()
+                .min(),
         )
     }
 

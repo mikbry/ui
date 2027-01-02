@@ -129,7 +129,7 @@ fn glyph_radii(glyph: &IconDocument, side: f32) -> (f32, f32) {
 #[cfg(feature = "slug")]
 fn arc(scene: &mut Scene, center: Point, unit: f32, color: Color) {
     use crate::types::PlacedVectorPath;
-    use mikui_vector2d_wgpu::{Bounds, FillRule, LineCap, PathCommand, Stroke, Vec2, VectorPath};
+    use mikui_wgpu::{Bounds, FillRule, LineCap, PathCommand, Stroke, Vec2, VectorPath};
     use std::sync::{Arc, LazyLock};
 
     static ARC: LazyLock<Arc<VectorPath>> = LazyLock::new(|| {
@@ -204,7 +204,7 @@ mod tests {
         arc(&mut scene, Point::new(0.0, 0.0), 1.0, ink);
         #[cfg(feature = "slug")]
         {
-            use mikui_vector2d_wgpu::PathCommand;
+            use mikui_wgpu::PathCommand;
             let [Primitive::VectorPath(placed)] = &scene.primitives[..] else {
                 panic!("one path");
             };
