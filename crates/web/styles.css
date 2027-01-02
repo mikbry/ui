@@ -177,9 +177,9 @@
   :where([data-slot="field-group"]) {
     gap: 1.75rem;
   }
-  :where([data-slot="field-legend"]) { margin: 0; padding: 0; font-weight: 500; }
+  /* A fieldset's legend is no flex item: the set's gap does not follow it. */
+  :where([data-slot="field-legend"]) { margin: 0 0 0.375rem; padding: 0; font-weight: 500; }
   :where([data-slot="field-legend"][data-variant="legend"]) { font-size: 1rem; }
-  :where([data-slot="field-legend"] + [data-slot="field-description"]) { margin-block: -0.5rem 0; }
   :where([data-slot="field-label"]) { font-size: 0.875rem; font-weight: 500; }
   :where([data-slot="field-label"][data-weight="normal"]) { font-weight: 400; }
   :where([data-slot="field-content"]) { flex: 1 1 auto; gap: 0.5rem; }
@@ -199,6 +199,21 @@
   /* Indent from the logical start so an RTL scope mirrors the list. */
   :where([data-slot="field-error"] ul) { list-style: disc; padding-inline-start: 1rem; }
   :where([data-slot="field"] p) { margin: 0; }
+  /* The distances around a description. They stand after the reset above, and
+     have no specificity, so of two that match the later one wins. A
+     description with a link is the row around its text and its link. */
+  :where(:is([data-slot="field"], [data-slot="field-content"], [data-slot="field-set"], [data-slot="field-group"])
+         > :is([data-slot="field-description"], :not([data-slot]):has(> [data-slot="field-description"])):last-child) {
+    margin-top: 0;
+  }
+  :where(:is([data-slot="field"], [data-slot="field-content"], [data-slot="field-set"], [data-slot="field-group"])
+         > :is([data-slot="field-description"], :not([data-slot]):has(> [data-slot="field-description"])):nth-last-child(2)) {
+    margin-top: -0.25rem;
+  }
+  :where([data-slot="field-legend"][data-variant="legend"]
+         + :is([data-slot="field-description"], :not([data-slot]):has(> [data-slot="field-description"]))) {
+    margin-block: -0.375rem 0;
+  }
   :where([data-slot="field-control"]:is(input[type="text"], input[type="password"], textarea, select)) {
     width: 100%; min-width: 0; box-sizing: border-box;
   }
