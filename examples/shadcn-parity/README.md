@@ -749,7 +749,7 @@ reference takes half the text colour: no public API sets it.
 ## Measured components (#1367)
 
 A measured component takes its style values from the pinned reference instead
-of from hand. Skeleton, Switch, Select, the choice card of a Switch or
+of from hand. Skeleton, Separator, Switch, Select, the choice card of a Switch or
 Checkbox and Slider are measured. Button is measured, and only the DOM is drawn
 from its generated rules. [Badge](#badge) is measured too, and both the DOM and
 the canvas are drawn from its values. A viewer example that uses one needs no stand-in entry, and
@@ -769,7 +769,8 @@ To add a component, after `./build.sh`:
    `drive` say what is measured and how it is reached; `on` gives the DOM
    selector of each axis value; `excluded` lists properties left out, each with
    its reason. A `page` other than the component's own examples shows every
-   combination (`viewer-reference/switch-specimens.tsx`).
+   combination (`viewer-reference/switch-specimens.tsx`). Without `verify`,
+   `byExample` leaves out our instances in the examples where the reference has none.
 2. `node measured/measure.mjs <system> <component>` writes the data.
    `node measured/generate.mjs` writes the DOM rules and the Rust values.
 3. Use the generated values in both renderers. Structure and behaviour are
@@ -1111,6 +1112,19 @@ The DOM draws the composed Card from the measured values. `node measured/verify.
 compares its parts' styles on every combination and their places on each sized Card.
 A Card with only children has the surface and no box of its own. As in the reference,
 a title alone beside an action keeps the 4 px gap of the missing description.
+
+### Separator
+
+All three renderers take its colour and 1 px thickness from the measured values.
+Layout gives the length: the one value by hand in the DOM is `width: 100%` of a
+horizontal line, and a vertical one has the reference's `align-self: stretch`.
+So it starts at the top of its row, also when `h-*` or `max-h-*` keeps it
+shorter, and has no height in a column without one of its own.
+`node measured/verify.mjs separator` compares its styles and painted fill, and
+`node verify-separator.mjs` its boxes, on `viewer-reference/separator-specimens.tsx`
+and `src/viewer_separator_specimens.rs`. The Field and the Button Group
+place their line in their own way, and the check says by how much: the reference
+wraps the Field's line in a 20 px box, and gives the group's line 1 px of margin.
 
 ## Capture fixture
 
