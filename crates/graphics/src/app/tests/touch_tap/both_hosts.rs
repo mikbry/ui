@@ -60,13 +60,29 @@ fn assert_untouched(app: &WgpuApp, name: &str) {
     assert_eq!(looks, (None, None), "{name}: pressed, hovered");
 }
 
+/// Lets the time of `app` pass only as the returned function says, and runs
+/// its idle turn then.
+fn held_clock(app: &mut WgpuApp) -> impl Fn(&mut WgpuApp) {
+    let start = Instant::now();
+    let passed = Rc::new(Cell::new(Duration::ZERO));
+    let read = Rc::clone(&passed);
+    app.clock = Clock(Some(Rc::new(move || start + read.get())));
+    move |app| {
+        passed.set(passed.get() + Duration::from_millis(100));
+        app.owner_tick();
+    }
+}
+
 #[test]
 fn a_tap_presses_once_and_leaves_no_hover() {
     each_control(|name, send, app, point, count| {
+        let pass = held_clock(app);
         for taps in 1..=2 {
             send(app, Started, 1, point);
             send(app, Ended, 1, point);
             assert_eq!(count.get(), taps, "{name}");
+            assert_eq!(app.hovered_node, None, "{name}");
+            pass(app);
             assert_untouched(app, name);
             assert!(!app.pointer.is_cursor_present(), "{name}");
         }
@@ -77,7 +93,12 @@ fn a_tap_presses_once_and_leaves_no_hover() {
 fn a_finger_that_pans_from_a_control_presses_nothing() {
     each_control(|name, send, app, point, count| {
         let area = app.scroll_area_ids()[0];
+        let pass = held_clock(app);
         send(app, Started, 1, point);
+        pass(app);
+        // A checkbox has no pressed look.
+        let has_look = !name.starts_with("checkbox");
+        assert_eq!(app.armed_node.is_some(), has_look, "{name}: pressed");
         send(app, Moved, 1, moved(point, 0.0, -40.0));
         assert!(app.interaction.scroll_offsets[&area] > 0.0, "{name}");
         assert_untouched(app, name);

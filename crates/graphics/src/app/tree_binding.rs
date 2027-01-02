@@ -30,6 +30,10 @@ impl WgpuApp {
         self.pointer.cancel();
         #[cfg(native_shell)]
         self.refuse_tap();
+        #[cfg(native_shell)]
+        {
+            self.brief_look = None;
+        }
         self.armed_node = None;
         #[cfg(not(target_arch = "wasm32"))]
         {

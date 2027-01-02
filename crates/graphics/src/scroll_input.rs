@@ -551,6 +551,18 @@ impl ScrollAreas<'_> {
         })
     }
 
+    /// Whether an area that a finger at `point` could pan has more to scroll
+    /// to, on either axis and in either direction.
+    pub fn can_pan(&self, point: Point, allowed: impl Fn(NodeId) -> bool) -> bool {
+        // An area at one edge still takes the move the other way.
+        [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
+            .into_iter()
+            .any(|(x, y)| {
+                let to = Point::new(point.x + x, point.y + y);
+                self.takers(point, to, &allowed) != (None, None)
+            })
+    }
+
     /// Whether the browser must leave this move of the finger to the areas.
     /// Asked before the browser starts its own pan, which it never gives back,
     /// so the first move answers for the whole gesture.
@@ -858,6 +870,31 @@ mod tests {
             walked.model().pan_at(at(90.0, 90.0), |_| true, |_| true),
             None
         );
+    }
+
+    #[test]
+    fn a_finger_can_pan_only_where_an_area_has_more_to_scroll_to() {
+        let point = Point::new(90.0, 90.0);
+        let can = |walked: &Walked| walked.model().can_pan(point, |_| true);
+        let fits = Walked::new(Direction::Ltr, (192.0, 288.0), (190.0, 286.0));
+        assert!(!can(&fits));
+        for direction in [Direction::Ltr, Direction::Rtl] {
+            // Only down, then only sideways; at the start and at the end.
+            for (content, offset) in [((190.0, 600.0), 314.0), ((500.0, 286.0), 310.0)] {
+                let mut walked = Walked::new(direction, (192.0, 288.0), content);
+                let id = walked.areas[0].0;
+                assert!(can(&walked), "{content:?}");
+                walked.offsets_x.insert(id, offset);
+                walked.offsets_y.insert(id, offset);
+                assert!(can(&walked), "{content:?}: at the end");
+                assert!(!walked.model().can_pan(point, |_| false));
+                walked.core.tree_mut().set_presentation(id, Frameless);
+                // A built-in panel pans down for no finger that starts on it.
+                if content.0 > 192.0 {
+                    assert!(!can(&walked), "a built-in panel takes no `x`");
+                }
+            }
+        }
     }
 
     #[test]

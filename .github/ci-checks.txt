@@ -157,8 +157,8 @@ run gpu-offscreen: cargo test -p mikui-graphics --no-default-features --features
 run gpu-offscreen: cargo test -p mikui-graphics --features "gpu-tests,slug" --locked -- --nocapture
 run gpu-offscreen: cargo run -p host-embed-wgpu --example resolve-compat --locked
 run gpu-offscreen: cargo run -p host-embed-wgpu --example resolve-compat --no-default-features --locked
-run feature-slug: cargo clippy -p mikui-vector2d-wgpu --all-targets --locked -- -D warnings
-run feature-slug: cargo test -p mikui-vector2d-wgpu --locked
+run feature-slug: cargo clippy -p mikui-wgpu --all-targets --locked -- -D warnings
+run feature-slug: cargo test -p mikui-wgpu --locked
 run feature-slug: cargo clippy -p mikui-graphics --features slug --all-targets --locked -- -D warnings
 run feature-slug: cargo test -p mikui-graphics --features slug --locked
 run feature-slug: cargo clippy -p atoms-on-wgpu --features slug --all-targets --locked -- -D warnings
@@ -178,27 +178,27 @@ run feature-slug: cargo test -p vector-showcase --no-default-features --locked
 run feature-slug: cargo clippy -p host-embed-wgpu --no-default-features --all-targets --locked -- -D warnings
 run feature-slug: cargo build -p host-embed-wgpu --no-default-features --locked
 run feature-slug: set -euo pipefail
-run feature-slug: if ! cargo tree -p atoms-on-wgpu --features slug --locked | grep -q 'mikui-vector2d-wgpu'; then
-run feature-slug: echo "::error::atoms-on-wgpu --features slug no longer resolves mikui-graphics's slug feature — mikui-vector2d-wgpu missing from the graph"
+run feature-slug: if ! cargo tree -p atoms-on-wgpu --features slug --locked | grep -q 'mikui-wgpu'; then
+run feature-slug: echo "::error::atoms-on-wgpu --features slug no longer resolves mikui-graphics's slug feature — mikui-wgpu missing from the graph"
 run feature-slug: exit 1
 run feature-slug: fi
 run feature-slug: set -euo pipefail
-run feature-slug: if cargo tree -p atoms-on-wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
+run feature-slug: if cargo tree -p atoms-on-wgpu --locked | grep -q 'mikui-wgpu'; then
 run feature-slug: echo "::error::slug leaked into atoms-on-wgpu's own default build via mikui-graphics's crate default (#323 regressed)"
 run feature-slug: exit 1
 run feature-slug: fi
 run feature-slug: set -euo pipefail
-run feature-slug: if cargo tree -p atoms-on-wgpu --no-default-features --locked | grep -q 'mikui-vector2d-wgpu'; then
+run feature-slug: if cargo tree -p atoms-on-wgpu --no-default-features --locked | grep -q 'mikui-wgpu'; then
 run feature-slug: echo "::error::slug leaked into atoms-on-wgpu's --no-default-features build (bitmap opt-out path broken, #323 regressed)"
 run feature-slug: exit 1
 run feature-slug: fi
 run feature-slug: set -euo pipefail
-run feature-slug: if ! cargo tree -p host-embed-wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
-run feature-slug: echo "::error::host-embed-wgpu's default build no longer resolves mikui-graphics's slug feature — mikui-vector2d-wgpu missing from the graph (#259 regressed)"
+run feature-slug: if ! cargo tree -p host-embed-wgpu --locked | grep -q 'mikui-wgpu'; then
+run feature-slug: echo "::error::host-embed-wgpu's default build no longer resolves mikui-graphics's slug feature — mikui-wgpu missing from the graph (#259 regressed)"
 run feature-slug: exit 1
 run feature-slug: fi
 run feature-slug: set -euo pipefail
-run feature-slug: if cargo tree -p host-embed-wgpu --no-default-features --locked | grep -q 'mikui-vector2d-wgpu'; then
+run feature-slug: if cargo tree -p host-embed-wgpu --no-default-features --locked | grep -q 'mikui-wgpu'; then
 run feature-slug: echo "::error::slug leaked into host-embed-wgpu's --no-default-features build (bitmap opt-out path broken, #323 regressed)"
 run feature-slug: exit 1
 run feature-slug: fi
@@ -237,12 +237,12 @@ run mikui-examples: cargo build -p native-showcase --locked
 run mikui-examples: cargo build -p native-showcase --no-default-features --features wgpu --locked
 run mikui-examples: cargo test -p native-showcase --locked
 run mikui-examples: set -euo pipefail
-run mikui-examples: if ! cargo tree -p native-showcase --locked | grep -q 'mikui-vector2d-wgpu'; then
-run mikui-examples: echo "::error::native-showcase's default build no longer resolves mikui-graphics's slug feature — mikui-vector2d-wgpu missing from the graph (#311 regressed)"
+run mikui-examples: if ! cargo tree -p native-showcase --locked | grep -q 'mikui-wgpu'; then
+run mikui-examples: echo "::error::native-showcase's default build no longer resolves mikui-graphics's slug feature — mikui-wgpu missing from the graph (#311 regressed)"
 run mikui-examples: exit 1
 run mikui-examples: fi
 run mikui-examples: set -euo pipefail
-run mikui-examples: if cargo tree -p native-showcase --no-default-features --features wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
+run mikui-examples: if cargo tree -p native-showcase --no-default-features --features wgpu --locked | grep -q 'mikui-wgpu'; then
 run mikui-examples: echo "::error::slug leaked into native-showcase's --no-default-features --features wgpu build (bitmap opt-out path broken)"
 run mikui-examples: exit 1
 run mikui-examples: fi
@@ -270,7 +270,7 @@ run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- render::scroll_area::browser_tests
 run wasm32-browser-tests: wasm-pack test --headless --chrome crates/web --locked --lib -- long_press::tests
 run shadcn-parity-tools: examples/shadcn-parity/block-reference-hosts.sh
-run shadcn-parity-tools: node --test examples/shadcn-parity/build-dependencies.test.mjs examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs examples/shadcn-parity/check-reference.test.mjs examples/shadcn-parity/checks.test.mjs examples/shadcn-parity/compare-parts.test.mjs examples/shadcn-parity/viewer-structure.test.mjs examples/shadcn-parity/viewer-surface.test.mjs examples/shadcn-parity/viewer-keyboard.test.mjs
+run shadcn-parity-tools: node --test examples/shadcn-parity/build-dependencies.test.mjs examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs examples/shadcn-parity/check-reference.test.mjs examples/shadcn-parity/checks.test.mjs examples/shadcn-parity/compare-parts.test.mjs examples/shadcn-parity/viewer-structure.test.mjs examples/shadcn-parity/viewer-surface.test.mjs examples/shadcn-parity/viewer-keyboard.test.mjs examples/shadcn-parity/still-page.test.mjs
 run shadcn-parity-tools: node examples/shadcn-parity/check-reference.mjs
 run shadcn-parity-build: examples/shadcn-parity/block-reference-hosts.sh
 run shadcn-parity-build: examples/shadcn-parity/build.sh
@@ -482,8 +482,8 @@ leg mikui-color [Linux]: cargo test -p mikui-color --all-features --locked
 leg mikui-color [macOS]: cargo test -p mikui-color --all-features --locked
 leg mikui-vector [Linux]: cargo test -p mikui-vector --all-features --locked
 leg mikui-vector [macOS]: cargo test -p mikui-vector --all-features --locked
-leg mikui-vector2d-wgpu [Linux]: cargo test -p mikui-vector2d-wgpu --all-features --locked
-leg mikui-vector2d-wgpu [macOS]: cargo test -p mikui-vector2d-wgpu --all-features --locked
+leg mikui-wgpu [Linux]: cargo test -p mikui-wgpu --all-features --locked
+leg mikui-wgpu [macOS]: cargo test -p mikui-wgpu --all-features --locked
 leg mikui-graphics-compile [Linux]: cargo test -p mikui-graphics --all-features --no-run --locked
 leg mikui-graphics-compile [macOS]: cargo test -p mikui-graphics --all-features --no-run --locked
 leg mikui-graphics-default [Linux]: cargo test -p mikui-graphics --locked
