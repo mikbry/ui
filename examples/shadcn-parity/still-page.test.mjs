@@ -61,6 +61,7 @@ test('the delay is the one of the examples', () => {
 test('each picture is hidden for a frame and then has its own style again', async () => {
   const image = style => ({
     attributes: style === null ? {} : { style },
+    decode: async () => {},
     get style() {
       const { attributes } = this;
       return { get cssText() { return attributes.style ?? ''; }, set cssText(text) { attributes.style = text; } };
@@ -71,10 +72,10 @@ test('each picture is hidden for a frame and then has its own style again', asyn
   });
   const images = [image(null), image('color: red')], seen = [];
   const requestAnimationFrame = run => { seen.push(images.map(i => i.getAttribute('style'))); setTimeout(run, 0); };
-  await vm.runInNewContext(REPAINT_IMAGES, { document: { images }, requestAnimationFrame });
+  await vm.runInNewContext(REPAINT_IMAGES, { document: { images }, requestAnimationFrame, setTimeout });
   assert.ok(seen[0].every(style => style.includes('visibility:hidden!important')), 'hidden while a frame is drawn');
   assert.match(seen[0][1], /^color: red;/);
   assert.deepEqual(seen.at(-1), [null, 'color: red'], 'drawn again with its own style');
 
-  await vm.runInNewContext(REPAINT_IMAGES, { document: { images: [] }, requestAnimationFrame: () => assert.fail('a page without pictures waits for nothing') });
+  await vm.runInNewContext(REPAINT_IMAGES, { document: { images: [] }, setTimeout, requestAnimationFrame: () => assert.fail('a page without pictures waits for nothing') });
 });

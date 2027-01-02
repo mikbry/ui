@@ -62,7 +62,6 @@ const LOADED = `(async () => {
   for (let i = 0; i < 40 && window.__timers?.size; i++) await limit(50);
   await Promise.race([document.fonts.ready, limit(5000)]);
   await Promise.race([Promise.all([...document.images].map(i => i.decode().catch(() => {}))), limit(5000)]);
-  await ${REPAINT_IMAGES};
   // Base UI does not measure its bars again when an image widens what they scroll: their length would depend
   // on the order in which images load. Only the reference is told to, a stale bar of ours is a fault to report.
   if (/\\/viewer-reference\\/|\\/shadcn\\.html$/.test(location.pathname)) {
@@ -353,6 +352,11 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
     await resize();
     await settle();
     rows = await readRows();
+  }
+  // After the page has its full height, which paints it again.
+  if (!canvas) {
+    await page.evaluate(REPAINT_IMAGES);
+    await settle();
   }
   if (canvas) {
     const [w, h, cssW, cssH] = await page.evaluate(`(c => { const r = c.getBoundingClientRect(); return [c.width, c.height, r.width, r.height]; })(document.querySelector('canvas'))`);

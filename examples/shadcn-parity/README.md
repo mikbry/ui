@@ -230,9 +230,9 @@ example differs at rest when wrong pixels below the 24 px title space exceed
 **The same in every run.** All three pages have a fixed day, 1 January 2027, so
 that Calendar and Date Picker do not change from one day to the next, and the
 Carousel does not play by itself (`verify-carousel.mjs` checks that it does).
-Pictures are painted again once all are decoded: the rounded corners of their
-boxes otherwise differ by a few pixels between runs
-([still-page.mjs](still-page.mjs)).
+In the two DOM panes, pictures are painted again once all are decoded and the
+page has its full height: the rounded corners of their boxes otherwise differ by
+a few pixels between runs ([still-page.mjs](still-page.mjs)).
 
 **States**, driven with real pointer and keyboard input, on controls sampled from
 the reference: hover on up to two of different kind, focus-visible on the first
