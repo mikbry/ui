@@ -204,10 +204,21 @@ impl crate::window_renderer::WindowRenderers for crate::render::ApplicationRende
     #[cfg(winit_shell)]
     fn renderer_of(
         &self,
-        window: std::sync::Arc<winit::window::Window>,
+        window: &dyn mikui_core::platform::HostWindow,
         transparent: bool,
     ) -> Result<Box<dyn crate::window_renderer::OwnedWindowRenderer>, mikui_core::error::MikuiError>
     {
+        // Until the renderer leaves this crate (phase 4) it draws in a
+        // window of winit and no other.
+        let Some(window) = window
+            .as_any()
+            .downcast_ref::<mikui_native::winit_window::WinitWindow>()
+        else {
+            return Err(mikui_core::error::MikuiError::initialization(
+                "this renderer draws in a window of winit",
+            ));
+        };
+        let window = std::sync::Arc::clone(window.window());
         // pollster: deliberate sync init. Adapter and device are resolved
         // once as a window is made, not for each frame, so blocking here is
         // cheaper than an async runtime through the event loop (ADR 0004).

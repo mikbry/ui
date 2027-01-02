@@ -75,7 +75,7 @@ pub(crate) trait WindowRenderers: Any + fmt::Debug {
     #[cfg(winit_shell)]
     fn renderer_of(
         &self,
-        window: std::sync::Arc<winit::window::Window>,
+        window: &dyn mikui_core::platform::HostWindow,
         transparent: bool,
     ) -> Result<Box<dyn OwnedWindowRenderer>, MikuiError>;
 }
