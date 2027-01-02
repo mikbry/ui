@@ -13,6 +13,7 @@ use mikui_text::{LayoutSpec, TextSystem};
 
 use super::super::layout_store_tests::{draw, edit, redraw, Fonts};
 use super::*;
+use crate::transitions::tests::preference;
 use crate::types::{Color, FontWeight, Primitive, Rect, Text};
 
 /// The padding of a cell.
@@ -620,6 +621,7 @@ fn point_at(app: &mut WgpuApp, row: Option<Rect>) {
 
 #[test]
 fn the_row_under_the_pointer_alone_has_a_ground_until_it_leaves() {
+    let _lock = preference();
     let fonts = Fonts::new();
     let mut app = shown(&fonts, table(ROWS));
     let now = Rc::new(Cell::new(Instant::now()));
@@ -748,6 +750,7 @@ fn runs_of_a_view() -> [(u32, u32); 2] {
 // are not computed again.
 #[test]
 fn the_pointer_going_down_300_rows_runs_no_view_and_lays_out_no_text() {
+    let _lock = preference();
     let [before, after] = runs_of_a_view();
     assert!(
         before.0 >= 1 && before.1 >= MANY as u32,

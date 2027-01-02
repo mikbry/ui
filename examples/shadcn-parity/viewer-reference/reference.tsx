@@ -112,6 +112,7 @@ import { sheetExamples } from "./sheet-examples"
 import sheetRows from "../viewer-sheet-rows.json"
 import { separatorExamples } from "./separator-examples"
 import separatorRows from "../viewer-separator-rows.json"
+import { SeparatorSpecimens } from "./separator-specimens"
 import { tableExamples } from "./table-examples"
 import tableRows from "../viewer-table-rows.json"
 import { selectExamples } from "./select-examples"
@@ -379,6 +380,7 @@ const previews: ReadonlyMap<string, ReactNode> = new Map([
   ["select-placed", <SelectPlaced />],
   ["slider-specimens", <SliderSpecimens />],
   ["slider-placed", <SliderPlaced />],
+  ["separator-specimens", <SeparatorSpecimens />],
   ["table-specimens", <TableSpecimens />],
   ["table-placed", <TablePlaced />],
   ["tabs-specimens", <TabsSpecimens />],

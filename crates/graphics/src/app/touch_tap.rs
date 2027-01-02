@@ -78,6 +78,15 @@ impl WgpuApp {
         }
     }
 
+    /// Another finger went down: the first one presses nothing, and the control
+    /// under it looks pressed no more.
+    pub(super) fn end_tap_of_first(&mut self) {
+        if self.touch_tap.is_some() {
+            self.refuse_tap();
+            self.show_finger_on(None);
+        }
+    }
+
     /// Whether the press that is handled now is of a finger, not of a mouse.
     pub(super) fn finger_presses(&self) -> bool {
         self.touch_tap.is_some_and(|tap| tap.presses)
@@ -90,8 +99,7 @@ impl WgpuApp {
         if touch.phase == TouchPhase::Started {
             // Also when the first finger is gone and another is still down.
             if self.fingers_down.iter().any(|down| *down != finger) {
-                self.refuse_tap();
-                self.show_finger_on(None);
+                self.end_tap_of_first();
                 return;
             }
             let tap = FingerTap {

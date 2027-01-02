@@ -1,6 +1,7 @@
 {
   "page": "select-specimens",
   "verify": {"renderers": ["dom", "webgpu"], "panel": true, "canvas": {
+    "rule": "separator",
     "lists": "debug_select_lists",
     "paint": "debug_select_paint",
     "parts": {

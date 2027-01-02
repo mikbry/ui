@@ -745,6 +745,9 @@ pub mod builtins {
     use crate::walker::HitTestEntry;
     use crate::widgets::emit_focus_ring;
     use mikui_runtime::ButtonVariant;
+    use mikui_style::measured::shadcn_nova::separator::{
+        HORIZONTAL_FILL, HORIZONTAL_HEIGHT, VERTICAL_FILL, VERTICAL_WIDTH,
+    };
 
     /// Built-in `Badge` renderer. Props:
     ///
@@ -1906,9 +1909,9 @@ pub mod builtins {
     ///   walker's current `(content_x, cursor_y)`
     /// - `width`, `height` (number, optional) — the node's own size. The
     ///   layout gives the box: without a size of its own, a horizontal line is
-    ///   as wide as its parent and a vertical one as high as its row or
-    ///   definite column. Only a call without a resolved size falls back to a
-    ///   100px line.
+    ///   as wide as its parent and a vertical one as high as its row, with none
+    ///   in a column. Only a call without a resolved size falls back to a 100px
+    ///   line.
     pub struct SeparatorRenderer;
 
     impl WgpuRenderable for SeparatorRenderer {
@@ -1927,8 +1930,11 @@ pub mod builtins {
                 .and_then(|v| v.as_str())
                 .map(|s| s == "vertical")
                 .unwrap_or(false);
-            let (default_width, default_height) =
-                if vertical { (1.0, 100.0) } else { (100.0, 1.0) };
+            let (paint, default_width, default_height) = if vertical {
+                (VERTICAL_FILL, VERTICAL_WIDTH, 100.0)
+            } else {
+                (HORIZONTAL_FILL, 100.0, HORIZONTAL_HEIGHT)
+            };
             let width = ctx
                 .resolved_size
                 .map(|s| s.width)
@@ -1961,18 +1967,24 @@ pub mod builtins {
                 .unwrap_or(ctx.cursor_y);
             let rect = Rect::new(Point::new(x, y), Size::new(width, height));
 
-            ctx.scene.quad(crate::types::Quad {
-                rect,
-                // #1240: the translucent `--border`, solved for this target.
-                fill: crate::theme::stroke_for_blend_space(
-                    ctx.theme.tokens.border,
-                    crate::types::Color::TRANSPARENT,
-                    ctx.current_background,
-                    ctx.blend_space,
-                ),
-                corner_radii: CornerRadii::all(0.0),
-                stroke: None,
-            });
+            // A line without a length, as in a column, draws nothing.
+            if width > 0.0 && height > 0.0 {
+                // A browser paints a box on whole device pixels.
+                let ratio = ctx.registry.device_pixel_ratio;
+                let rect = crate::tessellation::snap_box(rect, ratio, ratio).unwrap_or(rect);
+                ctx.scene.quad(crate::types::Quad {
+                    rect,
+                    // #1240: the translucent `--border`, solved for this target.
+                    fill: crate::theme::stroke_for_blend_space(
+                        crate::walker::preformatted::color(paint, ctx.theme),
+                        crate::types::Color::TRANSPARENT,
+                        ctx.current_background,
+                        ctx.blend_space,
+                    ),
+                    corner_radii: CornerRadii::all(0.0),
+                    stroke: None,
+                });
+            }
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }

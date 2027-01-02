@@ -1,0 +1,43 @@
+{
+  "page": "separator-specimens",
+  "panels": true,
+  "byExample": true,
+  "specimen": "[data-example={orientation}]",
+  "axes": {
+    "orientation": ["horizontal", "vertical"]
+  },
+  "states": ["rest"],
+  "parts": {
+    "separator/horizontal": {
+      "selector": "{specimen} [data-slot=separator]",
+      "web": ".separator-horizontal",
+      "every": "[data-slot=separator][data-orientation=horizontal]",
+      "node": "separator",
+      "when": { "orientation": "horizontal" },
+      "target": { "tag": "div" },
+      "instance": {
+        "width": "the line is as wide as its parent, which a hand-written rule says",
+        "inline-size": "the line is as wide as its parent, which a hand-written rule says"
+      }
+    },
+    "separator/vertical": {
+      "selector": "{specimen} [data-slot=separator]",
+      "web": ".separator-vertical",
+      "every": "[data-example]:not([data-example=in-column]) [data-slot=separator][data-orientation=vertical]",
+      "node": "separator",
+      "when": { "orientation": "vertical" },
+      "target": { "tag": "div" },
+      "instance": {
+        "height": "the line is as high as its row, which align-self: stretch gives it",
+        "block-size": "the line is as high as its row, which align-self: stretch gives it"
+      }
+    }
+  },
+  "webOnly": {
+    "align-self": "stretches the line over its row; each renderer lays that out itself",
+    "flex-shrink": "keeps the thickness in a flex box; each renderer lays that out itself"
+  },
+  "excluded": {
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back"
+  }
+}
