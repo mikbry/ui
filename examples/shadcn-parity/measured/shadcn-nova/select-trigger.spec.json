@@ -3,6 +3,7 @@
   "verify": {
     "renderers": ["dom", "webgpu"],
     "panel": true,
+    "canvas": { "width": 320 },
     "unhovered": {"disabled": "true"},
     "node": "{size}-{value}-{disabled}-{invalid}-{field}",
     "shapes": {"select-trigger/root": 0, "select-trigger/value": "content", "select-trigger/icon": "content"},

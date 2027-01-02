@@ -110,9 +110,14 @@ async function screenshot(cdp, box, spots) {
   })()`, { awaitPromise: true });
 }
 
-// The canvas is as high as the window: it has to hold every specimen.
-async function size(cdp, height = 2000) {
-  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: 1, mobile: false });
+// Whether the pixels to read are all on the canvas. Beyond its edge nothing is
+// drawn and no pointer arrives.
+export const onCanvas = ({ x, y, width, height }, canvas) =>
+  x >= canvas.x && y >= canvas.y && x + width <= canvas.x + canvas.width && y + height <= canvas.y + canvas.height;
+
+// The canvas is as large as the window: it has to hold every specimen.
+async function size(cdp, height = 2000, width = 1280) {
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   await cdp.send('Emulation.setEmulatedMedia', { features: [
     { name: 'prefers-reduced-motion', value: 'no-preference' },
     { name: 'prefers-color-scheme', value: 'light' },
@@ -484,7 +489,10 @@ function compareContent(differ, spec, want, node, texts, mirrored, axis, under) 
 // compared, what content an instance has, and how high the window is.
 async function readCanvas(url, mode, spec, instances, page, state, reference, tally, differ, colors, pointers, passes, hooks) {
   await withPage(url, async cdp => {
-    await size(cdp, hooks.height ?? Math.max(2000, Math.ceil(reference.height) + 200));
+    // Every frame draws the whole canvas, and a software adapter needs most of
+    // the time for that. A spec whose specimens need less says so in "canvas".
+    const { width, height } = spec.verify.canvas ?? {};
+    await size(cdp, height ?? hooks.height ?? Math.max(2000, Math.ceil(reference.height) + 200), width);
     await cdp.send('Page.enable');
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
       source: `if (navigator.gpu) { ${CANVAS_BACKDROP}; (${trackMessagePaint})(); }`,
@@ -523,6 +531,10 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
       focus: state.startsWith('focus'),
       pressed: state === 'pressed',
     }));
+    const canvas = await evaluate(cdp, `(() => {
+      const { x, y, width, height } = document.querySelector('canvas').getBoundingClientRect();
+      return { x: x + scrollX, y: y + scrollY, width, height };
+    })()`);
     const through = await driveCanvas(cdp, states, instances, report, (instance, what) =>
       differ(instance.ids[0], `${instance.key(page.states[0])} ${mode.name}`, 'instance', 'driven', what), pointers);
     await through(async (state, pass, instance, node, origin) => {
@@ -567,6 +579,9 @@ async function readCanvas(url, mode, spec, instances, page, state, reference, ta
       const [x, y, width, height] = first;
       const box = { x: origin.x + x, y: origin.y + y, width, height };
       const clip = around(box);
+      if (!onCanvas(clip, canvas)) {
+        return at(root, 'place', `on the canvas of ${canvas.width} x ${canvas.height}`, Object.values(clip).join(' '));
+      }
       const found = await evaluate(cdp, `(async () => {
         await window.messagePaintDone();
         const image = await window.readMessagePaint(${clip.x} - scrollX, ${clip.y} - scrollY, ${clip.width}, ${clip.height});
