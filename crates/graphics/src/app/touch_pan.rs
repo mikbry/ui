@@ -21,7 +21,7 @@ impl WgpuApp {
         self.bind_interaction();
         self.note_finger(touch);
         if self.route_toast_touch(touch) || self.route_resizable_touch(touch) {
-            self.forget_ended_finger(touch);
+            self.finger_taken(touch);
         } else {
             self.route_finger(touch);
         }
@@ -47,9 +47,15 @@ impl WgpuApp {
         self.drop_tap();
     }
 
+    /// A Toast or a divider took the touch, and the content does not see it. One
+    /// that goes down there ends the tap of the finger before it.
+    ///
     /// A divider that is dragged takes every touch, also the end of a finger
     /// that went down on the content. That finger is gone, and pressed nothing.
-    pub(super) fn forget_ended_finger(&mut self, touch: &Touch) {
+    pub(super) fn finger_taken(&mut self, touch: &Touch) {
+        if touch.phase == TouchPhase::Started {
+            self.end_tap_of_first();
+        }
         if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
             let finger = (touch.device_id, touch.id);
             self.touch_pan = self.touch_pan.filter(|&(held, _)| held != finger);
