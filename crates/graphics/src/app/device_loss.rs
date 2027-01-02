@@ -118,7 +118,7 @@ impl WgpuApp {
         let Some(state) = self.state.as_mut() else {
             return;
         };
-        let renderer: &mut dyn WindowRenderer = &mut state.renderer;
+        let renderer: &mut dyn WindowRenderer = &mut *state.renderer;
         renderer.release_lost_device();
         let wake = renderer.redraw_at().filter(|_| visible);
         self.device_loss.note(!renderer.has_device(), wake);

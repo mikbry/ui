@@ -3,6 +3,8 @@
 //! No GPU type is named here: the app paces and draws a window through this
 //! trait, whichever backend draws it.
 
+use std::any::Any;
+use std::fmt;
 use std::time::Instant;
 
 use mikui_core::error::MikuiError;
@@ -53,3 +55,9 @@ pub trait WindowRenderer {
     /// Why no device can be had any more, once.
     fn take_device_failure(&mut self) -> Option<String>;
 }
+
+/// A window renderer an app can keep: one that can also be asked for the type
+/// it was made as, by whoever made it.
+pub trait OwnedWindowRenderer: WindowRenderer + Any + fmt::Debug {}
+
+impl<R: WindowRenderer + Any + fmt::Debug> OwnedWindowRenderer for R {}

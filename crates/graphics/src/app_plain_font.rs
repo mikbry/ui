@@ -115,9 +115,7 @@ impl WgpuApp {
         self.set_slug_font_id_bold(bold);
         self.set_slug_font_id_medium(medium);
         if let Some(state) = self.state.as_mut() {
-            state.renderer.set_slug_font(regular);
-            state.renderer.set_slug_font_bold(bold);
-            state.renderer.set_slug_font_medium(medium);
+            state.renderer.set_vector_fonts(regular, bold, medium);
         }
         if let Some(core) = &self.core {
             core.borrow_mut().tree_mut().mark_dirty();

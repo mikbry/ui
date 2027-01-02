@@ -147,6 +147,7 @@ breaking changes can land on minor bumps).
 - **A redraw does not draw what a clip hides (#1424).** Native windows make no GPU buffer for text or shapes outside their clip, do not expand again a text that was hidden where it stands, share one buffer for small runs of glyphs, and make one clip mask for equal rounded clips. The picture is the same, pixel for pixel.
 
 ### Added
+- **`mikui_graphics::window_renderer::OwnedWindowRenderer` (#1166).** A window renderer that an app can keep as a trait object and that whoever made it can ask for its type again. The retained app keeps the renderer of its winit window this way; `WgpuApp::renderer`, `register_texture` and `unregister_texture` answer as before.
 - **A trait for the renderer of a window, `mikui_graphics::window_renderer::WindowRenderer` (#1166).** What the retained app asks of the renderer that draws its window: size, clear colour, fonts, one frame, and the state of its graphics device. It names no GPU type; `SurfaceRenderer` implements it.
 - **The AppKit platform is in `mikui-native` (#1166).** `mikui_native::appkit_platform::AppKitPlatform`, with `AppKitHostOptions`. `mikui_graphics::appkit_platform` is the same module and `mikui_graphics::appkit_host::AppKitHostOptions` the same type.
 - **The winit platform is in `mikui-native` (#1166).** `mikui_native::winit_platform::WinitPlatform`, behind the new feature `winit` of `mikui-native`, which now uses `mikui-core`. `mikui_graphics::winit_platform` is the same module, and the `winit` feature of `mikui-graphics` turns it on.

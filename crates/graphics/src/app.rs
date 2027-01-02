@@ -74,6 +74,8 @@ use crate::walker::{
     walk_app_tree_windowed_with_snapshot, HitTestEntry, NodeLayout, PreeditPaint, WalkCache,
     WalkOptions, WalkPaint, WalkSnapshot,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::window_renderer::OwnedWindowRenderer;
 #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
 use crate::{
     bidi_text::GuardedBidiText,
@@ -1153,7 +1155,22 @@ struct WgpuAppState {
     /// recognizes for an unused local binding, applied here to a field.
     _vibrancy_handle: Option<mikui_native::VibrancyHandle>,
     window: Arc<Window>,
-    renderer: Renderer,
+    /// As a trait object: only who made it names its type.
+    renderer: Box<dyn OwnedWindowRenderer>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl WgpuAppState {
+    /// The renderer as the type this crate makes it.
+    fn typed_renderer(&self) -> Option<&Renderer> {
+        let renderer: &dyn std::any::Any = &*self.renderer;
+        renderer.downcast_ref()
+    }
+
+    fn typed_renderer_mut(&mut self) -> Option<&mut Renderer> {
+        let renderer: &mut dyn std::any::Any = &mut *self.renderer;
+        renderer.downcast_mut()
+    }
 }
 
 /// The text system a default [`WgpuApp`] starts on: the shared Lato
@@ -2137,7 +2154,7 @@ impl WgpuApp {
     /// to register anything.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn renderer(&self) -> Option<&Renderer> {
-        self.state.as_ref().map(|s| &s.renderer)
+        self.state.as_ref().and_then(WgpuAppState::typed_renderer)
     }
 
     /// Number of frames submitted and presented by this app's native window.
@@ -2158,7 +2175,8 @@ impl WgpuApp {
     ) -> Option<mikui_runtime::TextureHandle> {
         self.state
             .as_mut()
-            .map(|s| s.renderer.register_texture(view))
+            .and_then(WgpuAppState::typed_renderer_mut)
+            .map(|renderer| renderer.register_texture(view))
     }
 
     /// Drop a previously-registered texture's bind group — a no-op if the
@@ -2166,8 +2184,12 @@ impl WgpuApp {
     /// `handle` was never registered.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn unregister_texture(&mut self, handle: mikui_runtime::TextureHandle) {
-        if let Some(state) = self.state.as_mut() {
-            state.renderer.unregister_texture(handle);
+        if let Some(renderer) = self
+            .state
+            .as_mut()
+            .and_then(WgpuAppState::typed_renderer_mut)
+        {
+            renderer.unregister_texture(handle);
         }
     }
 
@@ -9823,7 +9845,7 @@ impl WgpuApp {
                 self.state = Some(WgpuAppState {
                     _vibrancy_handle: vibrancy_handle,
                     window,
-                    renderer,
+                    renderer: Box::new(renderer),
                 });
                 if self.core.is_some() {
                     // Re-derive the viewport from the window's real
