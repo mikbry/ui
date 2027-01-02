@@ -435,6 +435,7 @@ run parity-setup: exit 1
 run parity-setup: fi
 run parity-setup: echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
 run parity-setup: .github/actions/parity-setup/artifact.sh unpack "$RUNNER_TEMP/parity-build/build.tar.gz"
+run parity-setup: node examples/shadcn-parity/webgpu-warm-up.mjs
 run rust: set -euo pipefail
 run rust: wanted="${RUSTUP_TOOLCHAIN:-$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel = "\(.*\)"$/\1/p')}"
 run rust: if [ -z "$wanted" ]; then

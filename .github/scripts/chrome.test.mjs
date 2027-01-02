@@ -10,6 +10,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { decideCode } from './changes.mjs';
 import { runLines } from './ci-checks.mjs';
+import { ATTEMPTS, warmUp } from '../../examples/shadcn-parity/webgpu-warm-up.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = path => readFileSync(root + path, 'utf8');
@@ -93,6 +94,46 @@ test('every job that starts a browser installs the pinned Chrome first', () => {
     const install = steps.findIndex(step => [CHROME_ACTION, PARITY_ACTION].includes(usesOf(step)));
     assert.ok(install >= 0 && install < steps.findIndex(startsBrowser), `${path}: ${name}`);
   }
+});
+
+// The warm-up needs Chrome, the Vulkan driver and the build.
+const WARM_UP = 'node examples/shadcn-parity/webgpu-warm-up.mjs';
+
+test('a WebGPU adapter is there before the first check that needs one', () => {
+  const setup = stepsOfAction(PARITY_ACTION);
+  const warmUpAt = setup.indexOf(`run: ${WARM_UP}`);
+  for (const earlier of [`uses: ${CHROME_ACTION}`, 'name: Install Mesa/Lavapipe Vulkan ICD (WebGPU adapter)', 'name: Unpack the build']) {
+    const at = setup.indexOf(earlier);
+    assert.ok(at >= 0 && at < warmUpAt, earlier);
+  }
+  const webgpuJobs = browserJobs.filter(job => job.steps.some(step => step.includes('--enable-unsafe-webgpu') || step.includes('run-checks.mjs')));
+  assert.deepEqual(webgpuJobs.map(job => job.name).sort(),
+    ['measure', 'shadcn-parity-browser', 'shadcn-parity-compare', 'shadcn-parity-lock', 'shadcn-parity-measured']);
+  for (const { path, name, steps } of webgpuJobs) {
+    const ready = steps.findIndex(step => usesOf(step) === PARITY_ACTION || commandsOf(step).includes(WARM_UP));
+    assert.ok(ready >= 0 && ready < steps.findIndex(startsBrowser), `${path}: ${name}`);
+  }
+});
+
+test('the warm-up starts a new browser until one gets an adapter at once', async () => {
+  const run = async answers => {
+    const lines = [];
+    let starts = 0;
+    const ok = await warmUp(async () => {
+      const answer = answers[starts++] ?? null;
+      if (answer instanceof Error) throw answer;
+      return answer;
+    }, line => lines.push(line));
+    return { ok, starts, lines };
+  };
+  assert.deepEqual(await run(['a b']), { ok: true, starts: 1, lines: ['Start 1 of Chrome: WebGPU adapter a b'] });
+  const late = await run([null, new Error('no port'), 'a b']);
+  assert.equal(late.ok, true);
+  assert.deepEqual(late.lines, ['Start 1 of Chrome: no WebGPU adapter', 'Start 2 of Chrome: no WebGPU adapter: no port', 'Start 3 of Chrome: WebGPU adapter a b']);
+  const never = await run([]);
+  assert.equal(never.ok, false);
+  assert.equal(never.starts, ATTEMPTS);
+  assert.match(never.lines.at(-1), /^::error::/);
 });
 
 // The lines of an action that use another.

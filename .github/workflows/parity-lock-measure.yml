@@ -84,6 +84,8 @@ jobs:
       - uses: ./.github/actions/chrome
       - name: Build the shadcn-parity wasm pkgs + compiled reference CSS
         run: examples/shadcn-parity/build.sh
+      - name: Start Chrome until it gets a WebGPU adapter
+        run: node examples/shadcn-parity/webgpu-warm-up.mjs
       - name: Compare every viewer example with the reference
         if: inputs.mode == 'compare'
         env:

@@ -1,7 +1,8 @@
 name: parity-setup
 description: >-
   What a shadcn-parity job needs before its checks: Node, the blocked reference
-  hosts, the Vulkan driver, the pinned Chrome and the build of `shadcn-parity-build`.
+  hosts, the Vulkan driver, the pinned Chrome, the build of `shadcn-parity-build`
+  and a first start of Chrome with WebGPU.
   The job checks out the repository first.
 
 runs:
@@ -39,3 +40,6 @@ runs:
     - name: Unpack the build
       shell: bash
       run: .github/actions/parity-setup/artifact.sh unpack "$RUNNER_TEMP/parity-build/build.tar.gz"
+    - name: Start Chrome until it gets a WebGPU adapter
+      shell: bash
+      run: node examples/shadcn-parity/webgpu-warm-up.mjs
