@@ -232,7 +232,7 @@ fn resident_slug_geometry_survives_eviction_with_submitted_and_recorded_draws() 
     let stats = adapter.geometry_cache_stats();
     assert_eq!(stats.gpu_evictions, 1);
     assert_eq!(stats.gpu_entries, 1);
-    assert_eq!(stats.gpu_allocated_bytes, 448 * 1024);
+    assert_eq!(stats.gpu_allocated_bytes, 896 * 1024);
     assert!(stats.gpu_used_bytes <= stats.gpu_allocated_bytes);
     assert_eq!(replacement.geometry_uploaded_bytes(), stats.gpu_used_bytes);
     assert_eq!(
@@ -248,11 +248,11 @@ fn resident_slug_geometry_survives_eviction_with_submitted_and_recorded_draws() 
 
     let mut oversized = blue.clone();
     let blob = Arc::make_mut(&mut oversized.blob);
-    blob.curves.push(blob.curves[0]);
+    blob.curves.resize(8 * 8192 + 1, blob.curves[0]);
     let fallback = prepare(&[oversized.clone(), oversized]);
     assert_eq!(
         fallback.geometry_uploaded_bytes(),
-        stats.gpu_used_bytes + 24
+        stats.gpu_used_bytes + (8 * 8192 + 1 - 8192) * 24
     );
     assert_eq!(adapter.geometry_cache_stats(), stats);
     renderer.queue().submit([record(&fallback)]);
@@ -270,9 +270,9 @@ fn resident_slug_geometry_survives_eviction_with_submitted_and_recorded_draws() 
 fn dropped_preparations_charge_arena_rollovers_until_submission_completes() {
     let renderer = harness();
     let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
-    let prepare = |mut glyph: PlacedSlugGlyph| {
+    let prepare = |curves, mut glyph: PlacedSlugGlyph| {
         let blob = Arc::make_mut(&mut glyph.blob);
-        blob.curves.resize(8192, blob.curves[0]);
+        blob.curves.resize(curves, blob.curves[0]);
         adapter
             .prepare(
                 renderer.device(),
@@ -285,21 +285,21 @@ fn dropped_preparations_charge_arena_rollovers_until_submission_completes() {
     };
     let green = [0.0, 1.0, 0.0, 1.0];
     assert_eq!(
-        prepare(placed_square(green)).resident_geometry_arena(),
+        prepare(8192, placed_square(green)).resident_geometry_arena(),
         Some((0, 448 * 1024))
     );
     assert_eq!(
-        prepare(placed_square(green)).resident_geometry_arena(),
-        Some((1, 448 * 1024))
+        prepare(16384, placed_square(green)).resident_geometry_arena(),
+        Some((1, 896 * 1024))
     );
     for _ in 0..4 {
-        let fallback = prepare(placed_square(green));
+        let fallback = prepare(16384, placed_square(green));
         assert_eq!(fallback.resident_geometry_arena(), None);
         drop(fallback);
     }
     assert_eq!(adapter.geometry_cache_stats().gpu_evictions, 1);
 
-    let fallback = prepare(placed_square(green));
+    let fallback = prepare(16384, placed_square(green));
     let recorded = record_slug_draw(
         &renderer,
         &adapter,
@@ -314,9 +314,190 @@ fn dropped_preparations_charge_arena_rollovers_until_submission_completes() {
         [0, 255, 0, 255]
     );
     assert_eq!(
-        prepare(placed_square(green)).resident_geometry_arena(),
-        Some((2, 448 * 1024))
+        prepare(16384, placed_square(green)).resident_geometry_arena(),
+        Some((2, 1792 * 1024))
     );
+}
+
+/// A bar of `width` px in a box of 8 px at `x`, with `curves` curve records.
+fn strip(curves: usize, x: f32, width: u32, color: [f32; 4]) -> PlacedSlugGlyph {
+    let mut glyph = placed_square(color);
+    let blob = Arc::make_mut(&mut glyph.blob);
+    for curve in &mut blob.curves {
+        for point in [&mut curve.p0, &mut curve.p1, &mut curve.p2] {
+            // 100 units wide, at half a pixel for each unit.
+            point.x *= width as f32 * 0.02;
+        }
+    }
+    blob.bounds.x_max = 16.0;
+    blob.curves.resize(curves, blob.curves[0]);
+    glyph.origin_px[0] = x;
+    glyph
+}
+
+/// Prepare each batch on its own, draw them all in one pass, and wait until the
+/// device is done. Returns the geometry bytes uploaded by the whole frame.
+fn draw_batches(
+    renderer: &OffscreenRenderer,
+    adapter: &SlugAdapter,
+    batches: &[PlacedSlugGlyph],
+) -> u64 {
+    let prepared: Vec<_> = batches
+        .iter()
+        .map(|glyph| {
+            adapter
+                .prepare(
+                    renderer.device(),
+                    renderer.queue(),
+                    [W as f32, H as f32],
+                    1.0,
+                    std::slice::from_ref(glyph),
+                )
+                .unwrap()
+        })
+        .collect();
+    renderer.queue().submit([record_slug_draw(
+        renderer,
+        adapter,
+        None,
+        |pass| {
+            for draw in &prepared {
+                adapter.draw(pass, draw);
+            }
+        },
+        wgpu::Color::BLACK,
+    )]);
+    renderer
+        .device()
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("the device must finish the frame");
+    prepared
+        .iter()
+        .map(|draw| draw.geometry_uploaded_bytes())
+        .sum()
+}
+
+#[test]
+fn batches_that_only_fit_alone_stay_resident_after_the_arena_grows() {
+    let renderer = harness();
+    let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
+    let colors = [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [255, 255, 0, 255],
+        [0, 255, 255, 255],
+    ];
+    // Five batches of 6,000 curves: 30,000 together, 8,192 in the first arena.
+    let batches: Vec<_> = (0..)
+        .zip(colors)
+        .map(|(i, color)| {
+            let color = color.map(|channel| f32::from(channel) / 255.0);
+            // A width of its own, so a wrong offset shows.
+            strip(6000, 2.0 + 12.0 * i as f32, 3 + i, color)
+        })
+        .collect();
+
+    assert!(draw_batches(&renderer, &adapter, &batches) > 0);
+    for _ in 0..2 {
+        draw_batches(&renderer, &adapter, &batches);
+    }
+    assert_eq!(
+        draw_batches(&renderer, &adapter, &batches),
+        0,
+        "the fourth frame must upload no geometry"
+    );
+    let pixels = renderer.read_rgba().unwrap();
+    for (i, color) in (0..).zip(colors) {
+        let edge = 2 + 12 * i + 3 + i;
+        assert_eq!(texel(&pixels, edge - 1, 32), color, "batch {i}");
+        assert_eq!(texel(&pixels, edge, 32), [0, 0, 0, 255], "past batch {i}");
+    }
+    assert_eq!(
+        adapter.geometry_cache_stats().gpu_allocated_bytes,
+        4 * 448 * 1024
+    );
+}
+
+#[test]
+fn a_large_batch_is_resident_under_the_arena_limit_and_transient_over_it() {
+    let renderer = harness();
+    let green = [0.0, 1.0, 0.0, 1.0];
+    let prepare = |adapter: &SlugAdapter, glyph: &PlacedSlugGlyph| {
+        adapter
+            .prepare(
+                renderer.device(),
+                renderer.queue(),
+                [W as f32, H as f32],
+                1.0,
+                std::slice::from_ref(glyph),
+            )
+            .unwrap()
+    };
+    let large = strip(20000, 2.0, 8, green);
+
+    // As the first batch of an adapter, and after a small one.
+    for small_first in [false, true] {
+        let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
+        if small_first {
+            prepare(&adapter, &placed_square(green));
+        }
+        let cold = prepare(&adapter, &large);
+        assert!(cold.geometry_uploaded_bytes() > 0);
+        assert_eq!(
+            cold.resident_geometry_arena(),
+            Some((u64::from(small_first), 4 * 448 * 1024))
+        );
+        assert_eq!(prepare(&adapter, &large).geometry_uploaded_bytes(), 0);
+    }
+
+    let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
+    prepare(&adapter, &placed_square(green));
+    let stats = adapter.geometry_cache_stats();
+    let over = strip(8 * 8192 + 1, 30.0, 8, green);
+    for _ in 0..2 {
+        let draw = prepare(&adapter, &over);
+        assert!(draw.geometry_uploaded_bytes() > 0);
+        assert_eq!(draw.resident_geometry_arena(), None);
+    }
+    assert_eq!(adapter.geometry_cache_stats(), stats);
+    draw_batches(&renderer, &adapter, std::slice::from_ref(&over));
+    let pixels = renderer.read_rgba().unwrap();
+    assert_eq!(texel(&pixels, 34, 32), [0, 255, 0, 255]);
+    assert_eq!(texel(&pixels, 12, 32), [0, 0, 0, 255]);
+}
+
+#[test]
+fn an_arena_replaced_for_its_entry_count_keeps_its_size() {
+    let renderer = harness();
+    let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
+    // One curve and one band each, so the entry limit of 4,096 is reached
+    // while every stream of the arena still has room.
+    let mut one_curve = square_glyph();
+    let blob = Arc::make_mut(&mut one_curve);
+    blob.curves.truncate(1);
+    blob.horizontal_curve_indices = vec![0];
+    blob.vertical_curve_indices.clear();
+    blob.horizontal_bands[0].curve_count = 1;
+    blob.vertical_bands.clear();
+    let glyphs: Vec<_> = (0..4097)
+        .map(|_| PlacedSlugGlyph {
+            blob: Arc::new((*one_curve).clone()),
+            ..placed_square([1.0; 4])
+        })
+        .collect();
+    for (range, arena) in [(0..4096, 0), (4096..4097, 1)] {
+        let draw = adapter
+            .prepare(
+                renderer.device(),
+                renderer.queue(),
+                [W as f32, H as f32],
+                1.0,
+                &glyphs[range],
+            )
+            .unwrap();
+        assert_eq!(draw.resident_geometry_arena(), Some((arena, 448 * 1024)));
+    }
 }
 
 /// Number of texels that differ between two equal-length RGBA byte buffers.

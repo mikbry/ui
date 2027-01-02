@@ -3043,10 +3043,10 @@ mod tests {
                     EmbeddedColorSpace::EncodedUnorm,
                 );
                 let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
-                let large_glyph = |color| {
+                let large_glyph = |curves, color| {
                     let mut blob = square_glyph();
                     let outline = Arc::make_mut(&mut blob);
-                    outline.curves.resize(8192, outline.curves[0]);
+                    outline.curves.resize(curves, outline.curves[0]);
                     PlacedSlugGlyph {
                         blob,
                         origin_px: [7.0, 57.0],
@@ -3058,12 +3058,12 @@ mod tests {
                         rotation: 0.0,
                     }
                 };
-                let green = large_glyph([0.0, 1.0, 0.0, 1.0]);
+                let green = large_glyph(8192, [0.0, 1.0, 0.0, 1.0]);
                 for glyph in [
                     green.clone(),
                     green,
-                    large_glyph([0.0, 0.0, 1.0, 1.0]),
-                    large_glyph([1.0, 0.0, 0.0, 1.0]),
+                    large_glyph(16384, [0.0, 0.0, 1.0, 1.0]),
+                    large_glyph(16384, [1.0, 0.0, 0.0, 1.0]),
                 ] {
                     // Separate Slug lane draws, including two using the same arena.
                     scene.push_transform(crate::types::NodeTransform {
@@ -3089,20 +3089,21 @@ mod tests {
                 );
                 let arena_bytes = 448 * 1024;
                 let geometry_bytes = 8192 * 24 + 2 * 16 + 4 * 4;
+                let larger_bytes = geometry_bytes + 8192 * 24;
                 assert_eq!(embedded.slug_geometry_cache_stats().gpu_evictions, 1);
                 assert_eq!(
                     embedded.last_frame_slug_geometry_resident_bytes(),
-                    2 * arena_bytes
+                    arena_bytes + 2 * arena_bytes
                 );
                 assert_eq!(
                     embedded.last_frame_slug_geometry_uploaded_bytes(),
-                    3 * geometry_bytes
+                    geometry_bytes + 2 * larger_bytes
                 );
                 assert_eq!(
                     embedded.last_frame_slug_bytes(),
                     // Two runs share the first arena and viewport. The new
                     // arena and transient fallback each need their own.
-                    3 * 16 + 4 * 112 + geometry_bytes as usize
+                    3 * 16 + 4 * 112 + larger_bytes as usize
                 );
                 host.queue().submit([encoder.finish()]);
                 assert_eq!(

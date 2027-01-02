@@ -21,6 +21,10 @@ const ARENA_CAPACITY: GeometrySize = GeometrySize {
     bands: 8192,
     indices: 32768,
 };
+// A page with more outlines than the arena holds would upload them again in each
+// frame, so a full arena gets a larger successor, up to this many times the
+// first one. It never shrinks.
+const MAX_ARENA_GROWTH: usize = 8;
 
 /// Geometry cache usage for one adapter.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -122,7 +126,7 @@ impl GeometryCache {
         if batch.glyphs.is_empty() {
             return None;
         }
-        let capacity = self
+        let mut capacity = self
             .arena
             .as_ref()
             .map_or_else(|| GeometrySize::capacity(device), |arena| arena.capacity);
@@ -131,8 +135,8 @@ impl GeometryCache {
             .as_ref()
             .map_or(GeometrySize::default(), |arena| arena.used);
         let old_entries = self.arena.as_ref().map_or(0, |arena| arena.entries.len());
-        let replace = !(start + batch.streams.size()).fits(capacity)
-            || old_entries + batch.entries.len() > ARENA_ENTRIES;
+        let full = !(start + batch.streams.size()).fits(capacity);
+        let replace = full || old_entries + batch.entries.len() > ARENA_ENTRIES;
 
         let limits = device.limits();
         let binding_limit = limits
@@ -146,6 +150,9 @@ impl GeometryCache {
         }
 
         let size = batch.streams.size();
+        if full {
+            capacity = capacity.grown(size, binding_limit);
+        }
         let resident = !paint_in_indices
             && size.fits(capacity)
             && batch.entries.len() <= ARENA_ENTRIES
@@ -263,11 +270,37 @@ impl GeometrySize {
         let limits = device.limits();
         let limit = limits
             .max_buffer_size
-            .min(limits.max_storage_buffer_binding_size) as usize;
+            .min(limits.max_storage_buffer_binding_size);
+        ARENA_CAPACITY.clamped(limit)
+    }
+
+    fn clamped(self, binding_limit: u64) -> Self {
+        let limit = binding_limit as usize;
         Self {
-            curves: ARENA_CAPACITY.curves.min(limit / size_of::<GpuCurve>()),
-            bands: ARENA_CAPACITY.bands.min(limit / size_of::<GpuBand>()),
-            indices: ARENA_CAPACITY.indices.min(limit / size_of::<u32>()),
+            curves: self.curves.min(limit / size_of::<GpuCurve>()),
+            bands: self.bands.min(limit / size_of::<GpuBand>()),
+            indices: self.indices.min(limit / size_of::<u32>()),
+        }
+    }
+
+    /// The successor of a full arena of this capacity: doubled at least once,
+    /// and until `needed` fits or every stream is at its limit.
+    fn grown(mut self, needed: Self, binding_limit: u64) -> Self {
+        let limit = Self {
+            curves: ARENA_CAPACITY.curves * MAX_ARENA_GROWTH,
+            bands: ARENA_CAPACITY.bands * MAX_ARENA_GROWTH,
+            indices: ARENA_CAPACITY.indices * MAX_ARENA_GROWTH,
+        }
+        .clamped(binding_limit);
+        loop {
+            self = Self {
+                curves: (self.curves * 2).min(limit.curves),
+                bands: (self.bands * 2).min(limit.bands),
+                indices: (self.indices * 2).min(limit.indices),
+            };
+            if needed.fits(self) || self.bytes() == limit.bytes() {
+                return self;
+            }
         }
     }
 
@@ -700,6 +733,50 @@ impl<'a> From<&'a PlacedStroke> for PathPlacement<'a> {
 mod tests {
     use super::*;
     use crate::{Bounds, DashPattern, FillRule, PathCommand, Vec2};
+
+    #[test]
+    fn a_full_arena_doubles_up_to_its_limit_and_the_device_limits() {
+        let size = |curves, bands, indices| GeometrySize {
+            curves,
+            bands,
+            indices,
+        };
+        let triple = |s: GeometrySize| (s.curves, s.bands, s.indices);
+        let unlimited = u64::MAX;
+        let first = ARENA_CAPACITY.clamped(unlimited);
+        assert_eq!(triple(first), (8192, 8192, 32768));
+        assert_eq!(first.bytes(), 448 * 1024);
+
+        let doubled = (16384, 16384, 65536);
+        assert_eq!(triple(first.grown(size(1, 1, 1), unlimited)), doubled);
+        assert_eq!(triple(first.grown(size(16384, 0, 0), unlimited)), doubled);
+        // Any one stream can ask for several doublings.
+        let four_times = (32768, 32768, 131_072);
+        for needed in [size(16385, 0, 0), size(0, 16385, 0), size(0, 0, 65537)] {
+            assert_eq!(triple(first.grown(needed, unlimited)), four_times);
+        }
+
+        let limit = (65536, 65536, 262_144);
+        let largest = first.grown(size(65536, 0, 0), unlimited);
+        assert_eq!(triple(largest), limit);
+        assert_eq!(largest.bytes(), 8 * 448 * 1024);
+        assert_eq!(triple(largest.grown(size(1, 1, 1), unlimited)), limit);
+        assert_eq!(triple(first.grown(size(65537, 0, 0), unlimited)), limit);
+
+        // 256 KiB for each binding: 10,922 curves, 16,384 bands, 65,536 indices.
+        let small = 256 * 1024;
+        let first = ARENA_CAPACITY.clamped(small);
+        assert_eq!(triple(first), (8192, 8192, 32768));
+        let largest = (10922, 16384, 65536);
+        assert_eq!(triple(first.grown(size(1, 1, 1), small)), largest);
+        assert_eq!(triple(first.grown(size(20000, 0, 0), small)), largest);
+
+        // A device too small for the first arena stays at what it has.
+        let tiny = 64 * 1024;
+        let first = ARENA_CAPACITY.clamped(tiny);
+        assert_eq!(triple(first), (2730, 4096, 16384));
+        assert_eq!(triple(first.grown(size(8192, 0, 0), tiny)), triple(first));
+    }
 
     #[test]
     fn frame_layout_preserves_paint_offsets_at_the_binding_limit() {
