@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use mikui_core::components::select::{list_touched, SelectOption};
 use mikui_core::components::{
@@ -13,13 +14,14 @@ use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
 use mikui_runtime::NodeId;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
-use crate::app::WgpuApp;
+use crate::app::{Clock, WgpuApp};
 use crate::bridge::WgpuRendererRegistry;
 use crate::platform::{DeviceId, PhysicalPosition, Touch, TouchPhase};
 use crate::render::RenderOutcome;
 use crate::types::{Point, Size};
 
 mod both_hosts;
+mod look;
 
 type Count = Rc<Cell<usize>>;
 
@@ -219,7 +221,13 @@ fn a_finger_that_pans_from_a_button_presses_nothing() {
     ));
     let area = app.scroll_area_ids()[0];
     let (button, point) = *controls(&app).last().expect("a button");
+    let start = Instant::now();
+    let passed = Rc::new(Cell::new(Duration::ZERO));
+    let read = Rc::clone(&passed);
+    app.clock = Clock(Some(Rc::new(move || start + read.get())));
     touch(&mut app, TouchPhase::Started, 1, point);
+    passed.set(Duration::from_millis(100));
+    app.owner_tick();
     assert_eq!(app.armed_node, Some(button));
     touch(&mut app, TouchPhase::Moved, 1, moved(point, 0.0, -40.0));
     assert!(app.interaction.scroll_offsets[&area] > 0.0);
