@@ -39,7 +39,7 @@ use super::{
 };
 use crate::theme::CardStyle;
 use crate::{components, Color, CornerRadii, Point, Quad, Rect, Scene, Size, Stroke};
-use mikui_vector2d_wgpu::SlugAdapter;
+use mikui_wgpu::SlugAdapter;
 
 const W: u32 = 64;
 const H: u32 = 64;
@@ -350,7 +350,7 @@ fn card_rotated_90_degrees_moves_its_footprint() {
     // same footprint here — this test can only catch "rotation ignored",
     // not a mis-signed direction; direction is pinned separately by the
     // CPU-only `pack`/`vs_slug` round-trip tests in
-    // `mikui-vector2d-wgpu`'s own test module, which use an off-center
+    // `mikui-wgpu`'s own test module, which use an off-center
     // fixture sensitive to the sign.
     assert_eq!(
         texel(&rotated, 20, 32),

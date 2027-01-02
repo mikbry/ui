@@ -143,7 +143,7 @@
 //! / [`mikui_graphics::WgpuApp::set_slug_font_id`] pair — a caller that only
 //! wants the pre-#374 bitmap-only behavior passes
 //! [`mikui_text::BitmapTextSystem::new()`] and `None`. The Slug lane itself
-//! has no browser-specific restriction (`mikui-vector2d-wgpu` has no
+//! has no browser-specific restriction (`mikui-wgpu` has no
 //! platform-specific dependencies), so a caller that registers a real SFNT
 //! face gets the same sharp, correctly-shaped glyphs the native backend
 //! does — see `examples/shadcn-parity`'s `canvas_demo` module for the Abel

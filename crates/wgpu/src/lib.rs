@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! # mikui-vector2d-wgpu — native WGPU adapter for the Slug glyph lane
+//! # mikui-wgpu — native WGPU adapter for the Slug glyph lane
 //!
 //! This crate owns the **GPU half** of mikui's vector text lane (#66). It packs
 //! the backend-neutral [`SlugGlyph`] blobs produced by `mikui-vector` (#65)
@@ -10,8 +10,8 @@
 //!
 //! ```text
 //! mikui-vector        ->  mikui-text             (CPU paths; no GPU)
-//! mikui-vector2d-wgpu   ->  mikui-vector + wgpu  (this crate; GPU packing)
-//! mikui-graphics            ->  mikui-vector2d-wgpu    (consumes the adapter)
+//! mikui-wgpu   ->  mikui-vector + wgpu  (this crate; GPU packing)
+//! mikui-graphics            ->  mikui-wgpu    (consumes the adapter)
 //! ```
 //!
 //! - This crate **never depends on `mikui-graphics`** — it is consumed by it, not
@@ -630,12 +630,12 @@ impl SlugAdapter {
         sample_count: u32,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("mikui-vector2d-wgpu Slug Shader"),
+            label: Some("mikui-wgpu Slug Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("slug.wgsl").into()),
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("mikui-vector2d-wgpu Slug Bind Group Layout"),
+            label: Some("mikui-wgpu Slug Bind Group Layout"),
             entries: &[
                 uniform_entry(0),
                 storage_entry(1),
@@ -646,7 +646,7 @@ impl SlugAdapter {
         });
 
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("mikui-vector2d-wgpu Slug Pipeline Layout"),
+            label: Some("mikui-wgpu Slug Pipeline Layout"),
             bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
@@ -658,7 +658,7 @@ impl SlugAdapter {
         })];
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("mikui-vector2d-wgpu Slug Pipeline"),
+            label: Some("mikui-wgpu Slug Pipeline"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -732,11 +732,11 @@ impl SlugAdapter {
         );
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("mikui-vector2d-wgpu Slug Clip-Masked Shader"),
+            label: Some("mikui-wgpu Slug Clip-Masked Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("slug.wgsl").into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("mikui-vector2d-wgpu Slug Clip-Masked Pipeline Layout"),
+            label: Some("mikui-wgpu Slug Clip-Masked Pipeline Layout"),
             bind_group_layouts: &[Some(&base.bind_group_layout), Some(clip_mask_layout)],
             immediate_size: 0,
         });
@@ -746,7 +746,7 @@ impl SlugAdapter {
             write_mask: wgpu::ColorWrites::ALL,
         })];
         let clip_masked_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("mikui-vector2d-wgpu Slug Clip-Masked Pipeline"),
+            label: Some("mikui-wgpu Slug Clip-Masked Pipeline"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -1023,7 +1023,7 @@ impl SlugAdapter {
         };
         let separate_viewport = (layout.glyphs.start == 0).then(|| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mikui-vector2d-wgpu Slug Viewport"),
+                label: Some("mikui-wgpu Slug Viewport"),
                 contents: bytemuck::bytes_of(&viewport),
                 usage: wgpu::BufferUsages::UNIFORM,
             })
@@ -1049,7 +1049,7 @@ impl SlugAdapter {
         let [curves, bands, indices] = geometry;
 
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mikui-vector2d-wgpu Slug Bind Group"),
+            label: Some("mikui-wgpu Slug Bind Group"),
             layout: &self.bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {

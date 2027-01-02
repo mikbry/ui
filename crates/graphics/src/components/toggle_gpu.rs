@@ -68,7 +68,7 @@ fn render(host: &OffscreenRenderer, scene: &Scene, samples: u32) -> Vec<u8> {
         .primitives
         .iter()
         .filter_map(|primitive| {
-            use mikui_vector2d_wgpu::{PathPaint, PlacedVectorPath};
+            use mikui_wgpu::{PathPaint, PlacedVectorPath};
             let placed = |path: &crate::types::PlacedVectorPath| PlacedVectorPath {
                 path: (*path.path).clone(),
                 origin_px: path.origin_px,

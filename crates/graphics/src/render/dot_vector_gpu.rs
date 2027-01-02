@@ -36,7 +36,7 @@
 use bytemuck::cast_slice;
 use wgpu::util::DeviceExt;
 
-use mikui_vector2d_wgpu::SlugAdapter;
+use mikui_wgpu::SlugAdapter;
 
 use super::offscreen::OffscreenRenderer;
 use super::{

@@ -1952,7 +1952,7 @@ mod tests {
     #[test]
     fn stroke_centreline_transform_translates_the_encoded_outline() {
         // Integration with `encode_vector_path`, exactly as
-        // `mikui-vector2d-wgpu::encode_stroke` chains the two: a translated
+        // `mikui-wgpu::encode_stroke` chains the two: a translated
         // centreline must produce an encoded blob at the translated position,
         // not the authored one.
         let moved = VectorPath {
