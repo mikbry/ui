@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use mikui_core::application::Window;
-use mikui_core::components::{Button, Text};
+use mikui_core::components::{Button, ScrollArea, Text, View};
 
 use super::*;
 use crate::platform::{Touch, TouchPhase};
@@ -60,6 +60,8 @@ struct Frame {
     size: [u32; 2],
     viewport: Size,
     dark: bool,
+    /// Whether a control looks pressed.
+    pressed: bool,
 }
 
 thread_local! {
@@ -84,6 +86,7 @@ impl Painter<FakeWindow> for Recorder {
                 size,
                 viewport: app.scene().viewport,
                 dark: *app.theme() == crate::theme::WgpuTheme::dark(),
+                pressed: app.armed_node.is_some(),
             });
         });
         Ok(OUTCOME.get())
@@ -298,6 +301,52 @@ fn a_finger_presses_a_button_and_its_look_and_its_effect_are_drawn() {
         ui.settle(REST);
         assert_eq!(count.get(), 3);
     }
+}
+
+/// [`counting`] with its button inside a Scroll Area that scrolls.
+fn counting_in_area(kept: Rc<Cell<i32>>) -> Application {
+    Application::new().window(Window::new().view(move |cx: mikui_core::application::Cx| {
+        let count = cx.state(|| 0);
+        kept.set(count.get());
+        let button = Button::new(format!("{}", count.get()))
+            .class("w-96")
+            .on_press(move || count.set(count.get() + 1));
+        ScrollArea::new()
+            .class("w-full h-72 shrink-0")
+            .child(View::new().class("h-150 shrink-0").child(button))
+    }))
+}
+
+/// The loop wakes itself for the look: nobody here calls its tick.
+#[test]
+fn a_finger_where_a_scroll_can_start_gets_its_look_from_the_loop() {
+    let count = Rc::new(Cell::new(0));
+    let ui = Loop::start(counting_in_area(Rc::clone(&count)));
+    ui.settle(REST);
+    let middle = [100.0, 18.0];
+    // Longer than the wait, and than the look after a tap.
+    let rest = Duration::from_millis(200);
+    let play = |phases: &[TouchPhase]| {
+        let touches = phases.iter().map(|&phase| touch(7, phase, middle));
+        ui.window.touches.replace(touches.collect());
+        ui.turn();
+        ui.settle(rest).0
+    };
+
+    let frames = play(&[TouchPhase::Started]);
+    assert!(frames.last().is_some_and(|frame| frame.pressed), "held");
+    let frames = play(&[TouchPhase::Ended]);
+    assert!(frames.last().is_some_and(|frame| !frame.pressed));
+    assert_eq!(count.get(), 1);
+
+    let frames = play(&[TouchPhase::Started, TouchPhase::Ended]);
+    assert_eq!(count.get(), 2);
+    assert!(frames.iter().any(|frame| frame.pressed), "a short tap");
+    assert!(frames.last().is_some_and(|frame| !frame.pressed));
+    // The style's own transition can outlast the look.
+    ui.settle(rest);
+    assert_eq!(ui.settle(rest), (Vec::new(), 0));
+    assert_eq!(ui.window.wake_at.get(), None);
 }
 
 #[test]
