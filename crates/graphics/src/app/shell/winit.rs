@@ -11,7 +11,49 @@ use mikui_core::platform::{Platform, PlatformEvent, PlatformHost, WindowId};
 
 use super::super::*;
 use super::{debug, rect_of, run_headless, Shell, ShellHost};
-use crate::winit_platform::{DebugInput, Native, Shared, WinitPlatform};
+use crate::winit_platform::{self as on_loop, DebugInput, WinitPlatform};
+
+/// What winit reported for the event at hand. Whoever runs the loop hands it
+/// to the host: the host does not know the loop.
+#[derive(Clone, Debug)]
+pub(in crate::app) enum Native {
+    Window(winit::window::WindowId, WindowEvent),
+    Resumed,
+    Suspended,
+    /// Text of a key press that a test sent.
+    Typed(String),
+}
+
+/// Gives the window of the loop with an id.
+type Windows = Box<dyn Fn(WindowId) -> Option<Arc<Window>>>;
+
+/// What the host and whoever runs the loop share.
+#[derive(Default)]
+pub(in crate::app) struct Shared {
+    /// Set while the event it belongs to is delivered.
+    pub(in crate::app) native: Option<Native>,
+    /// The host cannot return an error: it leaves it here for the loop.
+    pub(in crate::app) failure: Option<MikuiError>,
+    /// The window of the loop with this id.
+    windows: Option<Windows>,
+}
+
+impl Shared {
+    fn window(&self, id: WindowId) -> Option<Arc<Window>> {
+        self.windows.as_ref().and_then(|windows| windows(id))
+    }
+}
+
+impl From<&on_loop::Native> for Native {
+    fn from(native: &on_loop::Native) -> Self {
+        match native {
+            on_loop::Native::Window(id, event) => Self::Window(*id, event.clone()),
+            on_loop::Native::Resumed => Self::Resumed,
+            on_loop::Native::Suspended => Self::Suspended,
+            on_loop::Native::Typed(text) => Self::Typed(text.clone()),
+        }
+    }
+}
 
 /// The app, and what it shares with the platform.
 pub(super) struct WinitHost {
@@ -218,7 +260,7 @@ impl WgpuApp {
 #[doc(hidden)]
 pub struct DebugWindow<'a> {
     app: &'a WgpuApp,
-    shared: &'a RefCell<Shared>,
+    shared: &'a RefCell<on_loop::Shared>,
 }
 
 impl DebugWindow<'_> {
@@ -312,10 +354,30 @@ fn run_shell(
         });
     }
     let shared = platform.shared();
-    host.shared = Rc::clone(&shared);
+    let windows = Rc::clone(&shared);
+    host.shared.borrow_mut().windows = Some(Box::new(move |id| windows.borrow().window(id)));
     let mut shell = Shell::with_host(host);
+    let on_loop = Rc::clone(&shared);
     let result = application.run_on(platform, move |mut context| {
+        // The host gets what the loop reports, and the loop what the host
+        // leaves: an event the host took is taken from the loop too.
+        let native = on_loop.borrow().native.as_ref().map(Native::from);
+        let reported = native.is_some();
+        shell.host.shared.borrow_mut().native = native;
         shell.deliver(&mut context);
+        let (left, failure) = {
+            let mut host = shell.host.shared.borrow_mut();
+            (host.native.take().is_some(), host.failure.take())
+        };
+        {
+            let mut on_loop = on_loop.borrow_mut();
+            if reported && !left {
+                on_loop.native = None;
+            }
+            if let Some(failure) = failure {
+                on_loop.failure = Some(failure);
+            }
+        }
         observe(&mut context, &shell.host.app);
     });
     let failure = shared.borrow_mut().failure.take();

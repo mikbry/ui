@@ -37,9 +37,9 @@ pub use on_winit::{
 };
 
 #[cfg(all(test, winit_shell))]
-use crate::winit_platform::{Native, Shared};
-#[cfg(all(test, winit_shell))]
 use on_winit::WinitHost;
+#[cfg(all(test, winit_shell))]
+use on_winit::{Native, Shared};
 /// The shell as the tests of the winit host name it.
 #[cfg(all(test, winit_shell))]
 type WinitShell = Shell<WinitHost>;
