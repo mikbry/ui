@@ -19,6 +19,8 @@ use crate::platform::{DeviceId, PhysicalPosition, Touch, TouchPhase};
 use crate::render::RenderOutcome;
 use crate::types::{Point, Size};
 
+mod both_hosts;
+
 type Count = Rc<Cell<usize>>;
 
 fn counter() -> (Count, impl Fn() + 'static) {
@@ -39,6 +41,16 @@ fn touch(app: &mut WgpuApp, phase: TouchPhase, finger: u64, point: Point) {
     let touch = contact(app, phase, finger, point);
     app.own_window_event(WindowEvent::Touch(touch), &mut None);
 }
+
+/// The same touch on a host without the events of winit.
+fn own_touch(app: &mut WgpuApp, phase: TouchPhase, finger: u64, point: Point) {
+    let touch = contact(app, phase, finger, point);
+    app.handle_touch(&touch);
+}
+
+type SendTouch = fn(&mut WgpuApp, TouchPhase, u64, Point);
+
+const HOSTS: [(&str, SendTouch); 2] = [("winit", touch), ("own", own_touch)];
 
 fn contact(app: &WgpuApp, phase: TouchPhase, finger: u64, point: Point) -> Touch {
     let scale = app.cursor_scale_factor();
@@ -452,13 +464,8 @@ fn add_toast(app: &mut WgpuApp) -> Point {
 /// finger is down and once both are lifted.
 fn a_finger_beside(add: fn(&mut WgpuApp) -> Point, as_expected: fn(&WgpuApp, bool) -> bool) {
     use TouchPhase::{Ended, Started};
-    let winit: fn(&mut WgpuApp, TouchPhase, u64, Point) = touch;
-    let own: fn(&mut WgpuApp, TouchPhase, u64, Point) = |app, phase, finger, point| {
-        let touch = contact(app, phase, finger, point);
-        app.handle_touch(&touch);
-    };
     let mut wrong = Vec::new();
-    for (host, send) in [("winit", winit), ("own", own)] {
+    for (host, send) in HOSTS {
         for first_up in [1, 2] {
             let (count, press) = counter();
             let mut app = app(Button::new("Add").on_press(press));

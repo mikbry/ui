@@ -69,6 +69,18 @@ impl HoverCards {
 }
 
 impl WgpuApp {
+    /// A finger gave the focus that there is now. It does not hover, so that
+    /// focus opens no card.
+    #[cfg(native_shell)]
+    pub(super) fn focused_by_finger(&mut self) {
+        let Some(core) = &self.core else { return };
+        let core = core.borrow();
+        self.hover_cards.sources[1] = self
+            .interaction
+            .focused_node
+            .filter(|&id| hover_card::enabled(core.tree(), id));
+    }
+
     /// Pointer and focus can be on different triggers. The most recent
     /// ingress wins, and an old, stationary source cannot steal it back.
     pub(super) fn update_hover_cards(&mut self, now: Instant) -> (bool, Option<Instant>) {

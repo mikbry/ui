@@ -241,6 +241,7 @@ breaking changes can land on minor bumps).
 - **Platform trait in `mikui-core` (#1235).** `mikui_core::platform` gains `Platform` (ADR 0022) with its neutral types, a cross-thread `WakeHandle` with a latest-value mailbox, a Cut helper that deletes only after the clipboard write succeeds, and `TestPlatform`, which needs no window system. `MikuiError` gains a `Platform` variant. No host is ported yet: `PlatformHost` stays until the last one is.
 
 ### Fixed
+- **A tap on the trigger of a `HoverCard` no longer opens its card in native windows (#1479).** The card opened after its delay although no pointer rested there. A mouse that rests, and the keyboard focus, open it as before.
 - **`sm:gap-*` and `md:gap-*` apply in rows, columns and tables on the canvas and in native windows (#1369),** as they do in the browser. Equal-width columns still take no gap from a class there.
 - **A `Separator` that lies between two pixels is drawn on the one a browser chooses (#1369),** on the canvas and in native windows. It stood 1 px too high there.
 - **A control that gets the focus in the browser canvas comes into view, through the page too (#1430).** Tab, the arrow keys, an assistive technology and `focus()` scroll the canvas's scroll areas, the page, its scrolling elements and a frame as far as the control and its ring need, and typing keeps the line of the caret in view; a click and a control already in view move nothing, and with reduced motion the page jumps instead of gliding.
