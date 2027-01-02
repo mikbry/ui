@@ -9,7 +9,7 @@ import { joinRuns } from './compare-parts.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
 import { readPage } from './structure-read.mjs';
 import { panelOf } from './panel-read.mjs';
-import { inkOf } from './viewer-ink.mjs';
+import { glyphOf, inkOf } from './viewer-ink.mjs';
 import { compareMotion, comparePanels, TIMES } from './viewer-motion.mjs';
 import { beyond, compareStructure, describeFinding, exampleRead, structureSection } from './viewer-structure.mjs';
 
@@ -1145,4 +1145,99 @@ test('the differences that nobody sees have a heading of their own', () => {
     notCompared: [{ reason: role('link', 'button'), count: 5 }, { reason: 'the pane states no panel', count: 1 }],
   }]);
   assert.match(table, /Differences that nobody sees:\n\n- nobody sees it: the role is link, in the reference button: 5\n\nNot compared:\n\n- the pane states no panel: 1\n/);
+});
+
+// ---- the glyphs of Spinners ----
+
+// Crops of the captures at rest: a row of cells for each pane, Lucide's "loader",
+// the standard arc at four sizes, in two Badges and in an Empty.
+// Each column's `[x, width, y in its row]`. The canvas names no Spinner in a Badge.
+const COLUMNS = {
+  'loader': [4, 16, 4], 'arc-12': [44, 12, 4], 'arc-16': [84, 16, 4], 'arc-24': [124, 24, 4], 'arc-32': [164, 32, 4],
+  'in-badge': [204.1, 12, 4], 'in-badge-outline': [244.4, 12, 4], 'in-empty': [284, 16, 4.3],
+};
+const glyphs = Object.fromEntries(['reference', 'dom', 'webgpu'].map((pane, row) => [pane, Object.fromEntries(Object.entries(COLUMNS)
+  .filter(([name]) => pane !== 'webgpu' || !name.startsWith('in-badge'))
+  .map(([name, [x, size, y]]) => [name, { x, y: y + 40 * row, width: size, height: size }]))]));
+const sheet = (theme, scale) => ({ image: decodePixels(readFileSync(new URL(`spinner-glyphs-${theme}-${scale}x.png`, folder))), origin: { x: 0, y: 0 } });
+/**
+ * What the comparison says of the Spinner in one column of the reference and, at the
+ * same place of its row, the one that `pane` has in the column `shown`.
+ */
+function glyphsOf(theme, scale, pane, column, shown = column) {
+  const row = { id: 'one', x: 0, y: 0, width: 320, height: 120 };
+  const read = (boxes, canvas) => ({
+    rows: [row], texts: [], background: [255, 255, 255],
+    controls: canvas ? boxes.map(box => ({ ...box, kind: 'status', slot: '', label: '', border: null })) : [],
+    ...(canvas ? { canvas: true } : { spinners: boxes }),
+  });
+  const wanted = glyphs.reference[column], other = glyphs[pane][shown];
+  const { image } = sheet(theme, scale);
+  const pictures = [{ image, origin: { x: 0, y: 0 } }, { image, origin: { x: other.x - wanted.x, y: other.y - wanted.y } }];
+  const box = { x: wanted.x, y: wanted.y, width: other.width, height: other.height };
+  const found = compareStructure(read([wanted]), read([box], pane === 'webgpu'), { scale, images: pictures, only: true });
+  return { words: found.findings.map(describeFinding), levels: found.findings.map(f => f.level), notCompared: found.notCompared };
+}
+const everyCapture = ['light', 'dark'].flatMap(theme => [1, 2].flatMap(scale => ['dom', 'webgpu'].map(pane => [theme, scale, pane])));
+
+test('one glyph drawn by the canvas and by the browser is the same at every size, also at a fraction of a pixel', () => {
+  for (const [theme, scale, pane] of everyCapture) {
+    assert.ok(Object.values(glyphs[pane]).some(box => box.x % 1 || box.y % 1), `${pane} has no box at a fraction of a pixel`);
+    for (const column of Object.keys(glyphs[pane])) {
+      const found = glyphsOf(theme, scale, pane, column);
+      assert.deepEqual([found.words, found.notCompared], [[], []], `${theme} ${scale}x ${pane} ${column}`);
+    }
+  }
+});
+
+test('the arc in the place of another glyph is wrong, whichever side has it', () => {
+  for (const [theme, scale, pane] of everyCapture) {
+    for (const arc of Object.keys(glyphs[pane]).filter(column => column !== 'loader')) {
+      for (const [column, shown] of [['loader', arc], [arc, 'loader']]) {
+        const found = glyphsOf(theme, scale, pane, column, shown);
+        const name = `${theme} ${scale}x ${pane} ${column} ${shown}`;
+        assert.deepEqual([found.levels, found.notCompared], [['wrong'], []], name);
+        assert.match(found.words[0], new RegExp(`^Spinner at ${scale}x: ink in other places is \\d\\d %, in the reference 0 %$`), name);
+      }
+    }
+  }
+});
+
+test('a Spinner that paints nothing where the reference has ink is wrong', () => {
+  const box = { x: 4, y: 4, width: 16, height: 16 };
+  const row = { rows: [{ id: 'one', x: 0, y: 0, width: 40, height: 40 }], texts: [], background: [255, 255, 255] };
+  const dom = { ...row, controls: [], spinners: [box] };
+  const canvas = { ...row, controls: [{ ...box, kind: 'status', slot: '', label: '', border: null }], canvas: true };
+  for (const theme of ['light', 'dark']) {
+    for (const scale of [1, 2]) {
+      // The same box 20 px further right holds only the ground.
+      const glyph = sheet(theme, scale), blank = { ...glyph, origin: { x: 20, y: 0 } };
+      for (const pane of [dom, canvas]) {
+        const found = compareStructure(dom, pane, { scale, images: [glyph, blank], only: true });
+        assert.deepEqual(found.findings.map(f => [describeFinding(f), f.level]), [[`Spinner at ${scale}x: glyph is not to be seen, in the reference painted`, 'wrong']], `${theme} ${scale}x`);
+        assert.deepEqual(found.notCompared, []);
+      }
+      // A reference without ink tells nothing of the pane.
+      const none = compareStructure(dom, dom, { scale, images: [blank, glyph], only: true });
+      assert.deepEqual([none.findings, none.notCompared.map(n => n.reason)], [[], ['Spinner: too little contrast with its ground']]);
+    }
+  }
+});
+
+test('a Spinner that cannot be compared says why, and a read without them says nothing', () => {
+  const box = { x: 4, y: 4, width: 16, height: 16 };
+  const read = more => ({ rows: [{ id: 'one', x: 0, y: 0, width: 280, height: 120 }], texts: [], controls: [], background: [255, 255, 255], ...more });
+  const picture = sheet('light', 1);
+  const reasons = (reference, pane) => compareStructure(read(reference), read(pane), { scale: 1, images: [picture, picture], only: true }).notCompared.map(n => n.reason);
+  assert.deepEqual(reasons({ spinners: [box] }, { canvas: true }), ['Spinner: the pane names none at the place of one in the reference']);
+  assert.deepEqual(reasons({ spinners: [box] }, { spinners: [box, { ...box, x: 84 }] }), ['Spinner: the reference has none at the place of one in the pane']);
+  assert.deepEqual(reasons({}, { spinners: [box] }), []);
+  assert.equal(glyphOf(picture.image, 1, picture.origin, { ...box, x: 24 }, 4).reason, 'too little contrast with its ground');
+  assert.equal(glyphOf(picture.image, 1, picture.origin, { ...box, x: 0 }, 4).reason, 'the box reaches the edge of the picture');
+});
+
+test('what a page lists as its Spinners is read from the row of its example', () => {
+  const rows = [{ id: 'one', x: 10, y: 20, width: 100, height: 80 }];
+  const page = { rows, texts: [], controls: [], spinners: [{ x: 30, y: 60, width: 16, height: 16 }, { x: 30, y: 200, width: 16, height: 16 }] };
+  assert.deepEqual(exampleRead(page, 'one').spinners, [{ x: 20, y: 40, width: 16, height: 16 }]);
 });

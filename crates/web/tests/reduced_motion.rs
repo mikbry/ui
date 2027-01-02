@@ -686,6 +686,116 @@ fn assert_shared_preference_controls_transitions(doc: &Document) {
     style.remove();
 }
 
+fn assert_measured_turn(arc: &Element) {
+    use mikui_style::measured::shadcn_nova::spinner::ROOT_ANGLE;
+
+    let duration = format!("{}s", ROOT_ANGLE.duration.as_secs_f32());
+    let [x1, y1, x2, y2] = ROOT_ANGLE.keyframes[0].easing;
+    assert_eq!(computed(arc, "animation-name"), "mikui-spinner");
+    assert_eq!(computed(arc, "animation-duration"), duration);
+    assert_eq!(
+        computed(arc, "animation-timing-function"),
+        format!("cubic-bezier({x1}, {y1}, {x2}, {y2})")
+    );
+    assert_eq!(computed(arc, "animation-iteration-count"), "infinite");
+}
+
+#[wasm_bindgen_test]
+fn spinner_takes_the_measured_size_of_its_place() {
+    use mikui_core::components::{
+        Badge, Button, ButtonIconPosition, InputGroup, InputGroupAlign, Spinner, TextField,
+    };
+    use mikui_runtime::{ButtonSize, NodeKind};
+    use mikui_style::element::ButtonIconSize;
+    use mikui_style::measured::shadcn_nova::spinner::{root_height, root_width, Place};
+
+    let doc = document();
+    let style = doc.create_element("style").unwrap();
+    // A host's utility, in the layer Tailwind puts it in.
+    style.set_text_content(Some(&format!(
+        "{}@layer utilities {{ .size-8 {{ width: 2rem; height: 2rem }} }}",
+        mikui_web::DEFAULT_COMPONENT_CSS
+    )));
+    doc.head().unwrap().append_child(&style).unwrap();
+    let button = |size| {
+        Button::new("Save")
+            .size(size)
+            .loading(ButtonIconPosition::Start)
+    };
+    let sized = [
+        (ButtonSize::Xs, Place::Xs),
+        (ButtonSize::Sm, Place::Sm),
+        (ButtonSize::Default, Place::Default),
+        (ButtonSize::IconXs, Place::IconXs),
+    ];
+    let mut app = Mikui::new();
+    for (size, _) in sized {
+        app = app.child(button(size));
+    }
+    let app = app
+        .child(Badge::new("Syncing").spinner(ButtonIconPosition::End))
+        .child(Spinner::new())
+        .child(Spinner::new().class("size-8"))
+        .child(button(ButtonSize::Inline))
+        .child(button(ButtonSize::Sm).class("chosen"))
+        .child(
+            InputGroup::new(TextField::new(""))
+                .nova()
+                .addon_end_action(InputGroupAlign::InlineEnd, button(ButtonSize::Xs))
+                .addon_end_action(InputGroupAlign::InlineEnd, button(ButtonSize::IconXs)),
+        );
+    let (mut tree, _) = app.into_parts();
+    let chosen = tree
+        .nodes()
+        .find(|node| node.class.raw() == "chosen")
+        .map(|node| node.id)
+        .unwrap();
+    assert!(matches!(
+        tree.get(chosen).unwrap().kind,
+        NodeKind::Button(_)
+    ));
+    tree.set_presentation(chosen, ButtonIconSize(20));
+    let owner = Rc::new(RefCell::new(tree));
+    let wrapper = render_tree(
+        &owner.borrow(),
+        &doc,
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    doc.body().unwrap().append_child(&wrapper).unwrap();
+
+    let generated = |place| (root_width(place).unwrap(), root_height(place));
+    let inline = mikui_style::button::button("inline", false).icon as f32;
+    let expected: Vec<_> = sized
+        .iter()
+        .map(|&(_, place)| generated(place))
+        .chain([
+            generated(Place::Badge),
+            generated(Place::Alone),
+            (32.0, 32.0),
+            (inline, inline),
+            (20.0, 20.0),
+            generated(Place::Xs),
+            // The group chooses its `icon-xs` actions' icon size.
+            generated(Place::IconXs),
+        ])
+        .collect();
+    let spinners = wrapper.query_selector_all("svg.mikui-spinner").unwrap();
+    assert_eq!(spinners.length() as usize, expected.len());
+    for (index, (width, height)) in expected.into_iter().enumerate() {
+        let spinner: Element = spinners.item(index as u32).unwrap().unchecked_into();
+        assert_eq!(
+            (computed(&spinner, "width"), computed(&spinner, "height")),
+            (format!("{width}px"), format!("{height}px")),
+            "spinner {index}"
+        );
+    }
+    wrapper.remove();
+    style.remove();
+}
+
 #[wasm_bindgen_test]
 async fn spinner_is_a_named_status_with_motion_only_while_visible() {
     use mikui_core::components::Spinner;
@@ -736,9 +846,7 @@ async fn spinner_is_a_named_status_with_motion_only_while_visible() {
     if system_reduced {
         assert_eq!(transition_count(&arc), 0);
     } else {
-        assert_eq!(computed(&arc, "animation-duration"), "1s");
-        assert_eq!(computed(&arc, "animation-timing-function"), "linear");
-        assert_eq!(computed(&arc, "animation-iteration-count"), "infinite");
+        assert_measured_turn(&arc);
         assert_eq!(transition_count(&arc), 1);
         // The first browser frames can share a timestamp during startup.
         let before = computed(&arc, "transform");
@@ -751,6 +859,7 @@ async fn spinner_is_a_named_status_with_motion_only_while_visible() {
         assert_ne!(before, computed(&arc, "transform"));
     }
     set_reduced_motion(true);
+    assert_eq!(computed(&arc, "animation-name"), "none");
     assert_eq!(transition_count(&arc), 0);
     assert_eq!(computed(&arc, "transform"), "none");
     assert_eq!(icon.get_bounding_client_rect().width(), 16.0);

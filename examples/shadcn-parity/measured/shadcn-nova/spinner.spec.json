@@ -1,0 +1,92 @@
+{
+  "page": "spinner-specimens",
+  "panels": true,
+  "rendered": true,
+  "verify": {
+    "renderers": ["dom", "webgpu"],
+    "control": "{specimen} .mikui-spinner",
+    "holder": "button, [data-slot=badge]",
+    "skip": { "place": "field" },
+    "skipReason": "our Field takes a control, so it cannot hold a Spinner",
+    "stillReason": "the reference keeps turning there, and ours stands still at the angle 0 and asks for no frames"
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing",
+  "specimen": "[data-specimen-place={place}]",
+  "axes": {
+    "place": [
+      "alone",
+      "default",
+      "xs",
+      "sm",
+      "lg",
+      "icon-xs",
+      "icon-sm",
+      "icon",
+      "icon-lg",
+      "badge",
+      "group",
+      "field"
+    ]
+  },
+  "states": [
+    "rest"
+  ],
+  "inheritable": {
+    "color": "rgb(1, 2, 3)"
+  },
+  "parts": {
+    "spinner/root": {
+      "selector": "{specimen} [data-slot=spinner]",
+      "web": ".mikui-spinner",
+      "animates": "> *",
+      "target": {
+        "tag": "svg"
+      }
+    }
+  },
+  "on": {
+    "place": {
+      "default": ":is(.btn[data-size=default]:not([data-slot=button-group] > *) > *)",
+      "xs": ":is(.btn[data-size=xs]:not([data-slot=button-group] > *) > *)",
+      "sm": ":is(.btn[data-size=sm]:not([data-slot=button-group] > *) > *)",
+      "lg": ":is(.btn[data-size=lg]:not([data-slot=button-group] > *) > *)",
+      "icon-xs": ":is(.btn[data-size=icon-xs]:not([data-slot=button-group] > *) > *)",
+      "icon-sm": ":is(.btn[data-size=icon-sm]:not([data-slot=button-group] > *) > *)",
+      "icon": ":is(.btn[data-size=icon]:not([data-slot=button-group] > *) > *)",
+      "icon-lg": ":is(.btn[data-size=icon-lg]:not([data-slot=button-group] > *) > *)",
+      "badge": ":is([data-slot=badge] > *)",
+      "group": ":is([data-slot=button-group] > .btn > *)",
+      "field": ":is([data-slot=field] > *)"
+    }
+  },
+  "excluded": {
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
+    "caret-color": "follows the text colour, as currentColor",
+    "-webkit-text-fill-color": "follows the text colour, as currentColor",
+    "-webkit-text-stroke-color": "follows the text colour, as currentColor",
+    "column-rule-color": "follows the text colour, as currentColor",
+    "row-rule-color": "follows the text colour, as currentColor",
+    "text-decoration-color": "follows the text colour, as currentColor",
+    "text-emphasis-color": "follows the text colour, as currentColor",
+    "stroke": "an attribute of the glyph, which no class changes and each renderer draws",
+    "stroke-width": "an attribute of the glyph, which no class changes and each renderer draws",
+    "stroke-linecap": "an attribute of the glyph, which no class changes and each renderer draws",
+    "stroke-linejoin": "an attribute of the glyph, which no class changes and each renderer draws",
+    "fill": "an attribute of the glyph, which no class changes and each renderer draws",
+    "transform-origin": "the middle of the box, the initial value, which follows the size",
+    "perspective-origin": "the middle of the box, the initial value, which follows the size",
+    "cursor": "what holds the Spinner gives it: the Spinner declares none",
+    "pointer-events": "what holds the Spinner gives it: the Spinner declares none",
+    "user-select": "what holds the Spinner gives it: the Spinner declares none",
+    "font-size": "what holds the Spinner gives it: the Spinner declares none",
+    "font-weight": "what holds the Spinner gives it: the Spinner declares none",
+    "line-height": "what holds the Spinner gives it: the Spinner declares none",
+    "text-align": "what holds the Spinner gives it: the Spinner declares none",
+    "text-wrap-mode": "what holds the Spinner gives it: the Spinner declares none",
+    "min-width": "no minimum is declared",
+    "min-height": "no minimum is declared",
+    "min-inline-size": "no minimum is declared",
+    "min-block-size": "no minimum is declared",
+    "box-sizing": "the page's base style: with no border and no padding it changes no size"
+  }
+}

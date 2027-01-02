@@ -393,6 +393,11 @@ with a picture or an unknown surface behind it, too little contrast, too little
 ink, or something else in its box, and a text that the page draws over the
 canvas. A pane that cannot be read at 2x is listed with its reason. The
 measure is [viewer-ink.mjs](viewer-ink.mjs).
+From the same captures, each **Spinner** that both panes name is compared by
+where its ink lies in its box (the share in each cell of a 4 by 4 raster, `wrong`
+when more than 20 % is in other cells, or when nothing is painted where the
+reference has ink), so another or a missing glyph is found; the canvas
+names none inside a Button or Badge, which is listed as not compared.
 
 The canvas states no border, so a line drawn too thin shows only in pixels. From
 the same captures, the **edge** of each pair of controls of which the reference
@@ -754,7 +759,8 @@ Checkbox and Slider are measured. Button is measured, and only the DOM is drawn
 from its generated rules. [Badge](#badge) is measured too, and both the DOM and
 the canvas are drawn from its values. A viewer example that uses one needs no stand-in entry, and
 `src/viewer_stand_ins.rs` reports an example that mounts fewer switches than its
-reference does, or a native Select where its reference has a Select with a list. `Toggle` without `pressed` is the same control as `Switch`.
+reference does, or a native Select where its reference has a Select with a list. `Toggle` without `pressed` is the same control as `Switch`. [Spinner](#spinner) is measured too, and both the DOM and
+the canvas are drawn from its values.
 [`measured/`](measured) holds one folder per design system:
 `system.json` (reference page, themes, directions, colour and radius variables,
 pinned files), and for each component a hand-written `<component>.spec.json` and
@@ -769,8 +775,10 @@ To add a component, after `./build.sh`:
    `drive` say what is measured and how it is reached; `on` gives the DOM
    selector of each axis value; `excluded` lists properties left out, each with
    its reason. A `page` other than the component's own examples shows every
-   combination (`viewer-reference/switch-specimens.tsx`). Without `verify`,
-   `byExample` leaves out our instances in the examples where the reference has none.
+   combination (`viewer-reference/switch-specimens.tsx`).
+   `animates` puts the part's animation on what is inside it, such as `> *`.
+   Without `verify`, `byExample` leaves out our instances in the examples where
+   the reference has none.
 2. `node measured/measure.mjs <system> <component>` writes the data.
    `node measured/generate.mjs` writes the DOM rules and the Rust values.
 3. Use the generated values in both renderers. Structure and behaviour are
@@ -807,6 +815,18 @@ The four Button specs (`button`, `button-size`, `button-link` and
 `button-link-size`) share one page and name the DOM only, so their WebGPU side is
 not checked yet. `verify.mjs` does not yet read a stored `inherit` or `mix`
 value: such a cell is reported as a difference.
+
+The Spinner's spec names what `animates` inside ours. Beside the stored cells,
+every Spinner of its specimens page is then compared with the reference's, in
+DOM and WebGPU: its size, its place in its Button or Badge, the colour it
+inherits, and, with the clock stopped at the same times, the angle (within 0.1
+degree in DOM, 0.5 on the canvas), the pivot, and in DOM the timing. A place is
+held to 0.05 px in DOM and 0.5 px on the canvas, which rounds layout. Two things
+are not compared. Our `Field` takes a control, so it holds no Spinner. Under
+reduced motion the reference keeps turning, while ours stands still at the angle
+0 in both and asks for no frames: only ours is checked. Our loading Button is
+disabled, and the reference's page has an enabled one: the canvas colour is
+compared with the reference's faded as ours in DOM is.
 
 For a spec without it, `verify.mjs` does not cover: states other than rest, boxes
 and layout (each component's `verify-*.mjs` does that), anything the WebGPU
@@ -1574,12 +1594,25 @@ maps to `Spinner::new()`, a passive 16 px status named “Loading”.
 Use `.label("Saving changes")` for a task-specific name. Hide the node
 or remove it when work finishes.
 
-DOM exposes a named status and uses the inherited foreground. Native WGPU
-uses the same one-second turn with Slug and bitmap. Reduced motion keeps
-the arc still. The opt-in AppKit adapter exposes the name as nonfocusable
-static text. Screen readers decide whether to announce it. Console displays
-the name and adds dots when space permits. The opt-in canvas shares the
-static WGPU drawing only.
+`.icon(...)` turns a glyph of your own in place of the arc; without `slug`, a
+canvas and a native window keep the arc. A loading Button's Spinner is 16 px in
+every size, except `inline` and a chosen icon size, which it follows. A Badge's
+is 12 px. On the canvas and in native windows `size-N` sets the size, and `w-*`
+or `h-*` wins over it.
+
+DOM exposes a named status and uses the inherited foreground. It, native WGPU
+(Slug and bitmap) and the canvas turn once a second, as measured. The opt-in
+canvas runs no clock: its host turns the Spinner with
+`CanvasHandle::set_animation_time`. Under reduced motion the reference keeps
+turning; ours stands still on purpose (on the canvas the host stops it). The
+opt-in AppKit adapter exposes the name as nonfocusable static text. Screen
+readers decide whether to announce it. Console displays the name and adds dots
+when space permits.
+
+`node measured/verify.mjs spinner`, from this folder, compares the DOM and the
+canvas with the reference: each instance's size, place, colour, angle and
+pivot, and in DOM the timing. The Field place is not compared; [Measured
+components](#measured-components-1367) gives the tolerances.
 
 Open **Feedback → Spinner** in the catalogue. The window checks exercise
 presentation, reduced motion and preview replacement. The [Chrome check](../web-showcase/README.md#spinner)

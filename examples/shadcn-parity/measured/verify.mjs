@@ -33,7 +33,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { CANVAS_API, CANVAS_BACKDROP, trackMessagePaint } from '../canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from '../measure-input-text.mjs';
 import {
-  boxes, cellValues, drive, easing, expand, fill, layers, lost, matches as present, pageName, pageParts, pages, round, verifiedPages,
+  angleApart, angleOf, boxes, cellValues, drive, easing, expand, fill, fixedPoint, layers, lost, matches as present,
+  pageName, pageParts, pages, round, verifiedPages,
 } from './measure.mjs';
 
 import { PLACE, contentOf, targets } from './content.mjs';
@@ -53,6 +54,11 @@ const PAINTED_OPACITY = 0.005;
 const SNAP = 0.02;
 // How far a box may be from the measured one, in CSS pixels.
 const BOX = 0.05;
+// The same for what the canvas lays out, which may round to whole pixels.
+const CANVAS_PLACE = 0.5;
+// How far a turn may be from the reference's at the same time, in degrees.
+const DOM_ANGLE = 0.1;
+const PAINTED_ANGLE = 0.5;
 // How long a page may take to load or settle.
 const WAIT_MS = Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000);
 const CORNERS = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map(c => `border-${c}-radius`);
@@ -63,7 +69,7 @@ const differences = new Set();
 // Notes are printed, and fail nothing. Each is a heading with its properties.
 const notes = new Map();
 const note = (heading, property) => notes.set(heading, (notes.get(heading) ?? new Set()).add(property));
-const compared = { dom: 0, webgpu: 0 };
+const compared = { dom: 0, webgpu: 0, turns: { dom: 0, webgpu: 0 } };
 // Part states and elements of content compared in DOM, by component.
 const states = new Map(), contents = new Map();
 const count = (tally, component) => tally.set(component, (tally.get(component) ?? 0) + 1);
@@ -104,23 +110,62 @@ function rgba(color) {
 const instances = selector => [...document.querySelectorAll(selector)];
 const exampleOf = element => element.closest('[data-example]')?.dataset.example ?? '';
 
-// Each instance's animations at each time, with the clock stopped there.
-function readAnimations(selector, fractions, properties, duration) {
+// Each instance's animations at each time, with the clock stopped there. With
+// `turned`, a selector of what turns inside an instance ('' for itself), each
+// also says where it stands in what holds it and what it has at each time.
+function readAnimations(selector, fractions, properties, duration, turned, holders) {
   return instances(selector).map(element => {
-    const animations = element.getAnimations().filter(a => !(a instanceof CSSTransition));
+    const target = turned ? element.querySelector(`:scope ${turned}`) : element;
+    const animations = target.getAnimations().filter(a => !(a instanceof CSSTransition));
     const timing = animations.map(a => {
-      const { duration, iterations, delay } = a.effect.getTiming();
+      const { duration, iterations, delay, direction } = a.effect.getTiming();
       return {
-        duration, delay, iterations: iterations === Infinity ? 'infinite' : iterations,
+        duration, delay, direction, iterations: iterations === Infinity ? 'infinite' : iterations,
         frames: a.effect.getKeyframes().map(k => [k.computedOffset, k.easing]),
       };
     });
-    const samples = fractions.map(fraction => {
+    const at = fraction => {
       for (const a of animations) { a.pause(); a.currentTime = fraction * duration; }
-      const style = getComputedStyle(element);
-      return Object.fromEntries(properties.map(p => [p, style.getPropertyValue(p)]));
+    };
+    if (turned === undefined) {
+      const samples = fractions.map(fraction => {
+        at(fraction);
+        const style = getComputedStyle(element);
+        return Object.fromEntries(properties.map(p => [p, style.getPropertyValue(p)]));
+      });
+      return { timing, samples };
+    }
+    at(0);
+    const holder = element.closest(holders);
+    const origin = holder?.getBoundingClientRect() ?? { x: 0, y: 0 };
+    const box = element.getBoundingClientRect();
+    const wrapper = element.closest('[data-specimen-place], [data-specimen-end]');
+    const axis = wrapper.dataset.specimenPlace !== undefined ? 'place' : 'end';
+    const own = getComputedStyle(element), moving = getComputedStyle(target);
+    let behind;
+    for (let node = (holder ?? element).parentElement; node && !behind; node = node.parentElement) {
+      const color = rgba(getComputedStyle(node).backgroundColor);
+      if (color[3] === 255) behind = color;
+    }
+    const samples = fractions.map(fraction => {
+      at(fraction);
+      const rect = element.getBoundingClientRect(), m = target.getScreenCTM();
+      return {
+        transform: getComputedStyle(target).transform,
+        matrix: [m.a, m.b, m.c, m.d, m.e, m.f],
+        centre: [rect.x + rect.width / 2 - origin.x, rect.y + rect.height / 2 - origin.y],
+        origin: [origin.x, origin.y],
+      };
     });
-    return { timing, samples };
+    return {
+      axis, value: axis === 'place' ? wrapper.dataset.specimenPlace : wrapper.dataset.specimenEnd,
+      held: !!holder, color: rgba(own.color),
+      fade: holder ? Number(getComputedStyle(holder).opacity) : 1, behind: behind ?? rgba('Canvas'),
+      box: { x: holder ? box.x - origin.x : 0, y: holder ? box.y - origin.y : 0, width: box.width, height: box.height },
+      style: Object.fromEntries(properties.map(p => [p,
+        (p.startsWith('animation') ? moving : own).getPropertyValue(p)])),
+      timing, samples,
+    };
   });
 }
 
@@ -236,7 +281,14 @@ const CLOCK = `window.frameRequests = 0;
   };
   window.cancelAnimationFrame = id => { cancelled.add(id); cancel(id); };`;
 
-async function readCanvas(url, kind, animation, lowest) {
+// Every custom node of one kind, as the painter was given it.
+const paintedNodes = kind => `const report = JSON.parse(api.debug_painted_nodes());
+  report.nodes = report.nodes.filter(node => node.kind === ${JSON.stringify(kind)});
+  return report;`;
+
+// `report` is the script that reads what is painted. `lowest` is the time of
+// the cycle left on the canvas when reduced motion starts.
+async function readCanvas(url, report, animation, lowest) {
   const read = {};
   await withPage(url, async cdp => {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 2000, deviceScaleFactor: 1, mobile: false });
@@ -251,9 +303,6 @@ async function readCanvas(url, kind, animation, lowest) {
       `${url}: the canvas is not ready`);
     await delay(500);
     const run = expression => evaluate(cdp, `(async () => { const api = ${CANVAS_API}; ${expression} })()`, { awaitPromise: true });
-    const report = `const report = JSON.parse(api.debug_painted_nodes());
-      report.nodes = report.nodes.filter(node => node.kind === ${JSON.stringify(kind)});
-      return report;`;
     const painted = time => `api.set_animation_time(${time}); ${report}`;
     const frames = () => evaluate(cdp, 'window.frameRequests');
     const asked = async () => {
@@ -410,7 +459,7 @@ function compareTiming(at, cell, ours) {
   }
   cell.animations.forEach((animation, i) => {
     const timing = ours.timing[i];
-    for (const name of ['delay', 'duration', 'iterations']) {
+    for (const name of ['delay', 'duration', 'iterations', 'direction']) {
       if (timing[name] !== animation[name]) differ(at, 'dom', `animation ${name}`, animation[name], timing[name]);
     }
     // A keyframe the reference does not write out may be left out of ours.
@@ -426,11 +475,13 @@ function compareTiming(at, cell, ours) {
   });
 }
 
-function compareSamples(at, renderer, expected, found, tolerance) {
+const distance = (a, b) => Math.abs(Number(a) - Number(b));
+
+function compareSamples(at, renderer, expected, found, tolerance, apart = distance) {
   TIMES.forEach((time, i) => {
     for (const [property, value] of Object.entries(expected.samples[i])) {
       const ours = found(i)[property];
-      if (!(Math.abs(Number(ours) - Number(value)) <= tolerance)) {
+      if (!(apart(ours, value) <= tolerance)) {
         differ(at, renderer, `${property} at ${time} of the cycle`, Number(value).toFixed(4), Number(ours).toFixed(4));
       }
     }
@@ -516,7 +567,7 @@ async function verifyPart(system, data, id, spec, theme, dir, { page, byExample 
 
   const reference = await readPane(`${origin}/${address}`, spec.every, animation, lowest, true);
   const dom = await readPane(`${origin}/mikui.html${query}`, spec.web, animation, lowest, false);
-  const canvas = await readCanvas(`${origin}/webgpu.html${query}`, spec.node, animation, lowest);
+  const canvas = await readCanvas(`${origin}/webgpu.html${query}`, paintedNodes(spec.node), animation, lowest);
   const referenceList = reference.styles.map((item, i) => ({ ...item, animation: reference.animations[i] }));
   if (!referenceList.length) throw new Error(`${address}: no instance`);
 
@@ -606,12 +657,18 @@ function readParts(parts, holds) {
     if (element.matches(state) !== expected) throw lost(element, selector, state, expected, point);
   }
   for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
-  return parts.map(({ selector, pseudo }) => {
+  return parts.map(({ selector, pseudo, animates }) => {
     const element = document.querySelector(selector);
     const computed = getComputedStyle(element, pseudo);
     const style = Object.fromEntries([...computed].filter(p => !p.startsWith('--'))
       .map(p => [p, computed.getPropertyValue(p)]));
-    const animations = element.getAnimations({ subtree: !!pseudo })
+    // What the reference animates on the part, ours may on an element inside it.
+    const turned = animates ? element.querySelector(`:scope ${animates}`) : element;
+    if (animates) {
+      const moving = getComputedStyle(turned);
+      for (const p of Object.keys(style).filter(p => p.startsWith('animation'))) style[p] = moving.getPropertyValue(p);
+    }
+    const animations = turned.getAnimations({ subtree: !!pseudo })
       .filter(a => (a.effect.pseudoElement ?? null) === pseudo).length;
     return { style, animations };
   });
@@ -726,7 +783,7 @@ async function verifyCells(system, spec, data, page) {
     const made = !!pseudo && !part.pseudo;
     const cells = new Map(expand(data.parts[id]));
     const said = new Set([...cells.values()].flatMap(cell => [...cell.differs, ...cell.target]));
-    return { id, selector, pseudo: pseudo ? `::${pseudo}` : null, made, cells, said, when: part.when };
+    return { id, selector, pseudo: pseudo ? `::${pseudo}` : null, made, cells, said, when: part.when, animates: part.animates };
   });
   const visited = new Set();
   // The pointers a state is reached with: once over each thing it can be on.
@@ -762,7 +819,7 @@ async function verifyCells(system, spec, data, page) {
         release: spec.release,
         away: spec.away?.find(({ when }) => Object.entries(when).every(([name, value]) => axis[name] === value))?.by,
         pointers: pointers.map(pointer => fill(pointer.web, { specimen })),
-        parts: here.map(part => ({ selector: `${specimen} ${part.selector}`, pseudo: part.pseudo })),
+        parts: here.map(part => ({ selector: `${specimen} ${part.selector}`, pseudo: part.pseudo, animates: part.animates })),
       });
     }
     for (const instance of instances) {
@@ -861,9 +918,150 @@ async function verifyPage(system, spec, data, page, skipped) {
   }
 }
 
+// What turns: every instance of one page, by its wrapper, against the reference's
+// at the same times. The canvas's are paired with them from top to bottom.
+async function verifyTurns(system, spec, data, page) {
+  const [id, part] = Object.entries(spec.parts).find(([, part]) => part.animates);
+  const at = { component: data.component, part: id, cell: `theme=${page.theme},dir=${page.dir}` };
+  const address = fill(system.url, { component: spec.page, ...page.query });
+  const query = new URL(address, origin).search;
+  const skipped = ({ axis, value }) => (spec.verify.skip ?? {})[axis] === value;
+  const cells = new Map(expand(data.parts[id]));
+  const cellOf = place => cells.get(`theme=${page.theme},dir=${page.dir},state=rest,place=${place}`);
+  // The first place stands in nothing that holds it.
+  const first = cellOf(spec.axes.place[0]);
+  const animation = first.animations[0];
+  const properties = first.differs;
+  const read = async (url, selector, turned, still) => {
+    const found = {};
+    await open(url, selector, async cdp => {
+      await until(cdp, `document.getAnimations().length > 0`, `${url}: nothing animates`);
+      found.list = await evaluate(cdp, inPage(readAnimations, selector, TIMES, properties, animation.duration, turned, spec.verify.holder));
+      if (!still) return;
+      await motion(cdp, 'reduce');
+      await evaluate(cdp, 'location.reload()');
+      await until(cdp, `document.readyState === 'complete' && !!document.querySelector(${JSON.stringify(selector)})
+        && matchMedia('(prefers-reduced-motion: reduce)').matches`, `${url}: not loaded again`);
+      await evaluate(cdp, `(${settle})()`, { awaitPromise: true });
+      found.still = await evaluate(cdp, inPage((selector, turned) => instances(selector).map(element => {
+        const target = element.querySelector(`:scope ${turned}`);
+        return { animations: target.getAnimations().length, transform: getComputedStyle(target).transform };
+      }), selector, turned));
+    });
+    return found;
+  };
+  // The pivot: the reference's box stays about it, and ours has one point that
+  // its turn does not move.
+  const turns = (item, ours) => ({ samples: item.samples.map(sample => {
+    const angle = angleOf(sample.transform);
+    if (angleApart(angle, 0) < 1) return { angle };
+    const point = ours && fixedPoint(item.samples[0].matrix, sample.matrix);
+    const [x, y] = ours ? [point?.[0] - sample.origin[0], point?.[1] - sample.origin[1]] : sample.centre;
+    return { angle, x: item.held ? x : x - item.samples[0].centre[0], y: item.held ? y : y - item.samples[0].centre[1] };
+  }) });
+  const split = (read, name) => ({ samples: read.samples.map(sample => Object.fromEntries(
+    Object.entries(sample).filter(([key]) => (key === 'angle') === (name === 'angle')))) });
+
+  const url = `${origin}/mikui.html${query}`;
+  // One browser at a time: this runs in one slot of the pool.
+  const reference = await read(`${origin}/${address}`, fill(part.selector, { specimen: '' }).trim(), '');
+  const dom = await read(url, part.web, part.animates, true);
+  const theirs = reference.list.filter(item => !skipped(item));
+  const name = item => `${item.axis}=${item.value}`;
+  const ours = new Map(dom.list.map((item, i) => [name(item), { ...item, still: dom.still[i] }]));
+  const names = theirs.map(name);
+  if (theirs.length === 0 || ours.size !== dom.list.length || !isDeepStrictEqual(names, [...ours.keys()])) {
+    differ(at, 'dom', 'places', names.join(' '), dom.list.map(name).join(' '));
+  }
+  for (const item of theirs) {
+    const found = ours.get(name(item));
+    if (!found) continue;
+    const here = { ...at, cell: `${at.cell},${name(item)}` };
+    compared.turns.dom++;
+    for (const [side, value] of Object.entries(item.box)) {
+      if (!(Math.abs(found.box[side] - value) <= BOX)) differ(here, 'dom', `place in its holder ${side}`, value, found.box[side]);
+    }
+    if (item.color.some((v, i) => Math.abs(v - found.color[i]) > 1)) differ(here, 'dom', 'colour', item.color, found.color);
+    for (const property of properties) {
+      if (!matches(item.style[property], found.style[property], property)) {
+        differ(here, 'dom', property, item.style[property], found.style[property]);
+      }
+    }
+    // A place at the end has no cells of its own.
+    const cell = item.axis === 'place' ? cellOf(item.value) : first;
+    compareTiming(here, cell, item);
+    compareTiming(here, cell, found);
+    const [expected, shown] = [turns(item), turns(found, true)];
+    compareSamples(here, 'dom', split(expected, 'angle'), i => shown.samples[i], DOM_ANGLE, angleApart);
+    compareSamples(here, 'dom', split(expected, 'pivot'), i => shown.samples[i], BOX);
+    if (found.still.animations !== 0) differ(here, 'dom', 'animations under reduced motion', 0, found.still.animations);
+    if (angleOf(found.still.transform) !== 0) differ(here, 'dom', 'angle under reduced motion', 0, angleOf(found.still.transform));
+  }
+  if (!spec.verify.renderers.includes('webgpu')) return;
+
+  // An eighth of a cycle is left on the canvas, so that standing at 0 is seen.
+  const canvas = await readCanvas(`${origin}/webgpu.html${query}`,
+    'const report = JSON.parse(api.debug_painted_turns()); report.nodes = []; return report;', animation, 0.125);
+  const painted = report => [...report.turns].sort((a, b) => a.pivot[1] - b.pivot[1]);
+  const rest = painted(canvas.rest);
+  if (rest.length !== theirs.length) return differ(at, 'webgpu', 'turning places', theirs.length, rest.length);
+  const holder = (report, [x, y]) => report.holders.map(({ box }) => box)
+    .filter(([left, top, width, height]) => x >= left && x <= left + width && y >= top && y <= top + height);
+  theirs.forEach((item, index) => {
+    const here = { ...at, cell: `${at.cell},${name(item)}` };
+    const quad = rest[index];
+    compared.turns.webgpu++;
+    const holders = holder(canvas.rest, quad.pivot);
+    if (holders.length !== (item.held ? 1 : 0)) differ(here, 'webgpu', 'holders', item.held ? 1 : 0, holders.length);
+    [item.box.width, item.box.height].forEach((side, i) => {
+      if (!(Math.abs(quad.size[i] - side) <= BOX)) differ(here, 'webgpu', i ? 'height' : 'width', side, quad.size[i]);
+    });
+    // What holds ours may be disabled, which fades it: the canvas paints that
+    // into the colour, as far as ours in DOM is faded.
+    const { fade } = ours.get(name(item)) ?? {};
+    const want = item.color.map((v, i) => i < 3 ? Math.round(fade * v + (1 - fade) * item.behind[i]) : v);
+    const color = quad.color?.map(v => Math.round(v * 255));
+    if (!color || want.some((v, i) => Math.abs(v - color[i]) > 1)) differ(here, 'webgpu', 'colour', want, color);
+    // Where the pivot is in its holder, or, alone, how far it has moved.
+    const place = (report, turn) => {
+      const [left, top] = item.held ? holder(report, turn.pivot)[0] ?? [NaN, NaN] : quad.pivot;
+      return [turn.pivot[0] - left, turn.pivot[1] - top];
+    };
+    const middle = item.held ? [item.box.x + item.box.width / 2, item.box.y + item.box.height / 2] : [0, 0];
+    const expected = turns(item);
+    const sampled = i => painted(canvas.samples[i])[index];
+    compareSamples(here, 'webgpu', split(expected, 'angle'), i => ({ angle: sampled(i)?.angle }), PAINTED_ANGLE, angleApart);
+    TIMES.forEach((time, i) => {
+      const turn = sampled(i);
+      // The pivot is the middle of what is turned,
+      turn?.pivot.forEach((v, axis) => {
+        if (!(Math.abs(v - turn.middle[axis]) <= BOX)) {
+          differ(here, 'webgpu', `pivot-${'xy'[axis]} from the middle at ${time} of the cycle`, turn.middle[axis], v);
+        }
+      });
+      // and stands in its holder where the reference's does.
+      const found = turn ? place(canvas.samples[i], turn) : [NaN, NaN];
+      found.forEach((v, axis) => {
+        if (!(Math.abs(v - middle[axis]) <= CANVAS_PLACE)) {
+          differ(here, 'webgpu', `pivot-${'xy'[axis]} at ${time} of the cycle`, middle[axis], v);
+        }
+      });
+    });
+    const still = painted(canvas.still)[index];
+    if (!(still && angleApart(still.angle, 0) <= PAINTED_ANGLE)) differ(here, 'webgpu', 'angle under reduced motion', 0, still?.angle);
+  });
+  const frames = (what, ok, expected, found) => ok || differ(at, 'webgpu', `frames asked in 500 ms ${what}`, expected, found);
+  frames('while visible', canvas.running > 0, 'some', canvas.running);
+  frames('scrolled out of view', canvas.hidden === 0, 0, canvas.hidden);
+  frames('scrolled back', canvas.shown > 0, 'some', canvas.shown);
+  frames('under reduced motion', canvas.reduced === 0, 0, canvas.reduced);
+}
+
 const began = Date.now();
 const progress = (data, page, renderer) => console.log(`[${Math.round((Date.now() - began) / 1000)} s] `
   + `${data.component} ${page.theme} ${page.dir}: ${renderer} done`);
+
+const hasTurning = spec => Object.values(spec.parts).some(part => part.animates);
 
 async function verifySpecimens(system, spec, data, list, beneath, sizes) {
   const renderers = new Set(spec.verify.renderers);
@@ -877,7 +1075,12 @@ async function verifySpecimens(system, spec, data, list, beneath, sizes) {
   const dom = renderers.has('dom')
     ? Promise.all(list.map(page => verifyPage(system, spec, data, page, skipped)
       .then(() => progress(data, page, 'DOM')))) : Promise.resolve();
-  const canvas = !renderers.has('webgpu') ? Promise.resolve([]) : Promise.all(list.map(async page => {
+  // What only turns is no shape of a node: one check reads both renderers.
+  const turning = hasTurning(spec);
+  const turn = page => pooled(() => verifyTurns(system, spec, data, page)).then(() => progress(data, page, 'turn'));
+  const turned = !turning ? Promise.resolve() : !DRAWS_ALONE ? Promise.all(list.map(turn))
+    : dom.then(async () => { for (const page of list) await turn(page); });
+  const canvas = turning || !renderers.has('webgpu') ? Promise.resolve([]) : Promise.all(list.map(async page => {
     // A component whose WebGPU parts are read in its own way names the module.
     const own = spec.verify.canvasCheck;
     const canvasCheck = own ? (await import(new URL(`../${own}`, import.meta.url))).canvasCheck : canvasPage;
@@ -887,7 +1090,7 @@ async function verifySpecimens(system, spec, data, list, beneath, sizes) {
     progress(data, page, 'WebGPU');
     return check.after();
   }));
-  const [, tallies] = await Promise.all([dom, canvas]);
+  const [, tallies] = await Promise.all([dom, canvas, turned]);
   const offPage = `${stored.length - here} cells are not on the page${spec.verify.skip ? ` (${JSON.stringify(spec.verify.skip)})` : ''}`;
   if (renderers.has('dom')) {
     const read = states.get(data.component) ?? 0;
@@ -904,7 +1107,14 @@ async function verifySpecimens(system, spec, data, list, beneath, sizes) {
         + `(${Object.keys(spec.verify.content).join(', ')}) with the reference`);
     }
   } else if (!spec.canvasOnly) console.log(`not verified: ${data.component} in DOM`);
+  if (spec.verify.skipReason) console.log(`not compared: ${data.component} where ${JSON.stringify(spec.verify.skip)}: ${spec.verify.skipReason}`);
   if (!renderers.has('webgpu')) return console.log(`not verified: ${data.component} in WebGPU`);
+  if (turning) {
+    console.log(`${data.component}: compared the place, colour and turn of ${compared.turns.dom} instances in DOM `
+      + `(angle within ${DOM_ANGLE} degree) and ${compared.turns.webgpu} in WebGPU (${PAINTED_ANGLE} degree) `
+      + `at ${TIMES.join(' ')} of the cycle`);
+    return console.log(`not compared: ${data.component} under reduced motion with the reference: ${spec.verify.stillReason}`);
+  }
   const sum = read => tallies.reduce((total, tally) => total + read(tally), 0);
   const largest = {};
   for (const tally of tallies) {
@@ -935,7 +1145,8 @@ async function main(args) {
   const found = new Set(), skipped = new Set();
   // Specimen pages fill the pool first, then the other components' parts, so
   // that the longest work does not start last.
-  const specimens = [], parts = [];
+  // What draws all the time goes last and alone where that is asked for.
+  const specimens = [], last = [], parts = [];
   for (const name of readdirSync(here).sort()) {
     const folder = join(here, name);
     if (!existsSync(join(folder, 'system.json'))) continue;
@@ -972,7 +1183,8 @@ async function main(args) {
         const cellsOf = named => named
           && new Map(expand(json(join(folder, `${named.component}.json`)).parts[named.part]));
         const beneath = cellsOf(under), sizes = cellsOf(border);
-        if (list.length) specimens.push(() => verifySpecimens(system, spec, data, list, beneath, sizes));
+        const started = DRAWS_ALONE && hasTurning(spec) ? last : specimens;
+        if (list.length) started.push(() => verifySpecimens(system, spec, data, list, beneath, sizes));
         // Once, with the first page.
         const { positions } = spec.verify;
         if (positions && mine(pages(system, spec)[0])) {
@@ -993,9 +1205,10 @@ async function main(args) {
       } else if (mine()) parts.push({ system, data, component, spec });
     }
   }
-  if (!specimens.length && !parts.length && !skipped.size) throw new Error(`nothing to verify in part ${part.join('/')}`);
+  if (!specimens.length && !last.length && !parts.length && !skipped.size) throw new Error(`nothing to verify in part ${part.join('/')}`);
   const running = specimens.map(start => start());
   if (DRAWS_ALONE) await Promise.all(running);
+  for (const start of last) await start();
   for (const { system, data, spec } of parts) {
     for (const [id, part] of Object.entries(spec.parts)) {
       for (const theme of Object.keys(system.themes)) {

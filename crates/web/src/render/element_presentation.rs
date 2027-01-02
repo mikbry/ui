@@ -406,14 +406,13 @@ fn refresh_button_feedback(
     let Some(document) = button.owner_document() else {
         return Ok(());
     };
-    let size = mikui_style::button::sized(
-        details.size.map(mikui_runtime::ButtonSize::as_str),
-        details.has_adornments(),
-        details.href.is_some(),
-    )
-    .map_or(0, |metrics| metrics.icon);
+    let explicit = details.size.map(mikui_runtime::ButtonSize::as_str);
+    let size =
+        mikui_style::button::sized(explicit, details.has_adornments(), details.href.is_some())
+            .map_or(0, |metrics| metrics.icon);
+    let spinner = super::button_spinner(explicit, size);
     let staged = document.create_element("span")?;
-    super::add_button_adornment(&document, &staged, details, position, size)?;
+    super::add_button_adornment(&document, &staged, details, position, size, spinner)?;
     if let Some(new) = staged.first_element_child() {
         button.replace_child(&new, &old)?;
     }

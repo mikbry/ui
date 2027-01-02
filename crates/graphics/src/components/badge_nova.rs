@@ -190,7 +190,7 @@ pub(crate) fn paint(
             Size::new(icon_size, icon_size),
         );
         if details.loading == Some(position) {
-            super::spinner::paint(ctx, bounds, text);
+            super::spinner::paint(ctx, bounds, text, None);
         } else if let Some(icon) = &icon {
             icon::render_document(icon, ctx.scene, bounds, text);
         }
