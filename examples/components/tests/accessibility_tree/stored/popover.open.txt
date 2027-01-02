@@ -1,0 +1,19 @@
+> press AXButton "Open popover": allowed yes, returned true
+>   on AXButton label="Open popover" actions=press,set-focus
+>   tree: changed
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Popover" value=number:1
+    AXButton label="Open popover" expanded actions=press,set-focus
+    AXGroup/AXDialog label="Dimensions"
+      AXGroup
+        AXHeading label="Dimensions" value=number:3
+        AXStaticText value=text:"Set the dimensions for the layer."
+        AXStaticText value=text:"Width"
+        AXTextField label="Width" value=text:"100%" focused characters=4 selection="" range=4+0 actions=set-focus,set-value,set-selection,set-range
+        AXStaticText value=text:"Keep proportions"
+        AXCheckBox label="Keep proportions" value=number:0 actions=press,set-focus
+        AXGroup
+          AXButton label="More options" actions=press,set-focus

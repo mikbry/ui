@@ -1,0 +1,18 @@
+> press AXPopUpButton #1: allowed yes, returned true
+>   on AXPopUpButton value=text:"Light" actions=press,set-focus
+>   tree: changed
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Select" value=number:1
+    AXPopUpButton value=text:"Light" expanded actions=press,set-focus
+    AXList
+      AXGroup
+        AXStaticText label="Light" focused selected actions=press,set-focus
+        AXStaticText value=text:"Light"
+        AXStaticText label="Dark" actions=press
+        AXStaticText value=text:"Dark"
+        AXStaticText label="System" actions=press
+        AXStaticText value=text:"System"
+    AXPopUpButton value=text:"Dark" disabled

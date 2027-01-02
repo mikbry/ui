@@ -7,8 +7,10 @@
 //! | written           | left out when the answer is                  |
 //! |-------------------|----------------------------------------------|
 //! | `label=".."`      | nil (`label=""` is an empty text)            |
+//! | `title=".."`      | nil, as a plain element answers              |
 //! | `value=text:".."` | nil; `value=number:N` is an `NSNumber`,      |
 //! |                   | `value=other:C` an object of the class `C`   |
+//! | `placeholder=".."`| nil, as a plain element answers              |
 //! | `help=".."`       | nil                                          |
 //! | `disabled`        | enabled                                      |
 //! | `focused`         | not focused                                  |
@@ -23,7 +25,10 @@
 //! | `actions=..`      | nothing is allowed                           |
 //!
 //! `press`, `increment` and `decrement` are what
-//! `isAccessibilitySelectorAllowed:` answers. `set-focus` (the element can
+//! `isAccessibilitySelectorAllowed:` answers. A plain `NSAccessibilityElement`
+//! answers yes for `accessibilityPerformShowMenu` too, and raises when it is
+//! called, so `menu` is written only for an element that has its own method
+//! and allows it. `set-focus` (the element can
 //! take the focus), `set-value`, `set-selection` and `set-range` are also asked
 //! of `accessibilityIsAttributeSettable:`; where the two differ, the name says
 //! which one said yes.
@@ -35,17 +40,17 @@ use std::ffi::{c_char, c_void, CStr};
 use std::fmt::Write as _;
 
 pub type Id = *mut c_void;
-type Sel = *const c_void;
+pub(super) type Sel = *const c_void;
 #[cfg(target_arch = "aarch64")]
-type Bool = bool;
+pub(super) type Bool = bool;
 #[cfg(target_arch = "x86_64")]
-type Bool = i8;
+pub(super) type Bool = i8;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Range {
-    location: usize,
-    length: usize,
+pub(super) struct Range {
+    pub location: usize,
+    pub length: usize,
 }
 
 #[link(name = "objc")]
@@ -53,33 +58,35 @@ extern "C" {
     fn objc_getClass(name: *const c_char) -> Id;
     fn sel_registerName(name: *const c_char) -> Sel;
     fn object_getClassName(object: Id) -> *const c_char;
+    fn object_getClass(object: Id) -> Id;
+    fn class_getMethodImplementation(class: Id, name: Sel) -> *const c_void;
     fn objc_msgSend();
 }
 
-fn selector(name: &CStr) -> Sel {
+pub(super) fn selector(name: &CStr) -> Sel {
     unsafe { sel_registerName(name.as_ptr()) }
 }
 
-unsafe fn send0<R>(object: Id, name: &CStr) -> R {
+pub(super) unsafe fn send0<R>(object: Id, name: &CStr) -> R {
     let send: unsafe extern "C" fn(Id, Sel) -> R = std::mem::transmute(objc_msgSend as *const ());
     send(object, selector(name))
 }
 
-unsafe fn send1<A, R>(object: Id, name: &CStr, argument: A) -> R {
+pub(super) unsafe fn send1<A, R>(object: Id, name: &CStr, argument: A) -> R {
     let send: unsafe extern "C" fn(Id, Sel, A) -> R =
         std::mem::transmute(objc_msgSend as *const ());
     send(object, selector(name), argument)
 }
 
 #[allow(clippy::useless_conversion)]
-fn yes(value: Bool) -> bool {
+pub(super) fn yes(value: Bool) -> bool {
     #[cfg(target_arch = "aarch64")]
     return value;
     #[cfg(target_arch = "x86_64")]
     return value != 0;
 }
 
-unsafe fn responds(object: Id, name: &CStr) -> bool {
+pub(super) unsafe fn responds(object: Id, name: &CStr) -> bool {
     yes(send1(object, c"respondsToSelector:", selector(name)))
 }
 
@@ -92,7 +99,7 @@ unsafe fn is_kind(object: Id, class: &CStr) -> bool {
 }
 
 /// The object `element` answers to `name`, nil when it has no such method.
-unsafe fn object(element: Id, name: &CStr) -> Id {
+pub(super) unsafe fn object(element: Id, name: &CStr) -> Id {
     if responds(element, name) {
         send0(element, name)
     } else {
@@ -118,7 +125,7 @@ unsafe fn utf8(string: Id) -> String {
 }
 
 /// A text answer, quoted; another object is named by its class.
-unsafe fn text(answer: Id) -> Option<String> {
+pub(super) unsafe fn text(answer: Id) -> Option<String> {
     if answer.is_null() {
         None
     } else if is_kind(answer, c"NSString") {
@@ -129,7 +136,7 @@ unsafe fn text(answer: Id) -> Option<String> {
 }
 
 /// An answer of any type, with that type.
-unsafe fn typed(answer: Id) -> Option<String> {
+pub(super) unsafe fn typed(answer: Id) -> Option<String> {
     if answer.is_null() {
         None
     } else if is_kind(answer, c"NSString") {
@@ -143,14 +150,25 @@ unsafe fn typed(answer: Id) -> Option<String> {
     }
 }
 
+/// Whether `element` has a method of its own for `name`, not the one of
+/// `NSAccessibilityElement`.
+pub(super) unsafe fn own(element: Id, name: &CStr) -> bool {
+    let base = objc_getClass(c"NSAccessibilityElement".as_ptr());
+    let method = selector(name);
+    responds(element, name)
+        && class_getMethodImplementation(object_getClass(element), method)
+            != class_getMethodImplementation(base, method)
+}
+
+pub(super) unsafe fn allowed(element: Id, method: &CStr) -> bool {
+    yes(send1(
+        element,
+        c"isAccessibilitySelectorAllowed:",
+        selector(method),
+    ))
+}
+
 unsafe fn actions(element: Id) -> Vec<String> {
-    let allowed = |name: &CStr| {
-        yes(send1(
-            element,
-            c"isAccessibilitySelectorAllowed:",
-            selector(name),
-        ))
-    };
     let settable = |attribute: &CStr| {
         let string: Id = send1(
             objc_getClass(c"NSString".as_ptr()),
@@ -166,9 +184,13 @@ unsafe fn actions(element: Id) -> Vec<String> {
         ("increment", c"accessibilityPerformIncrement"),
         ("decrement", c"accessibilityPerformDecrement"),
     ] {
-        if allowed(method) {
+        if allowed(element, method) {
             actions.push(name.to_owned());
         }
+    }
+    let menu = c"accessibilityPerformShowMenu";
+    if own(element, menu) && allowed(element, menu) {
+        actions.push("menu".to_owned());
     }
     for (name, setter, attribute) in [
         ("set-focus", c"setAccessibilityFocused:", c"AXFocused"),
@@ -184,7 +206,7 @@ unsafe fn actions(element: Id) -> Vec<String> {
             c"AXSelectedTextRange",
         ),
     ] {
-        match (allowed(setter), settable(attribute)) {
+        match (allowed(element, setter), settable(attribute)) {
             (true, true) => actions.push(name.to_owned()),
             (true, false) => actions.push(format!("{name}(selector only)")),
             (false, true) => actions.push(format!("{name}(attribute only)")),
@@ -205,7 +227,12 @@ pub unsafe fn line(element: Id) -> String {
     }
     for (key, answer) in [
         ("label", text(object(element, c"accessibilityLabel"))),
+        ("title", text(object(element, c"accessibilityTitle"))),
         ("value", typed(object(element, c"accessibilityValue"))),
+        (
+            "placeholder",
+            text(object(element, c"accessibilityPlaceholderValue")),
+        ),
         ("help", text(object(element, c"accessibilityHelp"))),
     ] {
         if let Some(answer) = answer {
@@ -261,7 +288,7 @@ pub unsafe fn line(element: Id) -> String {
     line
 }
 
-unsafe fn text_or(answer: Id, missing: &str) -> String {
+pub(super) unsafe fn text_or(answer: Id, missing: &str) -> String {
     match text(answer) {
         Some(text) => text.trim_matches('"').to_owned(),
         None => missing.to_owned(),

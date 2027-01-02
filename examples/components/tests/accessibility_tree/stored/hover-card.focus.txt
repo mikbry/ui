@@ -1,0 +1,12 @@
+> focus AXButton "@nextjs": allowed yes, returned void
+>   on AXButton label="@nextjs" actions=set-focus
+>   tree: changed
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Hover Card" value=number:1
+    AXButton label="@nextjs" focused expanded actions=set-focus
+    AXGroup
+      AXStaticText value=text:"The React Framework, maintained by @vercel."
+    AXButton label="@vercel" actions=set-focus

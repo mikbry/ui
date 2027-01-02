@@ -4,6 +4,8 @@ mod ax;
 #[path = "../tests/accessibility_tree/reader.rs"]
 mod reader;
 mod smoke;
+#[path = "../tests/accessibility_tree/steps.rs"]
+mod steps;
 mod tree;
 // A test helper: not all of it is used here, and its `objc` declarations
 // differ from those of `ax` in the constness of a pointer.
@@ -120,7 +122,10 @@ struct Host<'a> {
 
 impl Host<'_> {
     fn handle(&mut self, event: AppKitEvent<'_>) -> Result<()> {
-        if matches!(event, AppKitEvent::ResignedKey) || !self.window.is_key() {
+        // A dump keeps its window as one that takes input, whatever the
+        // processes beside it do.
+        let resigned = matches!(event, AppKitEvent::ResignedKey) && self.dump.is_none();
+        if resigned || !self.window.is_key() {
             if self.keyboard.session().is_active() {
                 self.keyboard.focus_lost();
                 self.input.clear();
@@ -140,10 +145,12 @@ impl Host<'_> {
                     self.window.request_redraw();
                     self.draw()?;
                 }
-                // A dump takes no input: a pointer over the window would
-                // change what it reads.
+                // A dump takes no input but the keys of its own steps: a
+                // pointer over the window would change what it reads.
                 let snapshot = native.snapshot(self.keyboard.session());
-                if let Some(snapshot) = snapshot.filter(|_| self.dump.is_none()) {
+                let dump = self.dump.as_ref();
+                let wanted = |s: &AppKitInputSnapshot| dump.is_none_or(|d| d.takes(&s.input()));
+                if let Some(snapshot) = snapshot.filter(wanted) {
                     if matches!(
                         snapshot.input(),
                         AppKitInput::Key {
@@ -232,8 +239,8 @@ impl Host<'_> {
             }
         }
         if frame.published && self.events.borrow().is_empty() {
-            let read = self.dump.as_mut().and_then(|d| d.observe(self.window));
-            if let Some(tree) = read {
+            let read = self.dump.as_mut().map(|d| d.observe(self.window));
+            if let Some(tree) = read.transpose()?.flatten() {
                 self.finish_dump(&tree)?;
             }
         }
@@ -414,5 +421,65 @@ mod tests {
         assert_eq!(first.len(), 2);
         assert!(first[0].ends_with(r#"label="a" disabled"#), "{first:?}");
         assert_ne!(first, read([c"b", c"a"]));
+    }
+
+    use super::steps;
+
+    /// A root with two buttons named `a`, one named `b` and one without a
+    /// name, given to `check`.
+    fn buttons(check: impl FnOnce(Id)) {
+        // SAFETY: fresh elements that only this thread sees.
+        unsafe {
+            let root = element();
+            let children: Id = send0(class(c"NSMutableArray"), c"array");
+            for label in [Some(c"a"), Some(c"a"), Some(c"b"), None] {
+                let child = element();
+                send1::<_, ()>(child, c"setAccessibilityRole:", string(c"AXButton"));
+                if let Some(label) = label {
+                    send1::<_, ()>(child, c"setAccessibilityLabel:", string(label));
+                }
+                send1::<_, ()>(children, c"addObject:", child);
+                send0::<()>(child, c"release");
+            }
+            send1::<_, ()>(root, c"setAccessibilityChildren:", children);
+            check(root);
+            send0::<()>(root, c"release");
+        }
+    }
+
+    #[test]
+    fn stored_tree_step_fails_for_two_elements_of_one_name() {
+        buttons(|root| {
+            let found = unsafe { steps::find(root, "AXButton", "a") };
+            assert_eq!(found.unwrap_err(), r#"2 elements are AXButton "a""#);
+        });
+    }
+
+    #[test]
+    fn stored_tree_step_fails_for_a_missing_element() {
+        buttons(|root| unsafe {
+            for (role, name) in [("AXButton", "c"), ("AXSlider", "b"), ("AXButton", "#2")] {
+                assert!(
+                    steps::find(root, role, name).is_err(),
+                    "{role} {name} was found"
+                );
+            }
+            assert!(steps::find(root, "AXButton", "b").is_ok());
+            assert!(steps::find(root, "AXButton", "#1").is_ok());
+        });
+    }
+
+    #[test]
+    fn stored_tree_writes_no_menu_action_for_a_plain_element() {
+        assert!(!line(|_| {}).contains("menu"));
+    }
+
+    #[test]
+    fn stored_tree_writes_a_title_and_a_placeholder() {
+        let line = line(|element| unsafe {
+            send1::<_, ()>(element, c"setAccessibilityTitle:", string(c"t"));
+            send1::<_, ()>(element, c"setAccessibilityPlaceholderValue:", string(c""));
+        });
+        assert_eq!(answers(&line), r#"AXGroup title="t" placeholder="""#);
     }
 }

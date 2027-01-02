@@ -1,0 +1,11 @@
+> press AXComboBox "Project framework": allowed no, returned false
+>   on AXComboBox label="Project framework" value=text:"Yew" help="Yew" characters=3 selection="" range=3+0 actions=set-focus,set-value,set-selection,set-range
+>   tree: unchanged
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Combobox" value=number:1
+    AXStaticText value=text:"Project framework"
+    AXComboBox label="Project framework" value=text:"Yew" help="Yew" characters=3 selection="" range=3+0 actions=set-focus,set-value,set-selection,set-range
+    AXComboBox label="Unavailable" value=text:"" help="Disabled" disabled selection=""

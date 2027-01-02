@@ -1,0 +1,17 @@
+> focus AXGroup "Document": allowed yes, returned void
+>   on AXGroup label="Document" actions=set-focus
+>   tree: changed
+> key Shift+F10: sent to the window
+>   tree: changed
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Context Menu" value=number:1
+    AXGroup label="Document" actions=set-focus
+      AXMenu label="Document"
+        AXMenuItem label="Cut" disabled
+        AXMenuItem label="Copy" focused actions=press,set-focus
+        AXMenuItem label="Paste" disabled
+        AXMenuItem label="Duplicate" actions=press,set-focus
+    AXStaticText value=text:"Right-click or Shift+F10"

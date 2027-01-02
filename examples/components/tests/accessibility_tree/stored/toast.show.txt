@@ -1,0 +1,21 @@
+# Read after the toast of the preview itself has left, so the "Changes
+# saved" here is the one the press adds.
+> press AXButton "Show toast": allowed yes, returned true
+>   on AXButton label="Show toast" actions=press,set-focus
+>   tree: changed
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Toast" value=number:1
+    AXStaticText value=text:"Type in the field while a notification expires. Use - to minimise or x to dismiss."
+    AXTextField label="Keep typing here" value=text:"" selection="" actions=set-focus,set-value,set-selection,set-range
+    AXButton label="Show toast" actions=press,set-focus
+AXGroup label="Changes saved" help="Success"
+  AXButton label="Mark read" actions=press
+  AXButton label="Minimise" actions=press
+  AXButton label="Dismiss" actions=press
+AXGroup label="Stays until dismissed" help="Information"
+  AXButton label="Mark read" actions=press
+  AXButton label="Minimise" actions=press
+  AXButton label="Dismiss" actions=press

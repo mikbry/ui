@@ -4,6 +4,9 @@
 //! drawn the case is skipped, and `MIKUI_REQUIRE_DISPLAY=1` makes that a
 //! failure.
 //!
+//! `CASES` are the openings and actions: `stored/<component>.<case>.txt`
+//! holds what each step returned and the tree afterwards.
+//!
 //! `MIKUI_UPDATE_ACCESSIBILITY_TREE=1` writes the stored files, not under
 //! `CI`. `MIKUI_ACCESSIBILITY_TREE_OUT=<dir>` writes what was seen there.
 
@@ -60,6 +63,86 @@ mod cases {
          # 4 s after the preview opens. Read after it has gone.\n",
     )];
 
+    /// Steps done once on the tree of a component at rest.
+    struct Case {
+        id: &'static str,
+        /// As `MIKUI_APPKIT_TREE_STEPS` takes them, see `steps.rs`.
+        steps: &'static [&'static str],
+        /// The least wait after a step, in milliseconds, for what a step
+        /// opens later than the tree comes to rest.
+        wait: Option<&'static str>,
+        /// The head of the stored file.
+        note: &'static str,
+    }
+
+    const fn case(id: &'static str, steps: &'static [&'static str]) -> Case {
+        Case {
+            id,
+            steps,
+            wait: None,
+            note: "",
+        }
+    }
+
+    const CASES: &[Case] = &[
+        // What only shows when open.
+        case("select.open", &["press|AXPopUpButton|#1"]),
+        case("native-select.open", &["press|AXPopUpButton|Fruit"]),
+        case("combobox.press", &["press|AXComboBox|Project framework"]),
+        case(
+            "combobox.open",
+            &["set-value|AXComboBox|Project framework|e"],
+        ),
+        case("popover.open", &["press|AXButton|Open popover"]),
+        case("menubar.open", &["press|AXMenuBarItem|File"]),
+        Case {
+            id: "toast.show",
+            steps: &["press|AXButton|Show toast"],
+            wait: None,
+            note: "# Read after the toast of the preview itself has left, so the \"Changes\n\
+                   # saved\" here is the one the press adds.\n",
+        },
+        Case {
+            id: "hover-card.focus",
+            steps: &["focus|AXButton|@nextjs"],
+            // The card opens 700 ms after the focus.
+            wait: Some("1500"),
+            note: "",
+        },
+        case(
+            "context-menu.refused",
+            &["press|AXGroup|Document", "show-menu|AXGroup|Document"],
+        ),
+        case("context-menu.focus", &["focus|AXGroup|Document"]),
+        case(
+            "context-menu.open",
+            &["focus|AXGroup|Document", "key|shift+f10"],
+        ),
+        // Actions.
+        case("data-table.press", &["press|AXButton|Next >"]),
+        case("checkbox.press", &["press|AXCheckBox|#1"]),
+        case("toggle-group.radio", &["press|AXRadioButton|Align right"]),
+        case("toggle.disabled", &["press|AXButton|Italic"]),
+        case("slider.increment", &["increment|AXSlider|#1"]),
+        case("slider.decrement", &["decrement|AXSlider|#1"]),
+        case("button.focus", &["focus|AXButton|Keyboard focus"]),
+        case(
+            "field.value",
+            &["set-value|AXTextField|Display name|Ada Lovelace"],
+        ),
+        case("field.area-value", &["set-value|AXTextArea|Bio|Two words"]),
+        case("field.disabled-value", &["set-value|AXTextField|Plan|Team"]),
+        case(
+            "textarea.selection",
+            &[
+                "set-range|AXTextArea|#1|0+4",
+                "set-selection|AXTextArea|#1|Send",
+            ],
+        ),
+        // The first static text of the preview; the navigation has five.
+        case("typography.selection", &["selection|AXStaticText|#6"]),
+    ];
+
     enum Seen {
         Tree(String),
         Nothing,
@@ -85,11 +168,21 @@ mod cases {
     fn run(id: &str, folder: &Path) -> Seen {
         let path = folder.join(format!("{id}.txt"));
         let mut command = Command::new(BINARY);
-        if let Some((_, after, _)) = LEAVES.iter().find(|(name, ..)| *name == id) {
+        let component = id.split_once('.').map_or(id, |(component, _)| component);
+        if let Some((_, after, _)) = LEAVES.iter().find(|(name, ..)| *name == component) {
             command.env("MIKUI_APPKIT_TREE_AFTER_MS", after);
         }
+        command
+            .env_remove("MIKUI_APPKIT_TREE_STEPS")
+            .env_remove("MIKUI_APPKIT_TREE_STEP_MS");
+        if let Some(case) = CASES.iter().find(|case| case.id == id) {
+            command.env("MIKUI_APPKIT_TREE_STEPS", case.steps.join("\n"));
+            if let Some(wait) = case.wait {
+                command.env("MIKUI_APPKIT_TREE_STEP_MS", wait);
+            }
+        }
         let mut child = command
-            .arg(id)
+            .arg(component)
             .env("MIKUI_APPKIT", "tree")
             .env("MIKUI_APPKIT_TREE_PATH", &path)
             .env_remove("HEADLESS")
@@ -213,10 +306,11 @@ mod cases {
             .iter()
             .map(String::as_str)
             .chain([NAVIGATION])
+            .chain(CASES.iter().map(|case| case.id))
             .map(|id| format!("{id}.txt"))
             .collect();
         for file in files.difference(&known) {
-            println!("{file}: stored, and no component has this name");
+            println!("{file}: stored, and no component or case has this name");
             failed += 1;
         }
         if update {
@@ -226,6 +320,7 @@ mod cases {
         let ids: Vec<&str> = all
             .iter()
             .map(String::as_str)
+            .chain(CASES.iter().map(|case| case.id))
             .filter(|id| filter.as_deref().is_none_or(|filter| id.contains(filter)))
             .collect();
         if ids.is_empty() {
@@ -273,9 +368,17 @@ mod cases {
             let id = ids[*at];
             match seen {
                 Seen::Tree(tree) => {
+                    // The record of the steps, then the tree.
+                    let at = tree
+                        .split_inclusive('\n')
+                        .take_while(|line| line.starts_with('>'))
+                        .map(str::len)
+                        .sum();
+                    let (record, tree) = tree.split_at(at);
                     let (head, pane, rest) = split(tree);
+                    let case = CASES.iter().find(|case| case.id == id);
                     let refused = REFUSED_TODAY.iter().any(|(name, _)| *name == id);
-                    if empty(&rest) != refused {
+                    if case.is_none() && empty(&rest) != refused {
                         println!("{id}: empty preview: {}, expected: {refused}", empty(&rest));
                         failed += 1;
                         continue;
@@ -285,14 +388,19 @@ mod cases {
                     } else {
                         pane
                     };
-                    let note = LEAVES
-                        .iter()
-                        .find(|(name, ..)| *name == id)
-                        .map_or("", |(.., note)| note);
+                    let note = case.map_or_else(
+                        || {
+                            LEAVES
+                                .iter()
+                                .find(|(name, ..)| *name == id)
+                                .map_or("", |(.., note)| note)
+                        },
+                        |case| case.note,
+                    );
                     compared += 1;
                     failed += usize::from(!check(
                         id,
-                        &[note, &head, &pane, &rest].concat(),
+                        &[note, record, &head, &pane, &rest].concat(),
                         update,
                         out.as_deref(),
                     ));

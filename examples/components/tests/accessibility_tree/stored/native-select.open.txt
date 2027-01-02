@@ -1,0 +1,22 @@
+> press AXPopUpButton "Fruit": allowed yes, returned true
+>   on AXPopUpButton label="Fruit" value=text:"Choose a fruit" actions=press,set-focus
+>   tree: changed
+AXGroup
+  AXGroup
+  (as in navigation.txt)
+  AXGroup
+    AXHeading label="Native Select" value=number:1
+    AXStaticText value=text:"Fruit"
+    AXPopUpButton label="Fruit" value=text:"Choose a fruit" expanded actions=press,set-focus
+    AXList label="Fruit"
+      AXStaticText value=text:"Orchard"
+      AXStaticText label="Apple" focused actions=press,set-focus
+      AXStaticText label="Pear" disabled
+      AXStaticText label="Plum" actions=press,set-focus
+      AXStaticText value=text:"Citrus"
+      AXStaticText label="Lemon" actions=press,set-focus
+      AXStaticText label="Orange" actions=press,set-focus
+    AXStaticText value=text:"Delivery"
+    AXPopUpButton label="Delivery" value=text:"Express" actions=press,set-focus
+    AXStaticText value=text:"Region"
+    AXPopUpButton label="Region" value=text:"Europe" disabled
