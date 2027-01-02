@@ -28,6 +28,14 @@ struct Under {
     row: Option<PopupRow>,
 }
 
+impl Under {
+    /// The control that a press here arms.
+    fn control(&self) -> Option<NodeId> {
+        let (id, part) = self.part?;
+        (part != PressTarget::Inert).then_some(id)
+    }
+}
+
 /// The first finger on the content, until it is lifted.
 #[derive(Clone, Copy)]
 pub(super) struct FingerTap {
@@ -42,6 +50,8 @@ pub(super) struct FingerTap {
     presses: bool,
     /// Until when its look waits. `None` once the control may show it.
     look_at: Option<Instant>,
+    /// Its look was cancelled, as by Escape, and does not come back.
+    look_cancelled: bool,
 }
 
 impl FingerTap {
@@ -99,6 +109,15 @@ impl WgpuApp {
         }
     }
 
+    /// What a mouse holds was cancelled, and so is the look of a finger. Its tap
+    /// still presses.
+    pub(super) fn cancel_finger_look(&mut self) {
+        if let Some(tap) = &mut self.touch_tap {
+            tap.look_at = None;
+            tap.look_cancelled = true;
+        }
+    }
+
     /// Whether the finger's control must not look pressed yet. What a mouse
     /// holds looks pressed all the same.
     pub(super) fn finger_look_waits(&self) -> bool {
@@ -151,14 +170,18 @@ impl WgpuApp {
                 self.end_tap_of_first();
                 return;
             }
-            let waits = self.finger_can_scroll(finger, point);
+            let on = self.under(point);
+            // Nothing wakes the window for a look that cannot show.
+            let waits = on.control().is_some_and(|id| self.can_look_pressed(id))
+                && self.finger_can_scroll(finger, point);
             let tap = FingerTap {
                 finger,
                 start: point,
-                on: self.under(point),
+                on,
                 refused: self.mouse_holds(),
                 presses: false,
                 look_at: waits.then(|| self.clock.now() + PRESS_LOOK_DELAY),
+                look_cancelled: false,
             };
             self.touch_tap = Some(tap);
             self.show_finger_on((!tap.refused).then_some(point));
@@ -174,10 +197,9 @@ impl WgpuApp {
         let taps = !tap.refused && self.under(tap.start) == tap.on;
         if touch.phase == TouchPhase::Moved {
             self.touch_tap = Some(tap);
-            self.show_finger_on(taps.then_some(tap.start));
+            self.show_finger_on((taps && !tap.look_cancelled).then_some(tap.start));
             return;
         }
-        let armed = self.pointer.armed();
         self.drop_tap();
         if taps {
             self.touch_tap = Some(FingerTap {
@@ -188,7 +210,9 @@ impl WgpuApp {
             self.tap(tap.start);
             // Refused by now when the press replaced the tree: its ids are gone.
             let same_tree = self.touch_tap.take().is_some_and(|tap| !tap.refused);
-            if let Some(id) = armed.filter(|_| tap.look_at.is_some() && same_tree) {
+            // Asked from the tap: a mouse can have clicked elsewhere meanwhile.
+            let id = tap.on.control();
+            if let Some(id) = id.filter(|_| tap.look_at.is_some() && same_tree) {
                 self.show_brief_look(id, tap.start);
             }
         } else if !self.mouse_holds() {
@@ -221,7 +245,8 @@ impl WgpuApp {
     /// A tap that was over before its control looked pressed: it does now, for
     /// a moment. Not kept in the pointer, which would stop a divider drag.
     fn show_brief_look(&mut self, id: NodeId, point: Point) {
-        if self.mouse_holds() || !self.finger_may_press(point) {
+        // The press can have disabled it.
+        if self.mouse_holds() || !self.finger_may_press(point) || !self.can_look_pressed(id) {
             return;
         }
         self.brief_look = Some((id, self.clock.now() + PRESS_LOOK_DELAY));

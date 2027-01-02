@@ -369,3 +369,79 @@ fn a_second_finger_within_the_wait_does_not_drag_a_divider() {
         assert_rests(&mut app, &time, host);
     }
 }
+
+#[test]
+fn escape_ends_the_look_until_the_finger_is_lifted() {
+    for (host, send) in HOSTS {
+        // Within the wait, and once the look is there.
+        for rested in [30, 100] {
+            let name = format!("{host}, after {rested} ms");
+            let (mut app, button, point, count) = button_in_area();
+            let time = Time::of(&mut app);
+            send(&mut app, Started, 1, point);
+            time.pass(rested);
+            app.owner_tick();
+            assert_eq!(app.armed_node.is_some(), rested == 100, "{name}");
+            app.apply_escape_press();
+            send(&mut app, Moved, 1, moved(point, 3.0, -3.0));
+            assert_eq!(app.armed_node, None, "{name}: it trembles");
+            time.pass(100);
+            assert_eq!(app.owner_tick().1, None, "{name}");
+            let armed = (app.armed_node, app.pointer.armed());
+            assert_eq!(armed, (None, None), "{name}");
+            send(&mut app, Ended, 1, point);
+            assert_eq!((app.armed_node, count.get()), (None, 1), "{name}");
+            // The next touch has its look again.
+            send(&mut app, Started, 2, point);
+            time.pass(100);
+            app.owner_tick();
+            assert_eq!(app.armed_node, Some(button), "{name}");
+            assert_rests(&mut app, &time, &name);
+        }
+    }
+}
+
+#[test]
+fn a_short_tap_looks_pressed_also_when_a_mouse_clicked_meanwhile() {
+    for (host, send) in HOSTS {
+        let (mut app, pressed) = a_and_b(area(Button::new("In").on_press(|| {})));
+        let all = controls(&app);
+        let (inside, outside) = (all[0], all[1].1);
+        let time = Time::of(&mut app);
+        send(&mut app, Started, 1, inside.1);
+        mouse_to(&mut app, outside);
+        mouse(&mut app, ElementState::Pressed);
+        mouse(&mut app, ElementState::Released);
+        assert_eq!(*pressed.borrow(), ['A'], "{host}");
+        send(&mut app, Ended, 1, inside.1);
+        assert_eq!(app.armed_node, Some(inside.0), "{host}");
+        time.pass(100);
+        app.owner_tick();
+        assert_eq!(app.armed_node, None, "{host}");
+        assert_rests(&mut app, &time, host);
+    }
+}
+
+#[test]
+fn nothing_waits_where_no_look_can_show() {
+    for (host, send) in HOSTS {
+        let (checked, check) = counter();
+        let mut checkbox = app(area(Checkbox::new().on_change(move |_| check())));
+        let on_checkbox = controls(&checkbox).last().expect("a checkbox").1;
+        let (mut blank, _, _, pressed) = button_in_area();
+        let area = blank.scroll_area_ids()[0];
+        let on_blank = blank.scroll_viewports[&area].rect.center();
+        for (name, app, point, count, presses) in [
+            ("checkbox", &mut checkbox, on_checkbox, checked, 1),
+            ("blank", &mut blank, on_blank, pressed, 0),
+        ] {
+            let time = Time::of(app);
+            send(app, Started, 1, point);
+            assert_eq!(app.owner_tick().1, None, "{name}, {host}: down");
+            send(app, Ended, 1, point);
+            assert_eq!(app.owner_tick().1, None, "{name}, {host}: lifted");
+            assert_eq!((app.armed_node, count.get()), (None, presses), "{name}");
+            assert_rests(app, &time, name);
+        }
+    }
+}

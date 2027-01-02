@@ -40,7 +40,8 @@ impl WgpuApp {
         }
     }
 
-    /// The window left, and the ends of its fingers may never come.
+    /// The window or its surface left, and the ends of its fingers may never
+    /// come.
     pub(super) fn forget_fingers(&mut self) {
         self.touch_pan = None;
         self.fingers_down.clear();
@@ -59,13 +60,17 @@ impl WgpuApp {
     }
 
     /// A Toast or a divider took the touch, and the content does not see it. One
-    /// that goes down there ends the tap of the finger before it.
+    /// that goes down there ends the tap of the finger before it, and its pan
+    /// if that has not begun.
     ///
     /// A divider that is dragged takes every touch, also the end of a finger
     /// that went down on the content. That finger is gone, and pressed nothing.
     pub(super) fn finger_taken(&mut self, touch: &Touch) {
         if touch.phase == TouchPhase::Started {
             self.end_tap_of_first();
+            if let Some((_, pan)) = self.touch_pan.as_mut().filter(|(_, pan)| !pan.panning()) {
+                pan.refuse();
+            }
         }
         if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
             let finger = (touch.device_id, touch.id);

@@ -15,6 +15,8 @@ use std::time::Instant;
 pub(super) struct HoverCards {
     owner: Option<(NodeId, Interaction<Instant>)>,
     sources: [Option<NodeId>; 2],
+    /// The trigger that a finger focused, until Tab is pressed.
+    by_finger: Option<NodeId>,
     overlays: OverlayStack,
 }
 
@@ -75,10 +77,21 @@ impl WgpuApp {
     pub(super) fn focused_by_finger(&mut self) {
         let Some(core) = &self.core else { return };
         let core = core.borrow();
-        self.hover_cards.sources[1] = self
+        let focused = self
             .interaction
             .focused_node
             .filter(|&id| hover_card::enabled(core.tree(), id));
+        self.hover_cards.sources[1] = focused;
+        self.hover_cards.by_finger = focused;
+    }
+
+    /// Tab can come back to the trigger that a finger focused, as the only stop
+    /// of the window. The focus is of the keyboard then, and opens the card.
+    pub(super) fn hover_card_focused_by_tab(&mut self) {
+        let by_finger = self.hover_cards.by_finger.take();
+        if by_finger.is_some() && by_finger == self.interaction.focused_node {
+            self.hover_cards.sources[1] = None;
+        }
     }
 
     /// Pointer and focus can be on different triggers. The most recent
