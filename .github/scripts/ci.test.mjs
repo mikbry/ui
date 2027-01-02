@@ -1,12 +1,14 @@
 // The workflow and the repository against the two scripts.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { posix } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, posix } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { covers, EXCEPTIONS, isDocument } from './changes.mjs';
 import { GATES } from './ci-result.mjs';
+import { TESTED_JOBS } from './tested.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = path => readFileSync(root + path, 'utf8');
@@ -87,6 +89,13 @@ const NEEDS_MORE = {
   'shadcn-parity-compare-table': { needs: ['changes', PARITY_BUILD, 'shadcn-parity-compare'], success: [PARITY_BUILD] },
 };
 
+// What each gate of the table is in the `if:` of a job.
+const condition = (gate, job) => {
+  if (gate === 'tested') return `!contains(needs.changes.outputs.tested, '|${job}|')`;
+  if (gate === 'reference') return "needs.changes.outputs.reference != 'none'";
+  return `needs.changes.outputs.${gate} != 'false'`;
+};
+
 test('each `if:` has the gates of the table, and runs when `changes` failed', () => {
   for (const name of others) {
     const job = jobs.get(name);
@@ -97,7 +106,7 @@ test('each `if:` has the gates of the table, and runs when `changes` failed', ()
     }
     const { needs, success } = NEEDS_MORE[name] ?? { needs: ['changes'], success: [] };
     const conditions = [
-      ...gates.map(gate => `needs.changes.outputs.${gate} != 'false'`),
+      ...gates.map(gate => condition(gate, name)),
       ...success.map(other => `needs.${other}.result == 'success'`),
     ];
     assert.equal(job.get('if')?.value, `\${{ !cancelled() && ${conditions.join(' && ')} }}`, name);
@@ -119,6 +128,88 @@ test('every test file of the scripts is run', () => {
   // The pattern does not reach into folders.
   for (const path of tracked.filter(path => path.startsWith('.github/scripts/') && path.endsWith('.test.mjs'))) {
     assert.equal(posix.dirname(path), '.github/scripts', path);
+  }
+});
+
+test('exactly the jobs of `TESTED_JOBS` have the `tested` gate, each with its own name', () => {
+  const gated = [...jobs].flatMap(([name, job]) => [...(job.get('if')?.value ?? '').matchAll(/outputs\.tested, '\|([^']*)\|'/g)]
+    .map(([, named]) => [name, named]));
+  assert.deepEqual(gated, others.filter(name => TESTED_JOBS.includes(name)).map(name => [name, name]));
+  assert.equal(gated.length, TESTED_JOBS.length);
+});
+
+const below = (job, key) => jobs.get(job).get(key).below.map(line => line.trim());
+
+test('the night run and the run by hand, which takes no input', () => {
+  const on = /^on:\n((?:(?:  .*)?\n)+)/m.exec(workflow)[1].split('\n').filter(line => line && !/^\s*#/.test(line));
+  assert.deepEqual(on.filter(line => /^  \S/.test(line)), ['  push:', '  pull_request:', '  schedule:', '  workflow_dispatch:']);
+  assert.deepEqual(on.slice(on.indexOf('  schedule:')), ['  schedule:', "    - cron: '17 1 * * *'", '  workflow_dispatch:']);
+});
+
+test('`changes` may read the runs of a pull request, and publishes its outputs', () => {
+  assert.deepEqual(below('changes', 'permissions'), ['contents: read', 'pull-requests: read', 'actions: read']);
+  assert.deepEqual(below('changes', 'outputs'), ['code', 'full-matrix', 'scripts', 'packages', 'tested', 'reference']
+    .map(name => `${name}: \${{ steps.decide.outputs.${name} }}`));
+});
+
+test('the record is made in a pull request run only, and may fail', () => {
+  const steps = below('changes', 'steps').join('\n').split(/\n(?=- )/);
+  const [record, upload] = steps.slice(-2);
+  assert.match(record, /^- id: record\nif: github\.event_name == 'pull_request'\ncontinue-on-error: true\nrun: \|\n/);
+  assert.match(record, /\nnode \.github\/scripts\/tested\.mjs record\necho "\$GITHUB_SHA" > "\$RUNNER_TEMP\/tested\.txt"$/);
+  assert.equal(upload, [
+    "- if: github.event_name == 'pull_request' && steps.record.outcome == 'success'",
+    'continue-on-error: true',
+    'uses: actions/upload-artifact@v4',
+    'with:',
+    'name: ${{ steps.record.outputs.name }}',
+    'path: ${{ runner.temp }}/tested.txt',
+    'overwrite: true',
+    'retention-days: 90',
+  ].join('\n'));
+});
+
+test('the growth checks compare with the commit before a push, and else with the first parent', () => {
+  const bases = below('shadcn-parity-lock', 'steps').filter(line => line.startsWith('BASE:'));
+  const base = "BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}";
+  assert.deepEqual(bases, [base, base]);
+});
+
+// The step itself, with a measuring that only notes what it was asked.
+test('the reference step leaves a spec out only on a clear `no`', () => {
+  const steps = below('shadcn-parity-reference', 'steps').join('\n').split(/\n(?=- )/);
+  const step = steps.find(text => text.startsWith('- name: Measuring the reference twice'));
+  assert.match(step, /\nREFERENCE: \$\{\{ needs\.changes\.outputs\.reference \}\}\n/);
+  const script = step.slice(step.indexOf('run: |\n') + 'run: |\n'.length);
+  const directory = mkdtempSync(join(tmpdir(), 'ci-step-'));
+  try {
+    const measured = join(directory, 'examples/shadcn-parity/measured');
+    mkdirSync(join(measured, 'shadcn-nova'), { recursive: true });
+    for (const name of ['badge', 'card', 'Odd']) writeFileSync(join(measured, `shadcn-nova/${name}.spec.json`), '{}');
+    writeFileSync(join(measured, 'measure.mjs'),
+      "import { appendFileSync } from 'node:fs';\nappendFileSync(process.env.ASKED, `${process.argv[3]}\\n`);\n");
+    // Measured twice each, in part 3.
+    const run = (reference, workspace = root) => {
+      const asked = join(directory, 'asked');
+      writeFileSync(asked, '');
+      const result = spawnSync('bash', ['-c', script.replaceAll('${{ matrix.part }}', '3')], {
+        cwd: directory,
+        encoding: 'utf8',
+        env: { ...process.env, ASKED: asked, RUNNER_TEMP: directory, GITHUB_WORKSPACE: workspace, REFERENCE: reference },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return { asked: [...new Set(readFileSync(asked, 'utf8').split('\n').filter(Boolean))].sort(), log: result.stdout };
+    };
+    // A name that the command does not take is measured.
+    const some = run('|tool|shadcn-nova/card|');
+    assert.deepEqual(some.asked, ['Odd', 'card']);
+    assert.equal(some.log, 'Left out, as no change reaches it: shadcn-nova/badge\n');
+    assert.deepEqual(run('|tool|').asked, ['Odd']);
+    for (const value of ['all', '', 'unknown']) assert.deepEqual(run(value).asked, ['Odd', 'badge', 'card'], value);
+    // A script that does not load.
+    assert.deepEqual(run('|tool|', directory).asked, ['Odd', 'badge', 'card']);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 

@@ -142,6 +142,26 @@ async function runs(data, expected, more = {}) {
   }
 }
 
+test('a job that is switched off does not make the build run', async () => {
+  const off = ['shadcn-parity-reference'];
+  // The pull request skipped both.
+  const skipped = (...names) => passed().map(entry => (names.some(name => entry.name.startsWith(name))
+    ? job(entry.name, 'skipped') : entry));
+  const { jobs, lines } = await decided(world({ jobs: { 2: skipped('shadcn-parity-reference') } }), { off });
+  assert.deepEqual(jobs, without('shadcn-parity-reference'), lines.join('\n'));
+  assert.ok(lines.includes('shadcn-parity-reference is switched off in this run'), lines.join('\n'));
+  // Switched off, it is not in the result, also when it passed.
+  assert.deepEqual((await decided(world(), { off })).jobs, without('shadcn-parity-reference'));
+  // Another user still makes the build run, and so does a new cache key.
+  assert.deepEqual((await decided(world({ jobs: { 2: skipped('shadcn-parity-reference', 'shadcn-parity-measured') } }), { off })).jobs,
+    without('shadcn-parity-reference', 'shadcn-parity-measured', 'shadcn-parity-build'));
+  assert.deepEqual((await decided(world(), { off, paths: ['Cargo.lock'] })).jobs,
+    without('shadcn-parity-reference', 'shadcn-parity-build'));
+  // A build that did not pass runs all the same.
+  assert.deepEqual((await decided(world({ jobs: { 2: skipped('shadcn-parity-reference', 'shadcn-parity-build') } }), { off })).jobs,
+    without('shadcn-parity-reference', 'shadcn-parity-build'));
+});
+
 // The build runs whenever one of these does.
 const needsBuild = { 'shadcn-parity-build': /runs and uses its build/ };
 

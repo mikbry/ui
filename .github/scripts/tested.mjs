@@ -206,8 +206,9 @@ function whyNotPassed(job, entries, cancelled) {
   return undefined;
 }
 
-// For each job of `TESTED_JOBS`, why it runs; a job without a reason is left out.
-function reasons(entries, cancelled, paths) {
+// For each job of `TESTED_JOBS`, why it runs; a job without a reason is left
+// out, unless it is in `off`.
+function reasons(entries, cancelled, paths, off) {
   const why = new Map();
   for (const job of TESTED_JOBS) {
     const reason = whyNotPassed(job, entries, cancelled);
@@ -218,7 +219,8 @@ function reasons(entries, cancelled, paths) {
     if (!why.has(job) && why.has(other)) why.set(job, `it goes with ${other}, which runs`);
   }
   if (!why.has('shadcn-parity-build')) {
-    const user = BUILD_USERS.find(job => why.has(job));
+    // A job that is switched off does not use the build.
+    const user = BUILD_USERS.find(job => why.has(job) && !off.includes(job));
     const key = paths.find(path => CACHE_KEY_FILES.includes(path.slice(path.lastIndexOf('/') + 1)));
     if (user) why.set('shadcn-parity-build', `${user} runs and uses its build`);
     else if (key !== undefined) why.set('shadcn-parity-build', `it saves the build cache for the new ${quoted(key)}`);
@@ -226,11 +228,13 @@ function reasons(entries, cancelled, paths) {
   return why;
 }
 
+// `off`: jobs that something else has already switched off in this run. They
+// are no users of the build, and are not in the result.
 export async function decideTested(options) {
   const log = options?.log ?? console.log;
   try {
     const {
-      api, repository, token, before, sha, paths, cwd, fetch = globalThis.fetch, wait = pause,
+      api, repository, token, before, sha, paths, cwd, off = [], fetch = globalThis.fetch, wait = pause,
     } = options;
     const tree = checkPush({ before, sha, paths, cwd });
     const get = client({ api, token, fetch, wait });
@@ -243,11 +247,12 @@ export async function decideTested(options) {
     const beside = [];
     for (const { id } of cancelled) beside.push({ run: id, jobs: await jobsOf(id) });
 
-    const why = reasons(entries, beside, paths);
+    const why = reasons(entries, beside, paths, off);
     for (const job of TESTED_JOBS) {
-      log(why.has(job) ? `${job} runs: ${why.get(job)}` : `${job} is left out: it passed on this tree in run ${newest.id}`);
+      if (off.includes(job)) log(`${job} is switched off in this run`);
+      else log(why.has(job) ? `${job} runs: ${why.get(job)}` : `${job} is left out: it passed on this tree in run ${newest.id}`);
     }
-    return TESTED_JOBS.filter(job => !why.has(job));
+    return TESTED_JOBS.filter(job => !why.has(job) && !off.includes(job));
   } catch (error) {
     const reason = String(error?.message).replace(/[\r\n]+/g, ' ');
     log(`${error instanceof Doubt ? '' : '::warning::'}No job is left out: ${reason}`);
