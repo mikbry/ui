@@ -44,6 +44,13 @@ pub struct FieldRecipe {
     pub description: &'static str,
     pub description_with_link: &'static str,
     pub title: &'static str,
+    /// The reference's `mb-1.5` on a legend, in pixels. A fieldset's legend is
+    /// no flex item, so this stands in place of the set's gap.
+    pub legend_margin_bottom: u32,
+    /// The reference's `nth-last-2:-mt-1` on a description, in pixels.
+    pub description_second_last_pull: u32,
+    /// Its `-mt-1.5` after a legend that is not compact, in pixels.
+    pub description_after_legend_pull: u32,
     pub legend: &'static str,
     pub legend_compact: &'static str,
     pub set: &'static str,
@@ -92,6 +99,9 @@ pub fn field() -> FieldRecipe {
         description: "text-sm leading-normal text-muted-foreground",
         description_with_link: "flex flex-wrap items-center gap-1",
         title: "text-sm font-medium",
+        legend_margin_bottom: 6,
+        description_second_last_pull: 4,
+        description_after_legend_pull: 6,
         legend: "text-base font-medium",
         legend_compact: "text-sm font-medium",
         set: "flex flex-col gap-4",

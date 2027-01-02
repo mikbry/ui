@@ -12,7 +12,10 @@ use std::sync::Arc;
 
 use mikui_core::error::MikuiError;
 #[cfg(native_shell)]
-use mikui_layout::{flex::column_gap_px, LayoutResult};
+use mikui_layout::{
+    flex::{add_field_margins, column_gap_px},
+    LayoutResult,
+};
 use mikui_runtime::{AppTree, Node, NodeId, NodeKind, ResolvedStyle, TextProps};
 use mikui_text::shaping::opentype::bidi::ParagraphDirection;
 use mikui_text::{CompositeTextSystem, FontId, HintingMode, LayoutSpec, TextSystem};
@@ -523,9 +526,12 @@ fn settle_view_labels(
 ) -> Option<f32> {
     let (_, view_pad_y) = mikui_layout::leaf_padding_px(&view.resolved);
     let gap = column_gap_px(&view.resolved);
+    let mut margins = vec![(0.0, 0.0); view.children.len()];
+    add_field_margins(tree, view.id, gap, &mut margins, |i| view.children[i]);
     let mut cursor_y = 0.0;
     for (index, &id) in view.children.iter().enumerate() {
         let node = tree.get(id)?;
+        cursor_y += margins[index].0;
         // Match the layout engine's relative padding and absolute origin
         // additions so nested offsets use the same floating-point geometry.
         let node_y = view_y + (cursor_y + view_pad_y);
@@ -547,7 +553,7 @@ fn settle_view_labels(
                 rect.size.height
             }
         };
-        cursor_y += height;
+        cursor_y += height + margins[index].1;
         if index + 1 < view.children.len() {
             cursor_y += gap;
         }
