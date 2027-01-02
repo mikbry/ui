@@ -7,7 +7,7 @@ use mikui_runtime::{view_geometry::ElementAttributes, AppTree, NodeId, NodeKind}
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Element, Event};
@@ -25,7 +25,16 @@ pub(super) fn descendant(
     }
     let parent = tree.get(id)?.parent?;
     let index = tree.get(parent)?.children.iter().position(|&n| n == id)?;
-    super::scroll_area::children_holder(&descendant(tree, root, el, parent)?)
+    let parent_el = descendant(tree, root, el, parent)?;
+    // A Table's `<colgroup>` has no node, so its children are not found by index.
+    if matches!(tree.get(parent)?.kind, NodeKind::Table(_)) {
+        if super::is_table_caption(tree, id) {
+            return parent_el.query_selector(":scope > caption").ok().flatten();
+        }
+        return super::table_sections(tree, parent, &parent_el)
+            .find_map(|(&section, section_el)| (section == id).then_some(section_el));
+    }
+    super::scroll_area::children_holder(&parent_el)
         .children()
         .item(index as u32)
 }
@@ -57,14 +66,22 @@ pub(super) struct Output {
     // Only reconcile attributes previously supplied by the owning view.
     managed: RefCell<Vec<&'static str>>,
     rows: HashMap<NodeId, Element>,
+    /// For what a Table's plan renders anew.
+    owner: Weak<RefCell<AppTree>>,
 }
 
 impl Output {
-    pub(super) fn mount(tree: &AppTree, root: NodeId, el: &Element, id: NodeId) -> Option<Self> {
+    pub(super) fn mount(
+        tree: &AppTree,
+        owner: &Rc<RefCell<AppTree>>,
+        root: NodeId,
+        el: &Element,
+        id: NodeId,
+    ) -> Option<Self> {
         let el = descendant(tree, root, el, id)?;
         let mut rows = HashMap::new();
         if matches!(tree.get(id)?.kind, NodeKind::Table(_)) {
-            for (&section, section_el) in table_sections(tree, id, &el) {
+            for (&section, section_el) in super::table_sections(tree, id, &el) {
                 for (&row, row_el) in tree
                     .get(section)?
                     .children
@@ -79,6 +96,7 @@ impl Output {
             id,
             el,
             rows,
+            owner: Rc::downgrade(owner),
             opacity: Cell::new(tree.get(id)?.transform.opacity),
             managed: RefCell::new(
                 tree.presentation::<ElementAttributes>(id)
@@ -161,8 +179,9 @@ impl Output {
                     }
                 }
             }
+            NodeKind::TableCell(_) => super::set_col_span(node, &self.el)?,
             NodeKind::Table(_) => {
-                for (&section, section_el) in table_sections(tree, self.id, &self.el) {
+                for (&section, section_el) in super::table_sections(tree, self.id, &self.el) {
                     let Some(section) = tree.get(section) else {
                         continue;
                     };
@@ -177,7 +196,10 @@ impl Output {
                     }
                 }
                 super::sync_selection_inputs(tree, self.id, &self.el);
-                super::apply_table_plan(tree, self.id, &self.el, &crate::utils::document())?;
+                if let Some(owner) = self.owner.upgrade() {
+                    let document = crate::utils::document();
+                    super::apply_table_plan(tree, self.id, &self.el, &document, &owner)?;
+                }
             }
             _ => {}
         }
@@ -189,21 +211,6 @@ impl Output {
         }
         super::view_geometry::project(tree, self.id, &self.el)
     }
-}
-
-fn table_sections<'a>(
-    tree: &'a AppTree,
-    id: NodeId,
-    table: &Element,
-) -> impl Iterator<Item = (&'a NodeId, Element)> {
-    tree.get(id)
-        .into_iter()
-        .flat_map(|node| node.children.iter())
-        .zip(
-            super::element_children(table)
-                .into_iter()
-                .filter(|el| el.tag_name() != "COLGROUP"),
-        )
 }
 
 pub(super) fn wire(
@@ -222,7 +229,7 @@ pub(super) fn wire(
         let outputs = update
             .outputs()
             .iter()
-            .map(|&output| Output::mount(tree, id, root, output))
+            .map(|&output| Output::mount(tree, owner, id, root, output))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| JsValue::from_str("Missing retained view output"))?;
         Rc::new(outputs)

@@ -11,6 +11,148 @@
    appearance in lockstep with `mikui-graphics`'s `mikui-style`-sourced default
    instead of drifting from it independently; `crates/web/src/lib.rs`'s
    `styles_css_fallbacks_match_mikui_style_light` test asserts this. */
+/* generated: table-row, start */
+/* From shadcn-nova/table-row.json, sha256 bb395d031aaf6e6a3d284a96dcd1df8dc97c1e0323721702006aa8159441692d. Do not edit. */
+@layer mikui-defaults {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table tbody) {
+    box-sizing: border-box;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table tfoot) {
+    background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+    border-top-color: var(--border, oklch(0.922 0 0));
+    border-top-style: solid;
+    border-top-width: 1px;
+    box-sizing: border-box;
+    font-weight: 500;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table thead) {
+    box-sizing: border-box;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row:not([data-state=selected]):not(:has([aria-expanded=true]))) {
+    background-color: transparent;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row:not([data-state=selected]):has([aria-expanded=true])) {
+    background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row[data-state=selected]:not(:has([aria-expanded=true]))) {
+    background-color: var(--muted, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row[data-state=selected]:has([aria-expanded=true])) {
+    background-color: var(--muted, oklch(0.97 0 0));
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row) {
+    border-bottom-color: var(--border, oklch(0.922 0 0));
+    border-bottom-style: solid;
+    box-sizing: border-box;
+    transition-duration: 0.15s;
+    transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row:is(tbody > *):not(:last-child)) {
+    border-bottom-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row:is(tbody > *):last-child) {
+    border-bottom-width: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row:is(tfoot > *):not(:last-child)) {
+    border-bottom-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row:is(tfoot > *):last-child) {
+    border-bottom-width: 0px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row:is(thead > *):not(:last-child)) {
+    border-bottom-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row:is(thead > *):last-child) {
+    border-bottom-width: 1px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row:is(tbody > *)) {
+    font-weight: 400;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row:is(tfoot > *)) {
+    font-weight: 500;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row:is(thead > *)) {
+    font-weight: 400;
+  }
+  @media (hover: hover) {
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row:not([data-state=selected]):not(:has([aria-expanded=true])):hover) {
+      background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row:not([data-state=selected]):has([aria-expanded=true]):hover) {
+      background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row[data-state=selected]:not(:has([aria-expanded=true])):hover) {
+      background-color: var(--muted, oklch(0.97 0 0));
+    }
+    :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-row[data-state=selected]:has([aria-expanded=true]):hover) {
+      background-color: var(--muted, oklch(0.97 0 0));
+    }
+  }
+}
+/* generated: table-row, end */
+
+/* generated: table-cell, start */
+/* From shadcn-nova/table-cell.json, sha256 d9efd6f608d12ac0e4f7054e51420996ec9d621b48098bd87ba3ac0e5873decc. Do not edit. */
+@layer mikui-defaults {
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) [data-slot=table-caption]) {
+    box-sizing: border-box;
+    color: var(--muted-foreground, oklch(0.556 0 0));
+    font-size: 14px;
+    line-height: calc(20 / 14);
+    margin-top: 16px;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-cell) {
+    box-sizing: border-box;
+    padding-bottom: 8px;
+    padding-left: 8px;
+    padding-top: 8px;
+    text-wrap-mode: nowrap;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-cell:is(tbody *)) {
+    font-weight: 400;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-cell:is(tfoot *)) {
+    font-weight: 500;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-cell:not(:has([role=checkbox], input[type=checkbox]:not([role])))) {
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-cell:has([role=checkbox], input[type=checkbox]:not([role]))) {
+    padding-right: 0px;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-head) {
+    box-sizing: border-box;
+    color: var(--foreground, oklch(0.145 0 0));
+    font-weight: 500;
+    height: 40px;
+    padding-bottom: 0px;
+    padding-left: 8px;
+    padding-top: 0px;
+    text-align: left;
+    text-wrap-mode: nowrap;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-head:not(:has([role=checkbox], input[type=checkbox]:not([role])))) {
+    padding-right: 8px;
+  }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table-head:has([role=checkbox], input[type=checkbox]:not([role]))) {
+    padding-right: 0px;
+  }
+
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet, .mikui-toast-viewport, .mikui-hover-card-content) .table) {
+    border-collapse: collapse;
+    caption-side: bottom;
+    font-size: 14px;
+    line-height: calc(20 / 14);
+  }
+}
+/* generated: table-cell, end */
+
 @layer mikui-defaults {
   /* The reference gives every element ring/50 as its outline colour, so an
      outline the browser draws itself is themed too. Colour only. It comes first:
@@ -357,13 +499,22 @@
      a host page's own line height never changes a component's height. These
      three dialogs are mounted on the body, outside the root. */
   :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) { line-height: 1.5; }
+  /* A Table's caption, ahead of the size classes so that they win. The browser
+     centres it. */
+  :where([data-slot="table-caption"]) {
+    margin: var(--mikui-caption-margin);
+    font-size: var(--mikui-caption-font-size);
+    line-height: var(--mikui-caption-line-height);
+    color: var(--mikui-caption-color);
+  }
+  :where([data-slot="table-caption"] p) { margin: 0; }
   :where(.table) { font-size: .875rem; }
   /* The size of the text around the containers: the page's, or the table's. */
   :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) {
     --mikui-page-font-size: 1em;
     /* A sized container sizes plain text. The browser sizes headings in em, and a
        select inherits; without a size of their own both keep the one around it. */
-    & :where(div, nav, ol, ul, li, span, label, a, form, fieldset, dialog, button[data-mikui-press]):where(.text-xs, .text-sm, .text-base, .text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl) {
+    & :where(div, nav, ol, ul, li, span, label, a, form, fieldset, dialog, caption, button[data-mikui-press]):where(.text-xs, .text-sm, .text-base, .text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl) {
       --mikui-field-font-size: var(--mikui-page-font-size);
       & :where(h1) { font-size: calc(2 * var(--mikui-page-font-size)); }
       & :where(h2) { font-size: calc(1.5 * var(--mikui-page-font-size)); }
@@ -389,8 +540,8 @@
     &:where(.text-3xl) { line-height: calc(2.25 / 1.875); }
     &:where(.text-4xl) { line-height: calc(2.5 / 2.25); }
     /* A table has 14px text. Of the size classes on a table, row or cell only
-       `text-xs` changes it: the column plan measures text without a size, other
-       than plain text, at 16px, so a larger size could clip it. An app's own
+       `text-xs` changes it: a column plan measures text without a size, other
+       than plain text, at 16px, so a larger size could be clipped. An app's own
        size or line on these elements reaches all of their text by inheritance,
        so nothing inside a cell may declare one for it, except a sized container. */
     &:where(.table) { line-height: calc(1.25 / .875); }
@@ -401,24 +552,24 @@
       line-height: calc(1.25 / .875);
       --mikui-page-font-size: 1em;
     }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-xs) { font-size: .75rem; }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-sm) { font-size: .875rem; }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-base) { font-size: 1rem; }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-lg) { font-size: 1.125rem; }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-xl) { font-size: 1.25rem; }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-2xl) { font-size: 1.5rem; }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-3xl) { font-size: 1.875rem; }
-    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, button[data-mikui-press]).text-4xl) { font-size: 2.25rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-xs) { font-size: .75rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-sm) { font-size: .875rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-base) { font-size: 1rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-lg) { font-size: 1.125rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-xl) { font-size: 1.25rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-2xl) { font-size: 1.5rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-3xl) { font-size: 1.875rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code, div, nav, ol, ul, li, a, form, dialog, fieldset, caption, button[data-mikui-press]).text-4xl) { font-size: 2.25rem; }
   }
   :where(p.text-4xl, p.text-3xl, p.text-2xl) { margin: 0; }
   :where(p.text-4xl) { font-size: 2.25rem; }
   :where(p.text-3xl) { font-size: 1.875rem; }
   :where(p.text-2xl) { font-size: 1.5rem; }
-  :where(p.font-semibold) { font-weight: 600; }
+  :where(p.font-semibold, caption.font-semibold) { font-weight: 600; }
   :where(p.text-center) { text-align: center; }
-  :where(span.text-muted-foreground, p.text-muted-foreground) { color: var(--muted-foreground, oklch(0.556 0 0)); }
-  :where(span.text-destructive, p.text-destructive) { color: var(--destructive); }
-  :where(span.font-medium, p.font-medium, label.font-medium) { font-weight: 500; }
+  :where(span.text-muted-foreground, p.text-muted-foreground, caption.text-muted-foreground) { color: var(--muted-foreground, oklch(0.556 0 0)); }
+  :where(span.text-destructive, p.text-destructive, caption.text-destructive) { color: var(--destructive); }
+  :where(span.font-medium, p.font-medium, label.font-medium, caption.font-medium) { font-weight: 500; }
   :where(span.text-xs, p.text-xs) { font-size: .75rem; }
   :where(span.text-sm, p.text-sm, label.text-sm) { font-size: .875rem; }
   :where(p.text-base, span.text-base) { font-size: 1rem; }
@@ -679,17 +830,10 @@
     box-shadow: none;
   }
 
-  /* `Table` (#274) — a real `<table>`/`<thead>`/`<tbody>`/`<tfoot>`/`<tr>`/
-     `<th>`/`<td>` (see `crates/web/src/render.rs`'s `NodeKind::Table`
-     arm), styled as a hand-matched approximation of shadcn/ui's pinned
-     `table.tsx` recipe — same "approximation, not a generated mirror"
-     story `.btn`'s own recipe comment above already tells. Unlike real
-     shadcn, this fixture has no wrapping `data-slot="table-container"`
-     div (a `Table` node maps directly to `<table>`, the same flat-
-     structure simplification `.card`'s single `<div>` already makes
-     against shadcn's multi-slot `Card`, #276) — a consumer that wants
-     `overflow-x-auto` scrolling for a wide table wraps it in a `ScrollArea`
-     or its own `overflow-x-auto` box. */
+  /* `Table` (#274). The generated rules for its measured values come first,
+     near the top; these add to them or override them, also outside the root.
+     A Table is a bare `<table>`: one too wide to fit is scrolled by a
+     `ScrollArea` or an `overflow-x-auto` box around it. */
   :where(.overflow-x-auto) {
     max-width: 100%;
     overflow-x: auto;
@@ -698,25 +842,17 @@
     width: 100%;
     caption-side: bottom;
     border-collapse: collapse;
-    /* #274 review round 8: `render.rs`'s `NodeKind::Table` arm now emits
-       an explicit `<colgroup>` of F1-negotiated pixel widths ahead of
-       every row — under the default `table-layout: auto`, a `<col>`
-       width is only a *minimum*; real content still drives the final
-       layout, silently ignoring the negotiated widths. `fixed` is what
-       makes the browser actually use them, the same way setting an
-       explicit width (not just a `max-width`) is what makes a `w-*`
-       class actually bind on any other node. */
-    table-layout: fixed;
   }
+  /* Only a table with a column plan (`render.rs`) has fixed columns. */
+  :where(.table[data-mikui-columns]) { table-layout: fixed; }
 
   /* Every row's own base rule — declared before the `tbody`/`tfoot`
      overrides below so they win on equal (zero, `:where()`) specificity
      by simply coming later in the same layer. */
   :where(.table-row) {
     border-bottom: 1px solid var(--border, oklch(0.922 0 0));
-    transition: background-color 0.15s;
   }
-  :where(.table-row:hover) {
+  :where(.table-row:hover, .table-row:has([aria-expanded="true"])) {
     background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
   }
 
@@ -737,38 +873,50 @@
     border-bottom: none;
   }
 
-  /* `overflow`/`text-overflow` (#274 review round 8): `table-layout:
-     fixed` above means a column's width is now exactly F1's negotiated
-     pixel value, not whatever its widest cell needs — combined with
-     `white-space: nowrap`, overflowing text has nowhere to wrap to, so
-     without a `hidden`/`ellipsis` backstop it would paint straight past
-     the cell's own box into its neighbor's. This also covers
-     `WebMeasure`'s own estimate coming in narrower than the real
-     rendered text would need (a heuristic measurer with no real glyph
-     metrics, not round 7's original bug, but the same class of
-     overlap failure) — truncating with an ellipsis, the same "degrade
-     sensibly, never overflow" bar every other backend's own fix for
-     this class of bug already holds to (`mikui-console`'s `fit_to_
-     width`, `mikui-layout`'s own column floor). */
   :where(.table-head) {
+    box-sizing: border-box;
     height: 2.5rem;
-    padding: 0.5rem;
-    text-align: left;
+    padding: 0 0.5rem;
+    text-align: start;
     vertical-align: middle;
     font-weight: 500;
     color: var(--foreground, oklch(0.145 0 0));
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   :where(.table-cell) {
+    box-sizing: border-box;
     padding: 0.5rem;
     vertical-align: middle;
     white-space: nowrap;
+  }
+  /* A checkbox of the cell's own, not of a table inside it. */
+  :where(.table-head:has(.checkbox):not(:has(table .checkbox)), .table-cell:has(.checkbox):not(:has(table .checkbox))) {
+    padding-inline-end: 0;
+  }
+  /* A planned column can be narrower than its text. An automatic one cannot,
+     and a clip would cut a focus ring. */
+  :where(.table[data-mikui-columns] > * > tr > :is(.table-head, .table-cell)) {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* A weight on the Table, a section or a row reaches the cells. */
+  :where(.table :is(.table-row, .table-cell)) { font-weight: inherit; }
+  /* A side, after the head's own, which wins over one further out. */
+  :where(.table.text-left, .table .text-left) { text-align: left; }
+  :where(.table.text-center, .table .text-center) { text-align: center; }
+  :where(.table.text-right, .table .text-right) { text-align: right; }
+  :where(.table.text-start, .table .text-start) { text-align: start; }
+  :where(.table.text-end, .table .text-end) { text-align: end; }
+  /* A plain Badge declares no weight: it keeps its place's, not a class's
+     further out. Before the classes, so that its own still wins. */
+  :where(.table .badge) { font-weight: 400; }
+  :where(.table :is(.table-head, tfoot) .badge) { font-weight: 500; }
+  /* A weight, likewise after the head's and the footer's own. */
+  :where(.table.font-normal, .table .font-normal) { font-weight: 400; }
+  :where(.table.font-medium, .table .font-medium) { font-weight: 500; }
+  :where(.table.font-semibold, .table .font-semibold) { font-weight: 600; }
+  :where(.table.font-bold, .table .font-bold) { font-weight: 700; }
 
   /* `Image` (#196). `border-radius` on an `<img>` clips its own bitmap
      directly — no extra wrapper/overflow:hidden needed. `object-fit`
@@ -947,6 +1095,9 @@
     outline-offset: 2px;
     transition: box-shadow 0.15s;
   }
+  /* A cell's own box is a block, as the reference's is: in a line it would
+     sit on the baseline and raise its row. */
+  :where(.table-head, .table-cell) > :where(.checkbox) { display: grid; }
   :where(.dark .checkbox) {
     background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 30%, transparent);
   }
@@ -2082,6 +2233,18 @@
 }
 :where([data-slot="button-group"][data-orientation="horizontal"] > *) > [data-slot="dropdown-menu-trigger"]:where(:not([data-size]), [data-size="inline"]) {
   flex: 1 0 auto;
+}
+
+/* In a Table cell a trigger follows the cell's side, as a button of the
+   cell's own does. The wrappers that an app's flex utilities would lay out are
+   blocks there. A button group places its own. */
+.table :is(.table-cell, .table-head) :is(
+  [data-slot="popover"],
+  [data-slot="tooltip"],
+  :has(> .mikui-tooltip-automatic),
+  :has(> [data-slot="dropdown-menu-trigger"])
+):where(:not([data-slot="button-group"] > *)) {
+  display: block;
 }
 
 /* Join only the inner edges, including when a host's unlayered .btn

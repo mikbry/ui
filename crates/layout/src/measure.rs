@@ -339,9 +339,15 @@ pub trait LeafMeasure {
         0.0
     }
 
-    /// Default horizontal padding in pixels per side for a table cell
-    /// with no explicit horizontal padding. Used for intrinsic column sizing.
+    /// For a backend whose own sheet pads cells: its padding in pixels per
+    /// inline side, in place of the Table's default. `0.0` keeps the default.
     fn table_cell_padding(&self) -> f32 {
         0.0
+    }
+
+    /// Whether widths are whole characters. A `Table` then keeps each column
+    /// at its content instead of sharing its width out as a browser does.
+    fn is_character_grid(&self) -> bool {
+        false
     }
 }

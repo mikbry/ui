@@ -52,6 +52,7 @@
 pub mod flex;
 pub mod geometry;
 pub mod measure;
+mod table_box;
 
 pub use flex::{
     compute_layout, compute_layout_with_viewport, compute_windowed_layout, end_padding_px,
@@ -61,6 +62,7 @@ pub use flex::{
 };
 pub use geometry::{Insets, Point, Rect, Size};
 pub use measure::{LeafMeasure, Measured};
+pub use table_box::TableRowLines;
 
 #[cfg(test)]
 mod authored_widths_tests;
@@ -75,6 +77,8 @@ mod image_width_tests;
 mod row_items_start_tests;
 #[cfg(test)]
 mod separator_tests;
+#[cfg(test)]
+mod table_columns_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1277,7 +1281,9 @@ mod tests {
         let outer_row = tree.push_view(root, "flex").unwrap();
         let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
         let w = |units: u32| mikui_runtime::StyleClass::from_str(format!("w-{units}"));
-        let table = tree.push_table_unchecked(outer_row, empty_class());
+        // A bare table fills a row; `w-max` keeps it as wide as its content.
+        let content = mikui_runtime::StyleClass::from_str("w-max".to_string());
+        let table = tree.push_table_unchecked(outer_row, content);
         let body = tree.push_table_section_unchecked(
             table,
             mikui_runtime::TableSectionKind::Body,
@@ -1311,8 +1317,8 @@ mod tests {
         // 160px, not past it into the sibling's own box.
         let col1_x = result.get(r0c1_text).unwrap().origin.x;
         assert!(
-            (col1_x - 80.0).abs() < 0.01,
-            "column 1 must start at x=80 (column 0's own 80px width), got {col1_x}"
+            (col1_x - 88.0).abs() < 0.01,
+            "column 1's text must be at x=88 (column 0's 80px and 8px padding), got {col1_x}"
         );
         for id in [r0c0_text, r0c1_text, r1c0_text, r1c1_text] {
             let rect = result.get(id).unwrap();
@@ -1457,8 +1463,8 @@ mod tests {
         let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
         let table_rect = result.get(table).unwrap();
         assert!(
-            (table_rect.size.width - 100.0).abs() < 0.01,
-            "w-25 must still render the table itself at 100px, got {}",
+            (table_rect.size.width - 192.0).abs() < 0.01,
+            "a w-25 table whose columns cannot shrink is as wide as them, got {}",
             table_rect.size.width
         );
         for (name, id) in [("first", c0), ("second", c1)] {
@@ -1692,7 +1698,7 @@ mod tests {
         let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
         let b0_width = result.get(b0).unwrap().size.width;
         assert!(
-            (b0_width - 80.0).abs() < 0.01,
+            (b0_width - 96.0).abs() < 0.01,
             "the plain cell's unbreakable 80px word must not be forced \
              narrower just because another row's max-w-10 cell shares \
              its column, got {b0_width}"
@@ -1700,9 +1706,9 @@ mod tests {
         let a1_x = result.get(a1).unwrap().origin.x;
         let b1_x = result.get(b1).unwrap().origin.x;
         assert!(
-            (a1_x - 80.0).abs() < 0.01 && (b1_x - 80.0).abs() < 0.01,
-            "the second column must start at x=80 in both rows (the \
-             unbreakable word's own required width), not x=40, got \
+            (a1_x - 96.0).abs() < 0.01 && (b1_x - 96.0).abs() < 0.01,
+            "the second column must start at x=96 in both rows (the \
+             unbreakable word's width and padding), not x=40, got \
              a1_x={a1_x} b1_x={b1_x}"
         );
         let a0_width = result.get(a0).unwrap().size.width;

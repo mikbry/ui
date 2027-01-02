@@ -122,7 +122,7 @@ async function size(cdp, height = 2000) {
 
 // Runs in the page: finishes the CSS transitions until it has none, and says how
 // many have run. A hover that arrives late starts one after the others.
-async function still(ms) {
+export async function still(ms) {
   for (const end = Date.now() + ms; ;) {
     const running = document.getAnimations().filter(a => a instanceof CSSTransition);
     if (!running.length) return window.transitionsRun;

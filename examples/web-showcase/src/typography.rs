@@ -29,7 +29,7 @@ pub(super) fn mount() -> Result<(), JsValue> {
                 }
                 list
             }
-            Block::Table(table) => render(CoreMikui::new().child(table))?,
+            Block::Table(table) => render(CoreMikui::new().child(*table))?,
         };
         article.append_child(&element)?;
     }

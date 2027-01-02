@@ -172,6 +172,11 @@ impl Window {
             self.app.update_hovered_node();
             self.app.update_cursor_icon();
         }
+        // A row's hover redraws, which drops the entries added by hand.
+        if !self.actions.is_empty() {
+            self.press_rows();
+            self.app.update_cursor_icon();
+        }
     }
 
     fn release(&mut self, point: Point) {

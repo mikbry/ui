@@ -247,6 +247,7 @@ On the Web (wasm32) there are no threads to block: `Blocking`, `BlockingError`,
 - `SwitchSize`
 - `TabItem`
 - `TableAction`
+- `TableCaption`
 - `TableCell`
 - `TableController`
 - `TableRow`

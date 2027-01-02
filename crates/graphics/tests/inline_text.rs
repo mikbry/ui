@@ -179,7 +179,7 @@ fn rich_bitmap_nonbreaking_spaces_survive_layout_and_set_width_floors() {
             let table = Mikui::new().child(
                 Table::new().class("text-base").row(
                     TableRow::new()
-                        .cell(TableCell::new().child(text()))
+                        .cell(TableCell::new().class("whitespace-normal").child(text()))
                         .cell(TableCell::text("X")),
                 ),
             );
@@ -191,7 +191,8 @@ fn rich_bitmap_nonbreaking_spaces_survive_layout_and_set_width_floors() {
             let table_layout = walk_narrow(&table);
             let first = rect(&table_layout, cells[0]);
             let second = rect(&table_layout, cells[1]);
-            assert!((first.size.width - glued_width).abs() < 0.001);
+            // The cell's default padding, 8 px on each inline side.
+            assert!((first.size.width - (glued_width + 16.0)).abs() < 0.001);
             assert!((second.origin.x - first.width_end()).abs() < 0.001);
         }
     }

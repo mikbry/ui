@@ -57,9 +57,9 @@ use std::collections::{HashMap, HashSet};
 
 use mikui_layout::{LayoutResult, Rect};
 use mikui_runtime::{
-    declared_access_semantics, explicit_accessible_name, tree_access_semantics, AccessAction,
-    AccessRole, AccessSemantics, AppTree, FieldSlot, IconLabel, Node, NodeId, NodeKind,
-    TextVariant,
+    declared_access_semantics, explicit_accessible_name, table_caption_name, tree_access_semantics,
+    AccessAction, AccessRole, AccessSemantics, AppTree, FieldSlot, IconLabel, Node, NodeId,
+    NodeKind, TextVariant,
 };
 
 pub mod native;
@@ -753,6 +753,26 @@ pub fn is_decorative_icon(node: &Node) -> bool {
     )
 }
 
+fn is_caption_of_text(tree: &AppTree, id: NodeId) -> bool {
+    fn only_text(tree: &AppTree, id: NodeId) -> bool {
+        let Some(node) = tree.get(id) else {
+            return false;
+        };
+        let semantics = tree_access_semantics(tree, node);
+        // What is left out of the tree anyway holds nothing to keep.
+        let Some(semantics) = declared_access_semantics(tree, node, semantics) else {
+            return true;
+        };
+        !semantics.focusable
+            && matches!(semantics.role, AccessRole::StaticText | AccessRole::Generic)
+            && !matches!(node.kind, NodeKind::Custom { .. })
+            && node.children.iter().all(|&child| only_text(tree, child))
+    }
+    tree.get(id)
+        .is_some_and(|node| matches!(node.kind, NodeKind::TableCaption(_)))
+        && only_text(tree, id)
+}
+
 /// Visit `id` and its descendants, pre-order. Returns `true` if `id` got
 /// an entry (i.e. the caller should list it as one of its own `children`).
 fn visit(
@@ -783,6 +803,12 @@ fn visit(
     else {
         return false;
     };
+    // Layout knows what is hidden at this viewport, which the tree alone does not.
+    let mut caption_names = false;
+    if matches!(node.kind, NodeKind::Table(_)) && explicit_accessible_name(tree, id).is_none() {
+        semantics.name = table_caption_name(tree, id, |id| layout.get(id).is_some());
+        caption_names = semantics.name.is_some();
+    }
     if let Some(range) = refine(node, &mut semantics) {
         out.ranges.insert(id, range);
     }
@@ -830,6 +856,10 @@ fn visit(
                     .is_some_and(|s| s.role == AccessRole::Menu)
             })
         {
+            continue;
+        }
+        // The table's name already says a caption of text alone.
+        if caption_names && is_caption_of_text(tree, child) {
             continue;
         }
         if visit(tree, layout, child, Some(id), out, focus_counter, refine) {
@@ -2135,5 +2165,110 @@ mod tests {
         assert_eq!(node.role, AccessRole::Image);
         assert_eq!(node.name.as_deref(), Some("Saved"));
         assert_eq!(aria_attributes(node).role, Some("img"));
+    }
+
+    /// A table with a caption made by `fill`, over one cell.
+    fn captioned(fill: impl FnOnce(&mut AppTree, NodeId)) -> (AppTree, NodeId, NodeId) {
+        let mut tree = AppTree::new();
+        let table = tree.push_table(tree.root(), "").unwrap();
+        let caption = tree.push_table_caption(table, "").unwrap();
+        fill(&mut tree, caption);
+        let body = tree
+            .push_table_section(table, mikui_runtime::TableSectionKind::Body, "")
+            .unwrap();
+        let row = tree.push_table_row(body, "").unwrap();
+        let cell = tree
+            .push_table_cell(row, mikui_runtime::TableCellKind::Data, "")
+            .unwrap();
+        tree.push_text(cell, "a", TextVariant::Body, "").unwrap();
+        (tree, table, caption)
+    }
+
+    fn text_caption(class: &'static str) -> impl FnOnce(&mut AppTree, NodeId) {
+        move |tree, caption| {
+            tree.push_text(caption, "Recent", TextVariant::Body, "")
+                .unwrap();
+            let view = tree.push_view(caption, "").unwrap();
+            tree.push_text(view, "invoices", TextVariant::Body, class)
+                .unwrap();
+        }
+    }
+
+    fn accessed(tree: &AppTree, width: f32) -> AccessTree {
+        let layout = compute_layout(tree, Size::new(width, 300.0), &FakeMeasure);
+        compute_accessibility_tree(tree, &layout)
+    }
+
+    fn name_of(access: &AccessTree, id: NodeId) -> Option<&str> {
+        access.get(id).unwrap().name.as_deref()
+    }
+
+    #[test]
+    fn a_tables_caption_names_it_and_its_text_is_not_read_again() {
+        let (mut tree, table, caption) = captioned(text_caption(""));
+        let access = accessed(&tree, 400.0);
+        assert_eq!(name_of(&access, table), Some("Recent invoices"));
+        assert!(access.get(caption).is_none());
+        assert_eq!(access.get(table).unwrap().children.len(), 1);
+        let semantics = tree_access_semantics(&tree, tree.get(table).unwrap());
+        assert_eq!(semantics.name.as_deref(), Some("Recent invoices"));
+        assert_eq!(
+            aria_attributes(access.get(table).unwrap()).label.as_deref(),
+            Some("Recent invoices")
+        );
+
+        let text = tree.get(caption).unwrap().children[0];
+        tree.set_text(text, "Old");
+        assert_eq!(
+            name_of(&accessed(&tree, 400.0), table),
+            Some("Old invoices")
+        );
+    }
+
+    #[test]
+    fn a_tables_own_name_wins_and_its_caption_stays_readable() {
+        let (mut tree, table, caption) = captioned(text_caption(""));
+        tree.set_presentation(
+            table,
+            mikui_runtime::view_geometry::ElementAttributes(vec![("aria-label", "Bills".into())]),
+        );
+        let access = accessed(&tree, 400.0);
+        assert_eq!(name_of(&access, table), Some("Bills"));
+        assert!(access.get(caption).is_some());
+    }
+
+    #[test]
+    fn a_hidden_caption_or_part_of_it_names_nothing() {
+        let (mut tree, table, caption) = captioned(text_caption("hidden md:block"));
+        assert_eq!(name_of(&accessed(&tree, 400.0), table), Some("Recent"));
+        assert_eq!(
+            name_of(&accessed(&tree, 900.0), table),
+            Some("Recent invoices")
+        );
+        for class in ["hidden", "hidden md:block"] {
+            tree.set_class(caption, class).unwrap();
+            let access = accessed(&tree, 400.0);
+            assert_eq!(name_of(&access, table), None, "{class}");
+            assert!(access.get(caption).is_none());
+        }
+        tree.set_class(caption, "hidden").unwrap();
+        let semantics = tree_access_semantics(&tree, tree.get(table).unwrap());
+        assert_eq!(semantics.name, None);
+    }
+
+    #[test]
+    fn a_control_in_a_caption_stays_reachable() {
+        let mut button = None;
+        let (tree, table, caption) = captioned(|tree, caption| {
+            tree.push_text(caption, "Invoices", TextVariant::Body, "")
+                .unwrap();
+            button = tree
+                .push_button(caption, "All", ButtonVariant::Ghost, "", None)
+                .ok();
+        });
+        let access = accessed(&tree, 400.0);
+        assert_eq!(name_of(&access, table), Some("Invoices All"));
+        assert!(access.get(caption).is_some());
+        assert!(access.get(button.unwrap()).is_some());
     }
 }

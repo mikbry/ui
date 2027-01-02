@@ -301,8 +301,9 @@ pub use walker::{
 };
 
 pub use walker::{
-    natural_content_height, walk_app_tree, walk_app_tree_cached, walk_app_tree_windowed,
-    HitTestEntry, NodeLayout, WalkCache, WalkOptions, WalkOutput, WalkStats,
+    natural_content_height, rows_under, walk_app_tree, walk_app_tree_cached,
+    walk_app_tree_windowed, HitTestEntry, NodeLayout, RowArea, WalkCache, WalkOptions, WalkOutput,
+    WalkStats,
 };
 
 // Slug adapter re-exports (#66), available only when the `slug` feature is

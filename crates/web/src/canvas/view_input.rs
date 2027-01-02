@@ -9,7 +9,7 @@ use mikui_graphics::{
     components::ScrollAreaViewport,
     rect_contains, slider_input, tab_place,
     types::{Affine2, CornerRadii},
-    view_rounded_clip, HitTestEntry, NodeLayout, Point, Rect, WgpuTheme,
+    view_rounded_clip, HitTestEntry, NodeLayout, Point, Rect, RowArea, WgpuTheme,
 };
 use mikui_runtime::{
     view_geometry::{is_overlay, ElementAttributes, ViewGeometry},
@@ -122,6 +122,7 @@ pub(super) fn project_hits(
     tree: &AppTree,
     layouts: &[NodeLayout],
     hits: &mut Vec<HitTestEntry>,
+    rows: &mut [RowArea],
     scroll_viewports: &HashMap<NodeId, ScrollAreaViewport>,
     viewport: Rect,
     theme: &WgpuTheme,
@@ -177,16 +178,32 @@ pub(super) fn project_hits(
         .collect();
     added.sort_unstable_by_key(|&(rank, index, _)| (rank, index));
     let mut added = added.into_iter().peekable();
-    for hit in std::mem::take(hits) {
-        let rank = indices
-            .get(&hit.node)
+    let rank_of = |node: NodeId| {
+        indices
+            .get(&node)
             .map_or((usize::MAX, Reverse(0)), |&index| {
                 (paint_order[index], Reverse(index))
-            });
+            })
+    };
+    let mut place = |hits: &mut Vec<HitTestEntry>, node: NodeId| {
+        let rank = rank_of(node);
         while added.peek().is_some_and(|entry| (entry.0, entry.1) <= rank) {
             hits.push(added.next().unwrap().2);
         }
+    };
+    // A row counts the hits before it, in the order of the walk.
+    let mut rows = rows.iter_mut().peekable();
+    for (at, hit) in std::mem::take(hits).into_iter().enumerate() {
+        while let Some(row) = rows.next_if(|row| row.after() <= at) {
+            place(hits, row.node());
+            row.set_after(hits.len());
+        }
+        place(hits, hit.node);
         hits.push(hit);
+    }
+    for row in rows {
+        place(hits, row.node());
+        row.set_after(hits.len());
     }
     hits.extend(added.map(|entry| entry.2));
 }
@@ -750,6 +767,7 @@ mod tests {
                 rect: area,
             }],
             &mut hits,
+            &mut [],
             &HashMap::new(),
             area,
             &WgpuTheme::default(),
@@ -797,6 +815,7 @@ mod tests {
                 tree,
                 &layouts,
                 &mut hits,
+                &mut [],
                 &HashMap::new(),
                 area,
                 &WgpuTheme::default(),
@@ -853,6 +872,7 @@ mod tests {
             tree,
             &layouts,
             &mut hits,
+            &mut [],
             &HashMap::from([(area, ScrollAreaViewport::new(viewport, 0., 0.))]),
             viewport,
             &WgpuTheme::default(),
@@ -976,6 +996,7 @@ mod tests {
             tree,
             &layouts,
             &mut hits,
+            &mut [],
             &HashMap::new(),
             rect(0.0, 0.0, 200.0, 100.0),
             &WgpuTheme::default(),
@@ -1004,6 +1025,7 @@ mod tests {
             tree,
             &layouts,
             &mut round,
+            &mut [],
             &HashMap::new(),
             rect(0.0, 0.0, 200.0, 100.0),
             &WgpuTheme::default(),
@@ -1066,6 +1088,7 @@ mod tests {
             &tree,
             &layouts,
             &mut hits,
+            &mut [],
             &HashMap::new(),
             area,
             &WgpuTheme::default(),

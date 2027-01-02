@@ -47,7 +47,8 @@ fn count_nodes(app: &Mikui) -> NodeCounts {
             | NodeKind::Custom { .. }
             | NodeKind::TableSection(_)
             | NodeKind::TableRow(_)
-            | NodeKind::TableCell(_) => {}
+            | NodeKind::TableCell(_)
+            | NodeKind::TableCaption(_) => {}
         }
     }
     counts

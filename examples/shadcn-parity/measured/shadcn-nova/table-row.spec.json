@@ -1,0 +1,113 @@
+{
+  "page": "table-specimens",
+  "panels": true,
+  "specimen": "[data-specimen-section={section}][data-specimen-last={last}][data-specimen-selected={selected}][data-specimen-open={open}]",
+  "axes": {
+    "section": [
+      "header",
+      "body",
+      "footer"
+    ],
+    "last": [
+      "false",
+      "true"
+    ],
+    "selected": [
+      "false",
+      "true"
+    ],
+    "open": [
+      "false",
+      "true"
+    ]
+  },
+  "states": [
+    "rest",
+    "hover"
+  ],
+  "drive": {
+    "pointer": "{specimen} tr[data-measured]",
+    "focus": "{specimen} tr[data-measured]"
+  },
+  "verify": {
+    "renderers": ["dom", "webgpu"],
+    "canvasCheck": "table-cells.mjs",
+    "control": "{specimen} tr[data-measured]"
+  },
+  "parts": {
+    "table-row/row": {
+      "selector": "{specimen} tr[data-measured]",
+      "web": ".table-row",
+      "dom": "tr[data-measured]",
+      "target": {
+        "tag": "tr"
+      },
+      "keep": {
+        "border-bottom-color": "the row's own line, in the colour a page without the reference's base style does not give it"
+      }
+    },
+    "table-row/header": {
+      "selector": "{specimen} thead",
+      "web": ".table thead",
+      "target": {
+        "tag": "thead"
+      },
+      "when": {
+        "section": "header"
+      }
+    },
+    "table-row/body": {
+      "selector": "{specimen} tbody",
+      "web": ".table tbody",
+      "target": {
+        "tag": "tbody"
+      },
+      "when": {
+        "section": "body"
+      }
+    },
+    "table-row/footer": {
+      "selector": "{specimen} tfoot",
+      "web": ".table tfoot",
+      "target": {
+        "tag": "tfoot"
+      },
+      "when": {
+        "section": "footer"
+      },
+      "keep": {
+        "border-top-color": "the footer's own line, in the colour a page without the reference's base style does not give it"
+      }
+    }
+  },
+  "on": {
+    "section": {
+      "header": ":is(thead > *)",
+      "body": ":is(tbody > *)",
+      "footer": ":is(tfoot > *)"
+    },
+    "last": {
+      "true": ":last-child"
+    },
+    "selected": {
+      "true": "[data-state=selected]"
+    },
+    "open": {
+      "true": ":has([aria-expanded=true])"
+    },
+    "hover": {
+      "true": ":hover"
+    }
+  },
+  "unpainted": "a border without a width and an outline without a style draw nothing",
+  "excluded": {
+    "app-region": "window dragging, no style of a part: writing its initial value none does not give it back",
+    "caret-color": "follows the text colour, as currentColor",
+    "-webkit-text-fill-color": "follows the text colour, as currentColor",
+    "-webkit-text-stroke-color": "follows the text colour, as currentColor",
+    "column-rule-color": "follows the text colour, as currentColor",
+    "row-rule-color": "follows the text colour, as currentColor",
+    "text-decoration-color": "follows the text colour, as currentColor",
+    "text-emphasis-color": "follows the text colour, as currentColor"
+  }
+}

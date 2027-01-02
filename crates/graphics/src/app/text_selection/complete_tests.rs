@@ -129,8 +129,12 @@ impl Window {
 
     /// Copy, and check that nothing but the clipboard changed.
     fn copy_without_a_trace(&mut self) -> Option<String> {
-        // Settle what earlier input left to draw.
+        // Settle what earlier input left to draw, a row's fading ground too.
         self.app.update_frame();
+        if let Some(registry) = &self.app.registry {
+            registry.settle_motion();
+        }
+        self.app.rebuild_scene_from_tree();
         let before = self.trace();
         let copied = self.copy();
         assert_eq!(self.trace(), before);

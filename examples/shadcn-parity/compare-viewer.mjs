@@ -22,7 +22,8 @@ import { documented, paneUrls } from './viewer.mjs';
 import { CANVAS_HIDDEN, CANVAS_PANEL, domRows, readPage } from './structure-read.mjs';
 import { PANEL_MARK, panelOf, panelSnap } from './panel-read.mjs';
 import { compareMotion, comparePanels, FRAME, TIMES } from './viewer-motion.mjs';
-import { beyond, compareHeld, compareStructure, exampleRead, otherControl, restated, scrollsIn, structureSection } from './viewer-structure.mjs';
+import { beyond, compareHeld, compareStructure, exampleRead, otherControl, pairTexts, restated, scrollsIn, structureSection } from './viewer-structure.mjs';
+import { compareRowHover, hoverRows, outsideControls } from './viewer-tables.mjs';
 import { statusOf, statusWords } from './viewer-results.mjs';
 import { compareWalks, focusedIn, nothing } from './viewer-keyboard.mjs';
 import { centre, contains, findControl, inOrderControl, squash } from './viewer-pairing.mjs';
@@ -718,6 +719,66 @@ async function captureStates(context, pane, whole, targets, reference, wanted, b
     for (const { target } of walk.filter(item => !item.skip)) shots.set(target, { reason: context.expired() ? BUDGET : `focus did not reach the control in ${name}` });
   }
   return shots;
+}
+
+/**
+ * With the pointer on a row of a table, for each example that has one: what the
+ * reference and each pane show of all its rows. `read` is that of the pane at
+ * rest. A pane puts the pointer on the partner of the
+ * reference's text. `targets` is filled by the reference.
+ */
+async function captureRows(context, pane, { page: read }, targets, reference, wanted) {
+  const shots = new Map();
+  if (!read) return shots;
+  const name = PANE_NAMES[reference ? 'reference' : pane.canvas ? 'webgpu' : 'dom'];
+  if (reference) {
+    for (const row of pane.rows) {
+      const own = exampleRead(read, row.id);
+      for (const target of own ? hoverRows(own) : []) targets.push({ ...target, example: row.id, read: own });
+    }
+  }
+  for (const target of targets) {
+    if (!wanted(target)) continue;
+    if (context.expired()) { shots.set(target, { reason: BUDGET }); continue; }
+    try {
+      const own = reference ? target.read : exampleRead(read, target.example);
+      const row = read.rows.find(r => r.id === target.example);
+      if (!own || !row) { shots.set(target, { reason: `row missing in ${name}` }); continue; }
+      const pairs = reference ? null : pairTexts(target.read.texts, own.texts, own.canvas, () => {}).pairs;
+      const text = reference ? target.texts[0] : outsideControls(own, pairs.filter(([a]) => target.texts.includes(a)).map(([, b]) => b))[0];
+      const region = clipped(row, pane);
+      const shot = { read: own, pairs, row, region };
+      if (!text) { shots.set(target, { ...shot, untold: 'no text of a table row is free of controls, to put the pointer on' }); continue; }
+      if (!await pane.page.evaluate("matchMedia('(hover: hover)').matches")) { shots.set(target, { reason: `hover media query is false in ${name}` }); continue; }
+      // Taken now: what the states of controls left, as a focus ring, is in both pictures.
+      await park(pane.page);
+      await pane.settle();
+      shot.rest = await pane.stable(region);
+      // A busy browser can miss a hover: "nothing changed" is only kept on a second try.
+      for (let attempt = 0; attempt < 2 && (!shot.hover || samePixels(shot.hover, shot.rest)); attempt++) {
+        if (attempt) await sleep(300);
+        await mouse(pane.page, 'mouseMoved', row.x + centre(text).x, row.y + centre(text).y);
+        await pane.settle();
+        shot.hover = await pane.stable(region);
+        await park(pane.page);
+        await pane.settle();
+      }
+      shots.set(target, shot);
+    } catch (error) { shots.set(target, { reason: reasonOf(error, pane.where) }); }
+  }
+  return shots;
+}
+
+/** What one side of `captureRows` shows, against the reference's. */
+function rowHover(target, expected, own) {
+  const failed = expected?.reason ?? own?.reason ?? (expected && own ? null : 'not reached');
+  if (failed) return { reason: failed };
+  const untold = expected.untold ?? own.untold;
+  if (untold) return { findings: [], notCompared: [{ reason: untold, count: 1 }] };
+  const sides = [expected, own];
+  // Each picture is of its example's row, from where the clipped region begins.
+  const placed = key => sides.map(({ [key]: image, row, region }) => ({ image, origin: { x: row.x - region.x, y: row.y - region.y } }));
+  return compareRowHover([target.read, own.read], own.pairs, target, { scale: 1, rest: placed('rest'), hover: placed('hover') });
 }
 
 /** Whether the control opens its panel at the pointer, with the right button. */
@@ -1631,7 +1692,7 @@ async function restJob(context, worker, job, out) {
     if (context.wants(renderer, component, row.id, theme, 'rest')) out.rows.push(item);
     return [row.id, item];
   }))]));
-  const crops = {}, shots = {};
+  const crops = {}, shots = {}, rowShots = {}, rowTargets = [];
   let targets = [], referenceReason = null, expectedPage = null;
   // The read at rest of each pane, and its picture.
   const atRest = {};
@@ -1693,6 +1754,10 @@ async function restJob(context, worker, job, out) {
       }
       const wanted = target => (reference ? renderers : [pane]).some(renderer => wants(renderer, target));
       shots[pane] = { map: await captureStates(context, loaded, whole, targets, reference, wanted, read) };
+      if (states.includes('hover')) {
+        const wantedRow = ({ example, n }) => (reference ? renderers : [pane]).some(r => context.wants(r, component, example, theme, `hover-row-${n}`));
+        rowShots[pane] = await captureRows(context, loaded, read, rowTargets, reference, wantedRow);
+      }
     } catch (error) {
       const reason = reasonOf(error, loaded.where);
       shots[pane] = { reason: reference ? `reference: ${reason}` : reason };
@@ -1720,6 +1785,15 @@ async function restJob(context, worker, job, out) {
       out.states.push({ ...wholePane(job), renderer, state: states.join('+'), n: 0, result: notMeasured(shots.reference?.reason ?? 'not reached') });
     }
     return;
+  }
+  if (context.options.structure) {
+    for (const target of rowTargets) {
+      const { example, n } = target;
+      for (const renderer of renderers.filter(r => context.wants(r, component, example, theme, `hover-row-${n}`))) {
+        const result = rowHover(target, rowShots.reference?.get(target), shots[renderer]?.reason ? shots[renderer] : rowShots[renderer]?.get(target));
+        out.structure.push({ component, example, theme, renderer, state: `hover-row-${n}`, ...result });
+      }
+    }
   }
   for (const target of targets) {
     const { state, n, row } = target;
@@ -1996,7 +2070,7 @@ export async function runComparison(input = {}) {
       for (const theme of options.themes) {
         for (const batch of batches) {
           // Only the renderers and states something is wanted of; the rows of the pane stay the same.
-          const slots = run === openJob ? ['open-0'] : ['rest', 'hover-0', 'hover-1', 'focus-0'];
+          const slots = run === openJob ? ['open-0'] : ['rest', 'hover-0', 'hover-1', 'hover-row-0', 'hover-row-1', 'focus-0'];
           for (const examples of run === openJob ? sharesOf(batch) : [null]) {
             const want = (renderer, slot) => (examples ?? batch.map(row => row.id)).some(id => context.wants(renderer, component, id, theme, slot));
             const wanted = renderers.filter(renderer => slots.some(slot => want(renderer, slot)));
@@ -2244,7 +2318,7 @@ export function exampleOptions(example, options) {
     throw new Error(`--example: no registered example "${example}"; ${near.length ? `rows of that component: ${near.join(', ')}` : 'give <component>/<id>'}`);
   }
   const [component] = example.split('/');
-  const only = new Set(RENDERERS.flatMap(renderer => THEMES.flatMap(theme => ['rest', 'hover-0', 'hover-1', 'focus-0', 'open-0']
+  const only = new Set(RENDERERS.flatMap(renderer => THEMES.flatMap(theme => ['rest', 'hover-0', 'hover-1', 'hover-row-0', 'hover-row-1', 'focus-0', 'open-0']
     .map(slot => `${renderer}/${example}/${theme}/${slot}`))));
   return { ...options, components: [component], only, pictures: 'measured', outDir: exampleDir(options.outDir, example), log: () => {} };
 }

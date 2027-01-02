@@ -47,6 +47,7 @@ use crate::views::Cx;
 pub struct Table {
     class: String,
     retired: mikui_runtime::tree::Retired,
+    caption: Option<TableCaption>,
     header: Option<TableRow>,
     rows: Vec<TableRow>,
     keyed: Option<Box<crate::views::TableRows>>,
@@ -61,6 +62,7 @@ impl Table {
             origin: crate::origin::Origin::caller(),
             class: String::new(),
             retired: Default::default(),
+            caption: None,
             header: None,
             rows: Vec::new(),
             keyed: None,
@@ -70,6 +72,25 @@ impl Table {
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
+        self
+    }
+
+    /// Set the caption, shown under the table. A second call replaces the
+    /// first.
+    ///
+    /// ```
+    /// use mikui_core::components::{Table, TableCaption, TableCell, TableRow};
+    ///
+    /// let short = Table::new()
+    ///     .row(TableRow::new().cell(TableCell::text("INV001")))
+    ///     .caption("A list of your recent invoices.");
+    /// let styled = Table::new().caption(TableCaption::text("Invoices").class("mt-2"));
+    /// ```
+    ///
+    /// Its text names the table for assistive technology, unless the table has
+    /// a name of its own.
+    pub fn caption(mut self, caption: impl Into<TableCaption>) -> Self {
+        self.caption = Some(caption.into());
         self
     }
 
@@ -192,6 +213,16 @@ impl LowerToTree for Table {
         let _ = style.parse()?;
         let table_id = tree.push_table_unchecked(parent, style);
 
+        if let Some(caption) = &mut self.caption {
+            let class = std::mem::take(&mut caption.class);
+            let style = StyleClass::from_str(class);
+            let _ = style.parse()?;
+            let id = tree.push_table_caption_unchecked(table_id, style);
+            // Without it, a caption that comes or goes would move the sections.
+            tree.set_key(id, NodeKey::Text("Caption".into()));
+            registry.lower_children(&mut caption.children, tree, id)?;
+        }
+
         for (kind, rows) in [
             (TableSectionKind::Header, self.header.as_mut_slice()),
             (TableSectionKind::Body, self.rows.as_mut_slice()),
@@ -201,6 +232,7 @@ impl LowerToTree for Table {
                 lower_section(tree, table_id, registry, kind, rows)?;
             }
         }
+        self.caption = None;
         self.header = None;
         self.rows.clear();
         self.footer = None;
@@ -214,6 +246,63 @@ impl LowerToTree for Table {
             });
         }
         Ok(table_id)
+    }
+}
+
+/// The caption of a [`Table`]: a text, made with [`TableCaption::text`] or
+/// `into()`, or any content.
+///
+/// ```
+/// use mikui_core::components::{Table, TableCaption, Text};
+///
+/// let table = Table::new()
+///     .caption(TableCaption::text("Invoices").child(Text::new("Paid ones only.")));
+/// ```
+pub struct TableCaption {
+    class: String,
+    children: Vec<Box<dyn Component>>,
+}
+
+impl TableCaption {
+    /// A caption with no content yet.
+    pub fn new() -> Self {
+        Self {
+            class: String::new(),
+            children: Vec::new(),
+        }
+    }
+
+    /// Convenience: a caption wrapping a single [`Text`] child.
+    pub fn text(content: impl Into<String>) -> Self {
+        Self::new().child(Text::new(content))
+    }
+
+    pub fn child(mut self, child: impl Component + 'static) -> Self {
+        self.children.push(Box::new(child));
+        self
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+}
+
+impl Default for TableCaption {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl From<&str> for TableCaption {
+    fn from(text: &str) -> Self {
+        Self::text(text)
+    }
+}
+
+impl From<String> for TableCaption {
+    fn from(text: String) -> Self {
+        Self::text(text)
     }
 }
 
@@ -269,6 +358,7 @@ fn lower_cells(
         let cell_style = StyleClass::from_str(cell_class);
         let _ = cell_style.parse()?;
         let cell_id = tree.push_table_cell_unchecked(row_id, cell.kind, cell_style);
+        tree.set_table_cell_col_span(cell_id, cell.col_span);
         registry.lower_children(&mut cell.children, tree, cell_id)?;
     }
     Ok(())
@@ -321,11 +411,9 @@ impl TableRow {
         self
     }
 
-    /// Apply default cell padding while keeping explicit per-cell overrides.
-    pub fn padded(mut self) -> Self {
-        for cell in &mut self.cells {
-            cell.class = format!("p-2 {}", cell.class);
-        }
+    /// A cell is padded by default, so this returns the row as it is. A `p-*`
+    /// on a cell replaces its padding.
+    pub fn padded(self) -> Self {
         self
     }
 
@@ -356,6 +444,7 @@ impl Default for TableRow {
 /// [`TableCell::row_header`]/[`TableCell::row_header_text`].
 pub struct TableCell {
     kind: TableCellKind,
+    col_span: u16,
     class: String,
     children: Vec<Box<dyn Component>>,
 }
@@ -365,6 +454,7 @@ impl TableCell {
     pub fn new() -> Self {
         Self {
             kind: TableCellKind::Data,
+            col_span: 1,
             class: String::new(),
             children: Vec::new(),
         }
@@ -375,6 +465,7 @@ impl TableCell {
     pub fn header() -> Self {
         Self {
             kind: TableCellKind::ColumnHeader,
+            col_span: 1,
             class: String::new(),
             children: Vec::new(),
         }
@@ -386,6 +477,7 @@ impl TableCell {
     pub fn row_header() -> Self {
         Self {
             kind: TableCellKind::RowHeader,
+            col_span: 1,
             class: String::new(),
             children: Vec::new(),
         }
@@ -406,6 +498,23 @@ impl TableCell {
     /// child.
     pub fn row_header_text(content: impl Into<String>) -> Self {
         Self::row_header().child(Text::new(content))
+    }
+
+    /// The columns the cell takes, as `colSpan` in a browser: 1 by default,
+    /// and 0 counts as 1. At most 1000.
+    ///
+    /// ```
+    /// use mikui_core::components::{Table, TableCell, TableRow};
+    ///
+    /// let table = Table::new().footer_row(
+    ///     TableRow::new()
+    ///         .cell(TableCell::text("Total").col_span(3))
+    ///         .cell(TableCell::text("$2,500.00")),
+    /// );
+    /// ```
+    pub fn col_span(mut self, columns: u16) -> Self {
+        self.col_span = columns.max(1);
+        self
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
@@ -559,6 +668,49 @@ mod tests {
         let tree = app.tree_mut();
         tree.set_text_props(texts[0], "a", TextVariant::Heading2);
         assert_eq!(style(&app, 0), (None, None));
+    }
+
+    #[test]
+    fn a_captions_text_keeps_its_size_when_the_table_changes() {
+        use mikui_runtime::style::TextSize;
+        let mut app = Mikui::new().child(
+            Table::new()
+                .caption("c")
+                .caption("Invoices")
+                .row(TableRow::new().cell(TableCell::text("a"))),
+        );
+        let table = app.tree().get(app.tree().root()).unwrap().children[0];
+        let [caption, _] = app.tree().get(table).unwrap().children[..] else {
+            panic!("a caption and the body");
+        };
+        assert!(matches!(
+            app.tree().get(caption).unwrap().kind,
+            NodeKind::TableCaption(_)
+        ));
+        let text = app.tree().get(caption).unwrap().children[0];
+        assert!(matches!(
+            &app.tree().get(text).unwrap().kind,
+            NodeKind::Text(text) if text.content == "Invoices"
+        ));
+        let style = |app: &Mikui| {
+            let style = &app.tree().get(text).unwrap().resolved;
+            (style.text_size, style.leading_variant())
+        };
+        for class in ["", "text-lg leading-loose", ""] {
+            app.tree_mut().set_class(table, class).unwrap();
+            assert_eq!(style(&app), (Some(TextSize::Sm), None), "{class}");
+        }
+        app.tree_mut().set_class(caption, "text-xl").unwrap();
+        assert_eq!(style(&app), (Some(TextSize::Xl), None));
+    }
+
+    #[test]
+    fn a_caption_of_a_child_alone_has_no_empty_text() {
+        let caption = TableCaption::new().child(Text::new("Paid ones only."));
+        let app = Mikui::new().child(Table::new().caption(caption));
+        let table = app.tree().get(app.tree().root()).unwrap().children[0];
+        let caption = app.tree().get(table).unwrap().children[0];
+        assert_eq!(app.tree().get(caption).unwrap().children.len(), 1);
     }
 
     fn sample_table() -> Table {
@@ -729,5 +881,15 @@ mod tests {
         let cell = app.tree().get(row.children[0]).unwrap();
         let child = app.tree().get(cell.children[0]).unwrap();
         assert!(matches!(child.kind, NodeKind::Button(_)));
+    }
+
+    #[test]
+    fn a_padded_row_is_the_row_itself() {
+        let row = TableRow::new()
+            .cell(TableCell::new())
+            .cell(TableCell::new().class("p-4"))
+            .padded();
+        let classes: Vec<&str> = row.cells.iter().map(|cell| cell.class.as_str()).collect();
+        assert_eq!(classes, ["", "p-4"]);
     }
 }

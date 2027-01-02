@@ -208,6 +208,7 @@ fn popup_owns_disabled_and_cancelled_presses_and_reveals_keyboard_target() {
 
 #[test]
 fn spinner_frame_preserves_a_pressed_combobox_result() {
+    let _lock = crate::transitions::tests::preference();
     use mikui_core::components::{LowerToTree, Spinner};
 
     let mut f = Fixture::new();

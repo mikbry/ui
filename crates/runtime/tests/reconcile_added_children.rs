@@ -261,3 +261,34 @@ fn text_it_takes_from_a_table_cell_is_refreshed() {
     run(&mut live, cell("text-lg"));
     assert_ne!(live.get(text).unwrap().resolved, small);
 }
+
+#[test]
+fn a_cells_column_count_is_updated_in_place() {
+    let cell = |col_span: u16| {
+        let mut tree = AppTree::new();
+        let table = tree.push_table(tree.root(), "").unwrap();
+        let section = tree
+            .push_table_section(table, TableSectionKind::Body, "")
+            .unwrap();
+        let row = tree.push_table_row(section, "").unwrap();
+        let cell = tree.push_table_cell(row, TableCellKind::Data, "").unwrap();
+        tree.set_table_cell_col_span(cell, col_span);
+        tree
+    };
+    let found = |tree: &AppTree| {
+        let found = tree.nodes().find_map(|node| match &node.kind {
+            NodeKind::TableCell(props) => Some((node.id, props.col_span)),
+            _ => None,
+        });
+        found.unwrap()
+    };
+    let mut live = AppTree::new();
+    run(&mut live, cell(1));
+    let (id, _) = found(&live);
+    for (given, kept) in [(3, 3), (0, 1), (2000, 1000)] {
+        let before = live.subtree_revision(live.root());
+        run(&mut live, cell(given));
+        assert_eq!(found(&live), (id, kept));
+        assert_ne!(live.subtree_revision(live.root()), before, "{given}");
+    }
+}

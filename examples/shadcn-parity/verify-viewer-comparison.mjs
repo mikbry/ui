@@ -238,6 +238,63 @@ try {
     assert.deepEqual(of(got.structure, 'dom').flatMap(r => (r.findings ?? []).map(f => `${r.example} ${r.state} ${describeFinding(f)}`)), []);
   });
 
+  // The rows of a table, which the canvas does not name: at rest and under the pointer.
+  const rowRun = async (options, css) => {
+    const got = await run({ states: ['hover'], renderers: ['dom'], ...options, dom: css ? { script: style(css) } : {} });
+    const list = got.structure.filter(r => r.state === 'rest' || r.state.startsWith('hover-row-'));
+    return Object.assign(list, {
+      words: (renderer, id, state) => list.filter(r => r.renderer === renderer && r.example === id && r.state === state)
+        .flatMap(r => r.findings?.map(describeFinding) ?? r.reason),
+    });
+  };
+  const rowFindings = list => list.flatMap(r => r.findings?.map(f => `${r.component}/${r.example}/${r.theme} ${r.renderer} ${r.state} ${describeFinding(f)}`)
+    ?? [`${r.component}/${r.example} ${r.state} ${r.reason}`]);
+
+  check('findings', 'the reference against itself has no finding in the rows of tables, hovered too', async () => {
+    const list = await rowRun({ components: ['table', 'data-table'], themes: ['light', 'dark'], jobs: 2 });
+    for (const state of ['rest', 'hover-row-0', 'hover-row-1']) assert.ok(list.some(r => r.state === state), `nothing read ${state}`);
+    assert.deepEqual(rowFindings(list), []);
+  });
+
+  check('findings', 'a footer without ground, an added and a missing line, no or another hover ground and a moved table are named', async () => {
+    const of = id => `[data-example="${id}"]`;
+    const list = await rowRun({ components: ['table'] }, [
+      `${of('footer')} tfoot { background: transparent !important }`,
+      `${of('footer')} tbody tr:hover { background: rgb(228, 228, 228) !important }`,
+      `${of('actions')} tbody tr:last-child { border-bottom: 1px solid rgb(229, 229, 229) !important }`,
+      `${of('demo')} tbody tr:nth-child(2) { border-bottom-color: transparent !important }`,
+      `${of('demo')} tbody tr:hover { background: transparent !important }`,
+      `${of('rtl')} [data-slot="table-container"] { top: 24px !important }`,
+    ].join(' '));
+    const named = (id, state, line) => {
+      const words = list.words('dom', id, state);
+      assert.ok(words.some(word => line.test(word)), `${id} ${state} ${line}:\n${words.join('\n') || 'no finding'}`);
+      console.log(`  ${id} ${state}: ${words.find(word => line.test(word))}`);
+    };
+    named('footer', 'rest', /^row "Total\$2,500\.00": ground is rgb\(255 255 255\), in the reference rgb\(/);
+    named('actions', 'rest', /^row ".+": line below is a line, in the reference none$/);
+    named('demo', 'rest', /^row "INV002.+": line below is none, in the reference a line$/);
+    named('demo', 'hover-row-0', /^row "INV001.+" does not react; the reference changes its ground$/);
+    named('footer', 'hover-row-0', /^row "INV001.+": hover ground is rgb\(228 228 228\), in the reference rgb\(/);
+    named('rtl', 'rest', /moved 0 right, 24 down|: y is /);
+    // The move makes up no other ground or line.
+    assert.deepEqual(list.words('dom', 'rtl', 'rest').filter(word => /: (ground|line below) is /.test(word)), []);
+  });
+
+  // The reference is the one with other colours, so that the canvas differs however it draws its tables.
+  check('findings', 'another footer ground, last line and hover are reported on the canvas pane', async () => {
+    const vivid = 'tfoot { background: rgb(0, 200, 0) !important } tbody tr:last-child { border-bottom: 1px solid rgb(0, 0, 255) !important }'
+      + ' tbody tr:hover { background: rgb(255, 0, 255) !important }';
+    const list = await rowRun({ components: ['table'], renderers: ['webgpu'], expected: { url: reference, script: style(vivid) } });
+    const named = (id, state, line) => {
+      const words = list.words('webgpu', id, state);
+      assert.ok(words.some(word => line.test(word)), `${id} ${state} ${line}:\n${words.join('\n') || 'no finding'}`);
+    };
+    named('footer', 'rest', /^row "Total\$2,500\.00": ground is .+, in the reference rgb\(0 200 0\)$/);
+    named('actions', 'rest', /^row ".+": line below is .+, in the reference (a line|rgb\(0 0 255\))$/);
+    named('actions', 'hover-row-0', /^row ".+"( does not react; the reference changes its ground|: hover ground is .+ rgb\(255 0 255\))$/);
+  });
+
   check('panes', 'a component taller than the largest texture is measured in batches', async () => {
     // Every adapter gets the limit of the software one.
     const limit = "Object.defineProperty(window, '__maxTexture', { get: () => 8192, set() {} });";

@@ -451,13 +451,14 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
             });
         }
         KindSnapshot::Text { variant, .. } => {
-            let color = resolve_text_color(&node.resolved, ctx.theme, saved_foreground);
+            let style = ctx.layout.text_style(node.id, &node.resolved);
+            let color = resolve_text_color(&style, ctx.theme, saved_foreground);
             node.theme = Some(ResolvedTheme {
                 fill: None,
                 border: None,
                 text: Some(to_rgba(color)),
                 placeholder: None,
-                font_size_px: Some(text_font_size_px(*variant, &node.resolved)),
+                font_size_px: Some(text_font_size_px(*variant, &style)),
             });
         }
         KindSnapshot::TextField {

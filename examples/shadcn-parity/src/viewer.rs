@@ -99,6 +99,9 @@ pub(super) fn content(id: &str) -> View {
         "slider-specimens" => return super::viewer_slider_specimens::examples(),
         "slider-placed" => return super::viewer_slider_specimens::placed_example(),
         "switch" => return super::viewer_switch::examples(),
+        "table" => return super::viewer_table::examples(),
+        "table-specimens" => return super::viewer_table_specimens::examples(),
+        "table-placed" => return super::viewer_table_specimens::placed_example(),
         #[cfg(target_arch = "wasm32")]
         "canvas-focus" => return super::viewer_canvas_focus::examples(),
         #[cfg(target_arch = "wasm32")]
@@ -129,7 +132,6 @@ fn preview(id: &str) -> View {
         "toggle" => root.child(recipes::toggles::toggle()),
         "toggle-group" => root.child(recipes::toggles::group()),
         "textarea" => root.child(super::textareas(false)),
-        "table" => root.child(super::table(false)),
         "typography" => root.child(recipes::typography::preview()),
         _ => root.child(mikui_core::components::Text::new(
             "No browser preview available.",

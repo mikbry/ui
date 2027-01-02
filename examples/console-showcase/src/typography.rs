@@ -65,7 +65,7 @@ fn rows(columns: u16) -> Vec<Row> {
                 }
             }
             Block::Table(table) => {
-                let core = CoreMikui::new().child(table);
+                let core = CoreMikui::new().child(*table);
                 let mut lines = Vec::new();
                 walk_tree_with_width(
                     core.tree(),

@@ -117,11 +117,15 @@ use std::sync::Arc;
 
 use mikui_core::error::MikuiError;
 use mikui_layout::{LeafMeasure, Measured};
+use mikui_runtime::style::TextSide;
 use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ColorRole, ImageFormat, ImageSource as RuntimeImageSource,
-    NodeId, NodeKind, ResolvedStyle, TextVariant,
+    NodeId, NodeKind, ResolvedStyle, TableSectionKind, TextVariant,
 };
 use mikui_style::element::{Inheritable, Paragraph};
+use mikui_style::measured::shadcn_nova::table_row::{
+    row_fill, FOOTER_BORDER_COLOR, FOOTER_FILL, ROW_BORDER_COLOR, ROW_TRANSITION,
+};
 use mikui_text::{
     FontId, FontRegistryRevision, HintingMode, LayoutSpec, TextSystem, VariationSettings,
 };
@@ -192,9 +196,11 @@ mod input_group_tests;
 #[cfg(test)]
 mod popover_body_paint_tests;
 pub(crate) mod preformatted;
+mod row_areas;
 #[cfg(test)]
 mod scroll_x_tests;
 pub(crate) mod select_list;
+pub use row_areas::{rows_under, RowArea};
 pub(crate) mod selection;
 mod shimmer;
 pub(crate) mod tabs;
@@ -562,6 +568,8 @@ pub struct WalkOptions<'a> {
 pub struct WalkOutput {
     pub scene: Scene,
     pub hit_tests: Vec<HitTestEntry>,
+    /// Where the Table rows are, which are not hit: see [`rows_under`].
+    pub row_areas: Vec<RowArea>,
     pub layouts: Vec<NodeLayout>,
     /// Every `ScrollArea` currently in the tree's offset actually used
     /// this walk, already clamped to `[0, content_len - viewport_len]`
@@ -880,6 +888,8 @@ struct CacheKey {
     /// `None` except on the path to the focused node, where it is what the open
     /// clips leave: the form of a focus ring depends on it.
     ring_clip: Option<Rect>,
+    /// A cell can change width around a line that keeps its own box.
+    text_clip: Option<Rect>,
 }
 
 /// One cached subtree: the exact context it was built under (`CacheKey`)
@@ -944,6 +954,7 @@ pub struct WalkCache {
     last_device_pixel_ratio: f32,
     last_highlighted_node: Option<NodeId>,
     last_hovered_node: Option<NodeId>,
+    last_hovered_rows: Vec<NodeId>,
     /// The box hovered without a hit, which may be another node than the above.
     last_passive_node: Option<NodeId>,
     last_focused_node: Option<NodeId>,
@@ -1034,17 +1045,32 @@ impl WalkCache {
         self.last_focused_node = focused;
     }
 
-    /// A popover's state is outside the tree: evict what holds a trigger
-    /// that opened or closed.
+    /// As [`Self::evict_pointed`], for the rows under the pointer.
+    fn evict_rows(&mut self, tree: &AppTree, hovered: &[NodeId]) {
+        if self.last_hovered_rows == hovered {
+            return;
+        }
+        let before = std::mem::replace(&mut self.last_hovered_rows, hovered.to_vec());
+        for &row in before.iter().chain(hovered) {
+            if before.contains(&row) != hovered.contains(&row) {
+                self.evict_path(tree, row);
+            }
+        }
+    }
+
+    /// A popover's state is outside the tree, and so is a menu the host
+    /// holds: evict what holds a trigger that opened or closed.
     fn evict_popovers(
         &mut self,
         tree: &AppTree,
         popovers: Option<&mikui_core::components::popover::Popovers>,
+        host: Option<NodeId>,
     ) {
         let open: Vec<_> = popovers
             .into_iter()
             .flat_map(|owner| owner.panels())
             .map(|parts| parts.trigger)
+            .chain(host)
             .collect();
         if self.last_popovers == open {
             return;
@@ -1208,6 +1234,8 @@ impl WgpuLeafMeasure<'_> {
         let line_height = resolved_line_height_px(font_size, style, paragraph);
         let align = if style.text_center {
             TextAlign::Center
+        } else if style.text_side == Some(TextSide::Right) {
+            TextAlign::End
         } else {
             TextAlign::Start
         };
@@ -2069,6 +2097,8 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 let mut measured = self.measure_button_node(&button, style, _max_width_px);
                 measured.size.width =
                     mikui_layout::explicit_width_px(style).unwrap_or(measured.size.width);
+                measured.size.height =
+                    mikui_layout::explicit_height_px(style).unwrap_or(measured.size.height);
                 if props["full_width"] == true {
                     measured.size.width = _max_width_px.unwrap_or(measured.size.width);
                 }
@@ -3722,7 +3752,8 @@ impl Scrolled {
 
 /// From the viewport's inline start to the furthest inline end of what the
 /// area shows. A box that scrolls or clips its own content counts, what it
-/// holds does not.
+/// holds does not. Of a text that its table cell cuts, the part in the cell
+/// counts.
 fn inline_extent(
     tree: &AppTree,
     layout: &mikui_layout::LayoutResult,
@@ -3738,6 +3769,10 @@ fn inline_extent(
             continue;
         };
         if let Some(rect) = node_rect(layout, id) {
+            let clip = matches!(node.kind, NodeKind::Text(_))
+                .then(|| text_clip(layout, id))
+                .flatten();
+            let rect = clip.map_or(rect, |clip| clip.intersect(rect));
             extent = extent.max(if rtl {
                 viewport.width_end() - rect.origin.x
             } else {
@@ -3932,7 +3967,7 @@ fn paint_alert_dialog_link(
         return;
     };
     // The same lines and alignment as the painted description.
-    let align = text_leaf_align(layout, description);
+    let align = text_leaf_align(layout, description.id, &description.resolved);
     let (offset, width) = wrap_box(layout, description.id, align, width);
     let font_size = text_font_size_px(text.variant, &description.resolved);
     let line_height = resolved_line_height_px(
@@ -4629,7 +4664,8 @@ fn walk_app_tree_inner_with_snapshot(
         cache.prune_removed(tree);
         let passive = registry.passive.borrow().hovered;
         cache.evict_pointed(tree, options.hovered_node, passive, focused_node);
-        cache.evict_popovers(tree, popovers);
+        cache.evict_rows(tree, &registry.hovered_rows.borrow());
+        cache.evict_popovers(tree, popovers, registry.host_expanded.get());
         #[cfg(test)]
         if let Some(tape) = &mut cache.copy_probe {
             tape.retain(cache.entries.keys().copied().collect());
@@ -5187,6 +5223,7 @@ fn walk_app_tree_inner_with_snapshot(
     if let Some(selection) = selection {
         selection.take_texts(&mut hit_tests);
     }
+    let row_areas = row_areas::take(&mut hit_tests);
 
     if let Some(snapshot) = snapshot {
         let mut captured = WalkSnapshot {
@@ -5220,6 +5257,7 @@ fn walk_app_tree_inner_with_snapshot(
         WalkOutput {
             scene,
             hit_tests,
+            row_areas,
             layouts,
             scroll_offsets: scrolled.offsets,
             select_lists: stats.select_lists,
@@ -5417,6 +5455,7 @@ fn walk_node_or_cached(
             .contains(&node.id)
             .then(|| open_clip(ctx.scene))
             .flatten(),
+        text_clip: text_clip(layout.geometry, node.id),
     };
 
     if let Some(entry) = cache.entries.get(&node.id) {
@@ -5536,12 +5575,12 @@ fn walk_node(
     cache: Option<&mut WalkCache>,
     stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
-    let mut transform = node.transform;
-    let motion = tree.presentation::<mikui_style::element::PaintMotion>(node.id);
-    if let Some(frame) = motion {
-        transform.opacity *= frame.opacity;
-        transform.scale *= frame.scale;
-    }
+    // The pivot is fixed before the dispatch: the flow-position fallback
+    // moves as the subtree advances `ctx.cursor_y`, and hit testing must
+    // use the pivot paint used.
+    let bounds = rect
+        .unwrap_or_else(|| Rect::new(Point::new(ctx.content_x, ctx.cursor_y), Size::new(0.0, 0.0)));
+    let (transform, pivot) = effective_transform(tree, node, bounds);
     // A marked group over a flat backdrop takes the colours CSS gives it.
     // Fading each shape blends in the target's space and shows what lies under.
     let opacity = transform.opacity;
@@ -5552,20 +5591,6 @@ fn walk_node(
         faded.opacity = 1.;
     }
     let has_transform = !faded.is_identity();
-    // The pivot is fixed before the dispatch: the flow-position fallback
-    // moves as the subtree advances `ctx.cursor_y`, and hit testing must
-    // use the pivot paint used (#1205).
-    let bounds = rect
-        .unwrap_or_else(|| Rect::new(Point::new(ctx.content_x, ctx.cursor_y), Size::new(0.0, 0.0)));
-    let pivot = motion.map_or_else(
-        || bounds.center(),
-        |frame| {
-            Point::new(
-                bounds.origin.x + bounds.size.width * frame.origin[0],
-                bounds.origin.y + bounds.size.height * frame.origin[1],
-            )
-        },
-    );
     if has_transform {
         ctx.scene.push_transform(crate::types::NodeTransform {
             pivot,
@@ -5617,6 +5642,31 @@ fn walk_node(
         }
     }
     result
+}
+
+/// The transform `node` is painted under, its paint motion included, and the
+/// pivot of that transform for a node laid out at `bounds`.
+fn effective_transform(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    bounds: Rect,
+) -> (mikui_runtime::Transform, Point) {
+    let mut transform = node.transform;
+    let motion = tree.presentation::<mikui_style::element::PaintMotion>(node.id);
+    if let Some(frame) = motion {
+        transform.opacity *= frame.opacity;
+        transform.scale *= frame.scale;
+    }
+    let pivot = motion.map_or_else(
+        || bounds.center(),
+        |frame| {
+            Point::new(
+                bounds.origin.x + bounds.size.width * frame.origin[0],
+                bounds.origin.y + bounds.size.height * frame.origin[1],
+            )
+        },
+    );
+    (transform, pivot)
 }
 
 /// Record on every hit entry from `start` the transform scope `local` that
@@ -5728,11 +5778,27 @@ fn walk_node_dispatch(
             cache,
             stats,
         )?,
-        // #274: `Table`/`TableSection`/`TableCell` are plain flex
-        // containers with no chrome of their own (same as `View`) — the
-        // table's only visual cue beyond its children is the per-row
-        // border rule `render_table_row` paints.
-        NodeKind::Table(_) | NodeKind::TableSection(_) | NodeKind::TableCell(_) => render_view(
+        NodeKind::Table(_) => render_table(
+            tree,
+            node,
+            ctx,
+            layout,
+            rect.unwrap_or_else(fallback_rect),
+            layouts,
+            cache,
+            stats,
+        )?,
+        NodeKind::TableSection(_) => render_table_section(
+            tree,
+            node,
+            ctx,
+            layout,
+            rect.unwrap_or_else(fallback_rect),
+            layouts,
+            cache,
+            stats,
+        )?,
+        NodeKind::TableCell(_) | NodeKind::TableCaption(_) => render_view(
             tree,
             node,
             ctx,
@@ -5789,7 +5855,18 @@ fn walk_node_dispatch(
                 // Animation time changes independently of the tree revision.
                 stats.saw_custom = true;
             }
-            render_text(node, t, ctx, rect, layout, layouts)
+            let clip = text_clip(layout.geometry, node.id);
+            let first_hit = ctx.hits.len();
+            if let Some(clip) = clip {
+                ctx.scene.push_clip(clip);
+            }
+            render_text(node, t, ctx, rect, layout, layouts);
+            if let Some(clip) = clip {
+                ctx.scene.pop_clip();
+                for hit in &mut ctx.hits[first_hit..] {
+                    hit.clip_rect = Some(hit.clip_rect.map_or(clip, |inner| inner.intersect(clip)));
+                }
+            }
         }
         NodeKind::Button(button)
             if node.class.conversation()
@@ -5891,7 +5968,9 @@ fn walk_node_dispatch(
             render_image(node, img, ctx, rect.unwrap_or_else(fallback_rect), layouts)
         }
         NodeKind::Icon(icon) => {
-            icon::render_icon(node, icon, ctx, rect.unwrap_or_else(fallback_rect), layouts)
+            let style = layout.geometry.text_style(node.id, &node.resolved);
+            let rect = rect.unwrap_or_else(fallback_rect);
+            icon::render_icon(node, &style, icon, ctx, rect, layouts)
         }
         // A host-owned Toast viewport paints with the current controller
         // after the normal walk, so it contributes no in-flow primitives or hits.
@@ -6837,6 +6916,13 @@ fn slot_below(tree: &AppTree, node: NodeId, slot: &str) -> Option<NodeId> {
     })
 }
 
+/// The box of the cell that clips the text `id`. Also set for the cell and the
+/// nodes between them, so their cache entries follow it.
+fn text_clip(geometry: &mikui_layout::LayoutResult, id: NodeId) -> Option<Rect> {
+    let cell = geometry.text_clip_cell(id)?;
+    geometry.get(cell).map(layout_rect_to_wgpu)
+}
+
 /// The part of the canvas that the open clips of `scene` leave, `None` without
 /// one.
 fn open_clip(scene: &Scene) -> Option<Rect> {
@@ -7157,24 +7243,257 @@ pub(crate) fn resolve_card_colors(
     (CardStyle { fill, ..style }, foreground)
 }
 
-/// Renders [`mikui_runtime::NodeKind::TableRow`] (#274): the shadcn-
-/// equivalent `<tr>` — a flex-row container (`crates/layout/src/flex.rs`'s
-/// `direction()` treats this `NodeKind` as row-direction intrinsically, no
-/// `flex` class needed on the node itself) that always paints a themed
-/// bottom border rule, `mikui-graphics`'s own native cue for row separation. Unlike
-/// `Card`/`ScrollArea`, `Table` "had no prior `mikui-graphics`-local existence
-/// at all" (see [`mikui_runtime::NodeKind::Table`]'s doc comment) — there
-/// is no pre-existing `components::table` chrome function to call into, so
-/// this pushes a single hairline [`Quad`] directly, the same primitive
-/// [`render_view`]'s own `bg-card` escape hatch already pushes for a
-/// background fill.
-///
-/// Real shadcn/CSS drops the border on `tbody tr:last-child`/`tfoot`'s
-/// last row; this backend paints every row's border uniformly regardless
-/// of position — ADR 0015 point 6's "some backend-native visual cue, not
-/// pixel parity" bar doesn't ask for the extra last-row bookkeeping a
-/// section-aware exception would cost, and a uniform grid of rules reads
-/// at least as clearly as a table.
+/// Whether something in `row` would have `aria-expanded="true"` in the DOM.
+fn table_row_open(
+    tree: &AppTree,
+    popovers: Option<&mikui_core::components::popover::Popovers>,
+    host: Option<NodeId>,
+    row: NodeId,
+) -> bool {
+    let Some(node) = tree.get(row) else {
+        return false;
+    };
+    node.children.iter().any(|&child| {
+        host == Some(child)
+            || button_open(tree, popovers, child)
+            || tree.get(child).is_some_and(list_open)
+            || tree.get(child).is_some_and(disclosure_open)
+            || table_row_open(tree, popovers, host, child)
+    })
+}
+
+/// Whether `node` is a Collapsible's or an Accordion's trigger, expanded.
+fn disclosure_open(node: &mikui_runtime::Node) -> bool {
+    matches!(&node.kind, NodeKind::Custom { type_name, props }
+        if type_name == "disclosure_trigger" && props["open"] == true)
+}
+
+/// Whether `node` is a Select or a Combobox with its list open.
+fn list_open(node: &mikui_runtime::Node) -> bool {
+    use mikui_core::components::{combobox, select};
+    let NodeKind::Custom { type_name, props } = &node.kind else {
+        return false;
+    };
+    if type_name == "select" {
+        select::is_list(props) && props["open"] == true
+    } else {
+        type_name == combobox::TYPE_NAME
+            && combobox::Snapshot::from_props(props).is_some_and(|state| state.model.is_open())
+    }
+}
+
+/// The ground of a row in this frame. Its state wins over its class, and a
+/// change between them moves.
+fn table_row_fill(
+    tree: &AppTree,
+    ctx: &WgpuRenderCtx<'_>,
+    popovers: Option<&mikui_core::components::popover::Popovers>,
+    row: &mikui_runtime::Node,
+) -> Color {
+    let selected = mikui_core::components::checkbox::table_row_selected(tree, row.id);
+    let open = table_row_open(tree, popovers, ctx.registry.host_expanded.get(), row.id);
+    let hover = ctx.registry.hovered_rows.borrow().contains(&row.id);
+    let target = if selected || open || hover {
+        preformatted::color(row_fill(selected, open, hover), ctx.theme)
+    } else {
+        row.resolved
+            .background
+            .map_or(Color::TRANSPARENT, |role| color_role_fill(role, ctx.theme))
+    };
+    // Hover evicts the row; the rest is its subtree's or a popover's.
+    let channel =
+        crate::transitions::Channel::new(tree, row.id, "ground", "background-color").replayable();
+    ctx.registry
+        .transitions
+        .borrow_mut()
+        .color(channel, target, &ROW_TRANSITION)
+}
+
+/// The ground a footer has where no class gives it one.
+fn table_footer_fill(section: &mikui_runtime::Node, theme: &WgpuTheme) -> Option<Color> {
+    let footer = matches!(
+        &section.kind,
+        NodeKind::TableSection(props) if props.kind == TableSectionKind::Footer
+    );
+    (footer && section.resolved.background.is_none())
+        .then(|| preformatted::color(FOOTER_FILL, theme))
+}
+
+/// What a line over or under `row` is painted on, inside a table on `ground`.
+fn table_row_ground(
+    tree: &AppTree,
+    ctx: &WgpuRenderCtx<'_>,
+    popovers: Option<&mikui_core::components::popover::Popovers>,
+    row: NodeId,
+    mut ground: Color,
+) -> Color {
+    let mut chain = Vec::new();
+    let mut at = tree.get(row);
+    while let Some(node) = at {
+        chain.push(node);
+        if matches!(node.kind, NodeKind::Table(_)) {
+            break;
+        }
+        at = node.parent.and_then(|id| tree.get(id));
+    }
+    for node in chain.into_iter().rev() {
+        let fill = match node.kind {
+            NodeKind::TableRow(_) => Some(table_row_fill(tree, ctx, popovers, node)),
+            _ => node
+                .resolved
+                .background
+                .map(|role| color_role_fill(role, ctx.theme))
+                .or_else(|| table_footer_fill(node, ctx.theme)),
+        };
+        if let Some(fill) = fill {
+            ground = composite_over(fill, ground, ctx.blend_space);
+        }
+    }
+    ground
+}
+
+/// `rect` with its top and bottom on whole device pixels, as a browser paints a
+/// ground: a line over a half pixel then lies on a ground.
+fn snapped_ground(rect: Rect, ratio: f32) -> Rect {
+    let snap = |y: f32| (y * ratio + 0.5).floor() / ratio;
+    let top = snap(rect.origin.y);
+    Rect::new(
+        Point::new(rect.origin.x, top),
+        Size::new(
+            rect.size.width,
+            snap(rect.origin.y + rect.size.height) - top,
+        ),
+    )
+}
+
+/// A footer's ground lies under all its rows.
+#[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
+fn render_table_section(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    ctx: &mut WgpuRenderCtx<'_>,
+    layout: &WalkLayout<'_>,
+    rect: Rect,
+    layouts: &mut Vec<NodeLayout>,
+    cache: Option<&mut WalkCache>,
+    stats: &mut WalkTraversal<'_>,
+) -> Result<(), MikuiError> {
+    let saved_background = ctx.current_background;
+    if let Some(fill) = table_footer_fill(node, ctx.theme) {
+        ctx.scene.primitives.push(Primitive::Quad(Quad {
+            rect: snapped_ground(rect, ctx.registry.device_pixel_ratio),
+            fill,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        }));
+        ctx.current_background = composite_over(fill, saved_background, ctx.blend_space);
+    }
+    render_view(tree, node, ctx, layout, rect, layouts, cache, stats)?;
+    ctx.current_background = saved_background;
+    Ok(())
+}
+
+/// The lines are painted after all the rows, so no row's ground covers one.
+/// Each is under the transforms of the row that owns it and of its section.
+#[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
+fn render_table(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    ctx: &mut WgpuRenderCtx<'_>,
+    layout: &WalkLayout<'_>,
+    rect: Rect,
+    layouts: &mut Vec<NodeLayout>,
+    cache: Option<&mut WalkCache>,
+    stats: &mut WalkTraversal<'_>,
+) -> Result<(), MikuiError> {
+    render_view(tree, node, ctx, layout, rect, layouts, cache, stats)?;
+
+    let lines = layout.geometry.table_row_lines(node.id);
+    let ratio = ctx.registry.device_pixel_ratio;
+    for (index, line) in lines.iter().enumerate() {
+        let (Some(row), Some(owner)) = (layout.geometry.get(line.row), tree.get(line.row)) else {
+            continue;
+        };
+        let section = owner.parent.filter(|&id| id != node.id);
+        let mut transforms = 0;
+        for above in section
+            .and_then(|id| tree.get(id))
+            .into_iter()
+            .chain([owner])
+        {
+            let Some(bounds) = layout.geometry.get(above.id) else {
+                continue;
+            };
+            let (transform, pivot) = effective_transform(tree, above, layout_rect_to_wgpu(bounds));
+            if !transform.is_identity() {
+                ctx.scene.push_transform(crate::types::NodeTransform {
+                    pivot,
+                    rotation: transform.rotation,
+                    scale: transform.scale,
+                    opacity: transform.opacity,
+                });
+                transforms += 1;
+            }
+        }
+        // A line is solved for what lies under the pixel it starts on: the row
+        // on that side of its edge's ground, or the table's own past the rows.
+        let on = |width: f32, edge: f32, before: Option<NodeId>, after: Option<NodeId>| {
+            if (edge - width / 2.0) * ratio + 0.5 < (edge * ratio + 0.5).floor() {
+                before
+            } else {
+                after
+            }
+        };
+        let previous = index.checked_sub(1).map(|i| lines[i].row);
+        let next = lines.get(index + 1).map(|next| next.row);
+        let bottom = row.origin.y + row.size.height;
+        let edges = [
+            (
+                line.above,
+                row.origin.y,
+                FOOTER_BORDER_COLOR,
+                on(line.above, row.origin.y, previous, Some(line.row)),
+            ),
+            (
+                line.below,
+                bottom,
+                ROW_BORDER_COLOR,
+                on(line.below, bottom, Some(line.row), next),
+            ),
+        ];
+        for (width, edge, paint, on) in edges {
+            if width <= 0.0 {
+                continue;
+            }
+            // Centred on the edge, then on whole device pixels as a browser has it.
+            let top = ((edge - width / 2.0) * ratio + 0.5).floor() / ratio;
+            let fill = crate::theme::stroke_for_blend_space(
+                preformatted::color(paint, ctx.theme),
+                Color::TRANSPARENT,
+                on.map_or(ctx.current_background, |row| {
+                    table_row_ground(tree, ctx, layout.popovers, row, ctx.current_background)
+                }),
+                ctx.blend_space,
+            );
+            ctx.scene.primitives.push(Primitive::Quad(Quad {
+                rect: Rect::new(
+                    Point::new(row.origin.x, top),
+                    Size::new(row.size.width, width),
+                ),
+                fill,
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            }));
+        }
+        for _ in 0..transforms {
+            ctx.scene.pop_transform();
+        }
+    }
+    Ok(())
+}
+
+/// Renders [`mikui_runtime::NodeKind::TableRow`] (#274): its ground under its
+/// cells. Its lines are [`render_table`]'s.
 #[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
 fn render_table_row(
     tree: &AppTree,
@@ -7188,14 +7507,11 @@ fn render_table_row(
 ) -> Result<(), MikuiError> {
     let style = &node.resolved;
 
-    let background = style.background.or_else(|| {
-        mikui_core::components::checkbox::table_row_selected(tree, node.id)
-            .then_some(mikui_runtime::ColorRole::Muted)
-    });
-    if let Some(role) = background {
-        let fill = color_role_fill(role, ctx.theme);
+    ctx.hits.push(row_areas::entry(node.id, rect));
+    let fill = table_row_fill(tree, ctx, layout.popovers, node);
+    if fill.a > 0.0 {
         ctx.scene.primitives.push(Primitive::Quad(Quad {
-            rect,
+            rect: snapped_ground(rect, ctx.registry.device_pixel_ratio),
             fill,
             corner_radii: CornerRadii::all(0.0),
             stroke: None,
@@ -7207,8 +7523,7 @@ fn render_table_row(
         ctx.current_foreground = color_role_foreground(role, ctx.theme);
     }
     let saved_background = ctx.current_background;
-    if let Some(role) = background {
-        let fill = color_role_fill(role, ctx.theme);
+    if fill.a > 0.0 {
         ctx.current_background = composite_over(fill, ctx.current_background, ctx.blend_space);
     }
 
@@ -7225,22 +7540,6 @@ fn render_table_row(
 
     ctx.current_foreground = saved_foreground;
     ctx.current_background = saved_background;
-
-    let hairline = ctx.theme.tokens.spacing.stroke_width_hairline;
-    ctx.scene.primitives.push(Primitive::Quad(Quad {
-        rect: Rect::new(
-            Point::new(rect.origin.x, rect.origin.y + rect.size.height - hairline),
-            Size::new(rect.size.width, hairline),
-        ),
-        fill: crate::theme::stroke_for_blend_space(
-            ctx.theme.card().stroke,
-            Color::TRANSPARENT,
-            ctx.current_background,
-            ctx.blend_space,
-        ),
-        corner_radii: CornerRadii::all(0.0),
-        stroke: None,
-    }));
 
     layouts.push(NodeLayout {
         node: node.id,
@@ -8205,18 +8504,22 @@ pub fn debug_text_lines(
 
 /// A text leaf's alignment: a modal header's when its layout set one, else the
 /// leaf's classes and direction.
-fn text_leaf_align(layout: &mikui_layout::LayoutResult, node: &mikui_runtime::Node) -> TextAlign {
+fn text_leaf_align(
+    layout: &mikui_layout::LayoutResult,
+    id: NodeId,
+    style: &ResolvedStyle,
+) -> TextAlign {
     use mikui_style::modal::HeaderAlign;
-    let center = match layout.text_align(node.id) {
-        Some(align) => align == HeaderAlign::Center,
-        None => node.resolved.text_center,
+    let (center, side) = match layout.text_align(id) {
+        Some(align) => (align == HeaderAlign::Center, None),
+        None => (style.text_center, style.text_side),
     };
-    if center {
-        TextAlign::Center
-    } else if layout.is_rtl(node.id) {
-        TextAlign::End
-    } else {
-        TextAlign::Start
+    match side {
+        _ if center => TextAlign::Center,
+        Some(TextSide::Left) => TextAlign::Start,
+        Some(TextSide::Right) => TextAlign::End,
+        None if layout.is_rtl(id) => TextAlign::End,
+        None => TextAlign::Start,
     }
 }
 
@@ -8264,7 +8567,7 @@ fn render_text(
         });
         return;
     }
-    let style = &node.resolved;
+    let style = &*layout.geometry.text_style(node.id, &node.resolved);
     let font_size = text_font_size_px(text.variant, style);
     let paragraph = ctx.tree.presentation::<Paragraph>(node.id);
     let line_height = resolved_line_height_px(font_size, style, paragraph);
@@ -8290,7 +8593,7 @@ fn render_text(
         ctx.scene.push_clip(rect);
     }
 
-    let align = text_leaf_align(layout.geometry, node);
+    let align = text_leaf_align(layout.geometry, node.id, style);
 
     // The one-time code shows its value as texts in slots.
     let in_slot = input_group::in_code_slot(ctx.tree, node);
@@ -18458,6 +18761,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn text_field_preedit_caret_and_reduced_motion_after_preedit() {
+        let _lock = crate::transitions::tests::preference();
         // The preference is process-wide; isolate it from parallel blink tests.
         const CHILD: &str = "MIKUI_TEST_PREEDIT_REDUCED_MOTION";
         if std::env::var_os(CHILD).is_none() {
@@ -18522,7 +18826,6 @@ mod tests {
                 .filter(|p| matches!(p, Primitive::Quad(_)))
                 .count()
         };
-        let _lock = crate::transitions::tests::preference();
         for reduced_motion in [false, true] {
             mikui_runtime::set_reduced_motion(reduced_motion);
             let hidden = paint(Some(false), false);
@@ -19193,6 +19496,7 @@ mod tests {
     /// top of it.
     #[test]
     fn caret_hides_while_focused_but_the_blink_phase_is_off() {
+        let _lock = crate::transitions::tests::preference();
         let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let field = texts_first_node(&core);
         core.tree_mut().focus_text_field(field);
@@ -19413,6 +19717,7 @@ mod tests {
     /// a midpoint strictly between the two.
     #[test]
     fn text_field_focus_ring_alpha_scales_with_fade_delta() {
+        let _lock = crate::transitions::tests::preference();
         let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let field = texts_first_node(&core);
         core.tree_mut().focus_text_field(field);
@@ -19473,6 +19778,7 @@ mod tests {
     /// instead of letting it blink.
     #[test]
     fn focused_field_caret_blink_is_never_served_stale_from_the_cache() {
+        let _lock = crate::transitions::tests::preference();
         let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let field = texts_first_node(&core);
         core.tree_mut().focus_text_field(field);
@@ -19538,6 +19844,7 @@ mod tests {
     /// in the tree itself dirtying.
     #[test]
     fn focus_ring_fade_is_never_served_stale_from_the_cache() {
+        let _lock = crate::transitions::tests::preference();
         let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let field = texts_first_node(&core);
         core.tree_mut().focus_text_field(field);

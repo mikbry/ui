@@ -730,6 +730,11 @@ impl Dropdowns {
         self.menus.contains_key(&id)
     }
 
+    /// The trigger of the open menu.
+    pub fn open_on(&self) -> Option<NodeId> {
+        self.active
+    }
+
     pub fn is_open_on(&self, id: NodeId) -> bool {
         self.active == Some(id)
     }

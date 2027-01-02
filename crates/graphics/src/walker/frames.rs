@@ -432,6 +432,7 @@ impl FrameSnapshot {
                         | NodeKind::TableSection(_)
                         | NodeKind::TableRow(_)
                         | NodeKind::TableCell(_)
+                        | NodeKind::TableCaption(_)
                         | NodeKind::Button(_)
                         | NodeKind::Text(_)
                         | NodeKind::TextField(_)

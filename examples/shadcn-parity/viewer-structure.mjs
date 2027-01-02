@@ -8,6 +8,7 @@ import { GLYPH_GRID, GLYPH_SAME, glyphOf, INK_LEAST, INK_SAME, inkApart, inkOf, 
 import { apart, COLOUR_SAME, COLOUR_SMALL, colourWords, compareSurface } from './viewer-surface.mjs';
 import { centre, contains } from './viewer-pairing.mjs';
 import { describeFinding, NOBODY } from './viewer-verdicts.mjs';
+import { compareRows } from './viewer-tables.mjs';
 
 export { describeFinding };
 
@@ -110,6 +111,7 @@ export function exampleRead(page, id, before = null) {
     texts: page.texts.filter(own).map(relative),
     controls: page.controls.filter(own).map(relative),
     ...(page.unnamed && { unnamed: page.unnamed.filter(own).map(relative) }),
+    ...(page.tableRows && { tableRows: page.tableRows.filter(own).map(relative) }),
     ...(page.spinners && { spinners: page.spinners.filter(own).map(relative) }),
   };
 }
@@ -576,7 +578,7 @@ function pairClipped(reference, pane, canvas, notCompared) {
 }
 
 /** The texts of both sides as pairs and as wrapped blocks, and those without a partner. */
-function pairTexts(reference, pane, canvas, notCompared) {
+export function pairTexts(reference, pane, canvas, notCompared) {
   const rest = pairClipped(reference, pane, canvas, notCompared);
   const wrapped = pairWrapped(...rest.map(list => list.filter(t => t.text)));
   const equal = pairEqual(wrapped.reference, wrapped.pane);
@@ -1208,6 +1210,7 @@ export function compareStructure(reference, read, ink = null, shown = null) {
     reasons.clear();
     for (const reason of unseen) notCompared(`ink: ${reason}`);
   }
+  if (ink && !ink.only) compareRows(reference, pane, found.pairs, ink, add, notCompared);
   if (ink) {
     compareInk(inked, [reference, pane].map(paintedBoxes), ink, pane.canvas, add, notCompared);
     compareEdges(edged, ink, pane.canvas, add, notCompared);

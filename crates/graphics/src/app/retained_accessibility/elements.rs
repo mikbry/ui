@@ -531,6 +531,8 @@ pub(in crate::app) fn element(
     let published = |id: &NativeNodeId| snapshot.get(*id).is_some();
     let editor = details.editors.get(&id);
     let control = match control(node.role) {
+        // A named table has to stay in the platform's tree to be read.
+        Control::Other if node.role == AccessRole::Table && node.name.is_some() => Control::Group,
         control if editor.is_none() || control == Control::ComboBox => control,
         _ => Control::Edit,
     };

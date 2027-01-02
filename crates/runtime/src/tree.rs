@@ -310,6 +310,9 @@ pub enum NodeKind {
     /// which section it happens to sit in, matching how the two are
     /// genuinely different component calls in React.
     TableCell(TableCellProps),
+    /// A [`NodeKind::Table`]'s caption, its first child and no section. Its
+    /// children are arbitrary component nodes.
+    TableCaption(TableCaptionProps),
     /// Extension slot. `type_name` identifies the component (`"test_widget"`,
     /// `"separator"`, …) and `props` is a renderer-readable JSON payload.
     Custom {
@@ -391,6 +394,10 @@ pub struct ScrollAreaProps {}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableProps {}
 
+/// Payload for a `TableCaption` node — see [`NodeKind::TableCaption`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableCaptionProps {}
+
 /// Payload for a `TableSection` node (#274) — see [`NodeKind::TableSection`].
 /// Not `Default` (unlike `CardProps`/`ScrollAreaProps`): there is no
 /// sensible default section, so every caller must say which one.
@@ -409,10 +416,46 @@ pub struct TableRowProps {}
 /// only ever say "column header or not", with no way to represent a row
 /// header (`<th scope="row">`) even though this module's own doc always
 /// documented that use case — see [`TableCellKind`]'s own doc.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableCellProps {
     #[serde(default)]
     pub kind: TableCellKind,
+    /// The columns the cell takes, from 1 to [`MAX_COL_SPAN`].
+    #[serde(default = "one_column")]
+    pub col_span: u16,
+}
+
+/// The most columns a cell takes, as in a browser.
+pub const MAX_COL_SPAN: u16 = 1000;
+
+fn one_column() -> u16 {
+    1
+}
+
+impl Default for TableCellProps {
+    fn default() -> Self {
+        Self {
+            kind: TableCellKind::default(),
+            col_span: one_column(),
+        }
+    }
+}
+
+/// Each cell of a row with its first column and its number of columns. `cells`
+/// are the row's cells that take part, in order.
+pub fn table_row_columns<'a>(
+    tree: &'a AppTree,
+    cells: &'a [NodeId],
+) -> impl Iterator<Item = (NodeId, usize, usize)> + 'a {
+    cells.iter().scan(0, move |next, &cell| {
+        let span = match tree.get(cell).map(|node| &node.kind) {
+            Some(NodeKind::TableCell(props)) => props.col_span.clamp(1, MAX_COL_SPAN).into(),
+            _ => 1,
+        };
+        let first = *next;
+        *next += span;
+        Some((cell, first, span))
+    })
 }
 
 impl TableCellProps {
@@ -2107,6 +2150,23 @@ impl AppTree {
         self.alloc_and_attach(parent, kind, class)
     }
 
+    /// Append a `TableCaption` under the table `parent` — see
+    /// [`NodeKind::TableCaption`].
+    pub fn push_table_caption(
+        &mut self,
+        parent: NodeId,
+        class: impl Into<String>,
+    ) -> Result<NodeId, ClassParseError> {
+        let style = StyleClass::from_str(class);
+        let _ = style.parse()?;
+        Ok(self.push_table_caption_unchecked(parent, style))
+    }
+
+    pub fn push_table_caption_unchecked(&mut self, parent: NodeId, class: StyleClass) -> NodeId {
+        let kind = NodeKind::TableCaption(TableCaptionProps::default());
+        self.alloc_and_attach(parent, kind, class)
+    }
+
     /// Append a `TableSection` under `parent` (#274) — tagged `<thead>`/
     /// `<tbody>`/`<tfoot>`-equivalent container, see [`NodeKind::TableSection`].
     pub fn push_table_section(
@@ -2169,8 +2229,28 @@ impl AppTree {
         kind: TableCellKind,
         class: StyleClass,
     ) -> NodeId {
-        let node_kind = NodeKind::TableCell(TableCellProps { kind });
+        let node_kind = NodeKind::TableCell(TableCellProps {
+            kind,
+            ..Default::default()
+        });
         self.alloc_and_attach(parent, node_kind, class)
+    }
+
+    /// Set the columns a `TableCell` takes; 0 counts as 1 and more than
+    /// [`MAX_COL_SPAN`] as that. Whether it changed.
+    pub fn set_table_cell_col_span(&mut self, id: NodeId, col_span: u16) -> bool {
+        let col_span = col_span.clamp(1, MAX_COL_SPAN);
+        let changed = match self.node_mut(id).map(|node| &mut node.kind) {
+            Some(NodeKind::TableCell(props)) if props.col_span != col_span => {
+                props.col_span = col_span;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.touch(id);
+        }
+        changed
     }
 
     /// Append a `TextField` under `parent` (#312): a single-line editable
@@ -2444,9 +2524,7 @@ impl AppTree {
         let mut at = parent;
         while let Some(node) = at.and_then(|id| self.get(id)) {
             chain.push(node);
-            if !passes_text(&node.kind)
-                || node.resolved.text_size.is_some()
-                || matches!(node.kind, NodeKind::Table(_))
+            if !passes_text(&node.kind) || node.resolved.text_size.is_some() || own_type(&node.kind)
             {
                 break;
             }
@@ -2499,7 +2577,7 @@ impl AppTree {
             } else if passes_text(&node.kind)
                 // A nearer size hides everything further out, as a table does.
                 && node.resolved.text_size.is_none()
-                && !matches!(node.kind, NodeKind::Table(_))
+                && !own_type(&node.kind)
             {
                 let below = text_below(node, above);
                 self.push_text_children(id, below, &mut pending);
@@ -2539,6 +2617,8 @@ impl AppTree {
         let resolved = self.resolve_style(node.parent, &node.kind, &next)?;
         let passed_on = |style: &ResolvedStyle| (style.text_size, style.leading_variant());
         let passes_other = passed_on(&node.resolved) != passed_on(&resolved);
+        let repaints_cells =
+            handed_down(&node.kind, &node.resolved) != handed_down(&node.kind, &resolved);
         if let Some(node) = self.node_mut(id) {
             node.class = next;
             node.resolved = resolved;
@@ -2547,7 +2627,28 @@ impl AppTree {
         if passes_other {
             self.refresh_inherited_text(id);
         }
+        if repaints_cells {
+            self.repaint_cells(id);
+        }
         Ok(true)
+    }
+
+    /// A Table's texts take from above what [`handed_down`] names, so what is
+    /// kept of their painting goes when a node above them changes it.
+    pub(crate) fn repaint_cells(&mut self, id: NodeId) {
+        let in_table = std::iter::successors(Some(id), |&at| self.get(at)?.parent)
+            .any(|at| matches!(self.get(at).map(|n| &n.kind), Some(NodeKind::Table(_))));
+        if !in_table {
+            return;
+        }
+        let mut pending = Vec::new();
+        let mut below = Vec::new();
+        self.push_text_children(id, (None, None), &mut pending);
+        while let Some((child, above)) = pending.pop() {
+            below.push(child);
+            self.push_text_children(child, above, &mut pending);
+        }
+        self.touch_all(&below);
     }
 
     /// Wholesale replace a `Text` node's content *and* variant in one
@@ -3496,7 +3597,39 @@ fn passes_text(kind: &NodeKind) -> bool {
             | NodeKind::TableSection(_)
             | NodeKind::TableRow(_)
             | NodeKind::TableCell(_)
+            | NodeKind::TableCaption(_)
     )
+}
+
+/// A Table and its caption give their texts a size, whatever is further out.
+fn own_type(kind: &NodeKind) -> bool {
+    matches!(kind, NodeKind::Table(_) | NodeKind::TableCaption(_))
+}
+
+type HandedDown = (
+    Option<TableSectionKind>,
+    Option<TableCellKind>,
+    [bool; 5],
+    Option<crate::style::TextSide>,
+    Option<crate::style::ColorRole>,
+);
+
+/// What of a node in a Table reaches the painting of the texts below it: its
+/// cell or section kind and its weight, side and colour classes.
+pub(crate) fn handed_down(kind: &NodeKind, style: &ResolvedStyle) -> HandedDown {
+    let (section, cell) = match kind {
+        NodeKind::TableSection(props) => (Some(props.kind), None),
+        NodeKind::TableCell(props) => (None, Some(props.kind)),
+        _ => (None, None),
+    };
+    let classes = [
+        style.font_normal,
+        style.font_medium,
+        style.font_semibold,
+        style.font_bold,
+        style.text_center,
+    ];
+    (section, cell, classes, style.text_side, style.foreground)
 }
 
 /// What the children of `node` inherit, when `node` itself inherits `above`.
@@ -3508,7 +3641,7 @@ fn text_below(node: &Node, above: InheritedText) -> InheritedText {
     let size = node.resolved.text_size;
     let leading = node.resolved.leading_variant();
     match node.kind {
-        NodeKind::Table(_) => (size.or(Some(TextSize::Sm)), leading),
+        NodeKind::Table(_) | NodeKind::TableCaption(_) => (size.or(Some(TextSize::Sm)), leading),
         _ if size.is_some() => (size, leading),
         NodeKind::TableSection(_) | NodeKind::TableRow(_) | NodeKind::TableCell(_) => {
             (above.0.or(Some(TextSize::Sm)), leading.or(above.1))

@@ -112,17 +112,18 @@ pub use props::{
 };
 pub use semantics::{
     access_semantics, custom_has_explicit_access_hint, declared_access_semantics,
-    explicit_accessible_name, tree_access_semantics, AccessAction, AccessChecked, AccessRole,
-    AccessSemantics,
+    explicit_accessible_name, table_caption_name, tree_access_semantics, AccessAction,
+    AccessChecked, AccessRole, AccessSemantics,
 };
 pub use style::{
     ClassParseError, ColorRole, ResolvedStyle, ResponsiveOverride, StateStyle, StyleClass,
     BREAKPOINT_MD_PX, BREAKPOINT_SM_PX,
 };
 pub use tree::{
-    AppTree, AspectRatioValue, ButtonProps, Direction, FieldOrientation, FieldSlot, HeldText,
-    IconColor, IconLabel, IconProps, ImageProps, ImageSource, Node, NodeId, NodeKind,
-    TextFieldKind, TextFieldProps, TextProps, TextureHandle, Transform, ViewProps,
+    table_row_columns, AppTree, AspectRatioValue, ButtonProps, Direction, FieldOrientation,
+    FieldSlot, HeldText, IconColor, IconLabel, IconProps, ImageProps, ImageSource, Node, NodeId,
+    NodeKind, TextFieldKind, TextFieldProps, TextProps, TextureHandle, Transform, ViewProps,
+    MAX_COL_SPAN,
 };
 
 pub mod windowed;

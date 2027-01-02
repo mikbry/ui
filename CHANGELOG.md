@@ -8,6 +8,22 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Breaking changes
+- **The Table is drawn from the reference's measured values, in the browser, on the canvas and in native windows (#1369).** Cells are padded by 8 px, head cells are 40 px high with no padding above and below, head and footer text is medium, there is a line between rows and over the footer and none under the last body row, the footer has a half-muted ground, and a row under the pointer or with an open trigger has a ground that moves in and out. In the browser, a row moves all its colours as the reference does, not only its ground. On the canvas and in native windows:
+  - Columns are as wide as a browser makes them.
+  - A line stands on the edge between two rows.
+  - A `DataTableView` head with a 32 px control in it is 8 px less high.
+  - A `Table` without a width is as wide as its parent; `w-max` keeps it as wide as its content, as does `shrink-0` in a row.
+  - Cells do not wrap their text; `whitespace-normal` lets them.
+  - Row headers in the body are medium, and an icon in a head has the head's colour.
+
+  Tables with `flex-1` or `max-w-*` cells keep their column plan. In the DOM the browser lays out the columns of every other table, so a `w-*` on one of its cells needs the application's utilities. Also in the DOM, menu, popover and tooltip triggers follow their cell's side, and a checkbox directly in a cell stays at the start under `text-right` or `text-center`.
+
+  `TableRow::padded` changes nothing now. The console rows of a `DataTableView` lose one space on both sides of each cell. A `font-*` class on a table, section, row or cell reaches the texts; on a table, section or row it does not change a head's weight.
+
+  New are `Table::caption`, with `TableCaption`, and `TableCell::col_span`. Code that names every variant or field must add `NodeKind::TableCaption`, `KindSnapshot::TableCaption`, `col_span` of `TableCellProps` and `KindSnapshot::TableCell`, `text_side` and `whitespace_nowrap` of `ResolvedStyle`, and `row_areas` of `WalkOutput`. A Graphics host that draws by itself has `WalkOutput::row_areas`, `RowArea`, `rows_under`, `WgpuRendererRegistry::set_hovered_rows` and `set_host_expanded`, and `Dropdowns::open_on`.
+
+  Repaired: a retained view did not find a text or a button in a Table cell, because of the `<colgroup>`.
+  On the canvas and in native windows, a composed Collapsible's trigger is as high as its height class says, such as `h-5`.
 - **A vertical `Separator` stretches as the reference's does (#1369).** In a column without a height of its own it no longer fills it, and with `h-*` or `max-h-*` in an `items-center` row it stands at the start of the row. In the browser it now shows in a row of automatic height, where it was 0 px high.
 - **`mikui-vector2d-wgpu` is renamed `mikui-wgpu` (#1166).** The crate moves to `crates/wgpu` and its library is `mikui_wgpu`; its API is unchanged. Replace `mikui-vector2d-wgpu` with `mikui-wgpu` in `Cargo.toml` and `mikui_vector2d_wgpu::` with `mikui_wgpu::` in code. Older records keep the old name.
 - **Three Tabs items are removed (#1369).** `mikui_graphics::bridge::builtins::TabsRenderer` and the `"tabs"` custom kind it drew, `WgpuTheme::tabs_list` and `mikui_web::render::recheck_tabs_panel_focusability_after_mount`. Tabs are now built from ordinary elements.

@@ -491,3 +491,26 @@ fn one_run_is_enough_for_a_header_over_an_accordion_that_closes_an_item() {
     assert_eq!(open_items(&screen), [true, false]);
     assert_eq!(header(&screen), (true, false));
 }
+
+#[test]
+fn a_caption_that_comes_changes_or_goes_keeps_the_sections() {
+    let log = Log::default();
+    let table = |caption: Option<&str>| {
+        let table = view(&rows(&["a", "b"]), &log);
+        match caption {
+            Some(text) => table.caption(text),
+            None => table,
+        }
+    };
+    let screen = Screen::new(table(None));
+    let sections = |screen: &Screen| {
+        let tree = screen.live.borrow();
+        find(&tree, |kind| matches!(kind, NodeKind::TableSection(_)))
+    };
+    let before = (sections(&screen), body_rows(&screen));
+    for caption in [Some("One"), Some("Two"), None] {
+        screen.run(table(caption)).unwrap();
+        assert_eq!((sections(&screen), body_rows(&screen)), before);
+        assert_like_fresh(&screen, &screen.build(table(caption)), OWN);
+    }
+}

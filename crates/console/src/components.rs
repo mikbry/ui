@@ -28,8 +28,9 @@ use mikui_core::components::slider;
 use mikui_core::components::tabs;
 use mikui_core::components::view_input::ViewInput;
 use mikui_runtime::{
-    tree_access_semantics, AccessChecked, AccessRole, ActionId, AppTree, ButtonVariant, ColorRole,
-    FieldSlot, Node, NodeId, NodeKind, ResolvedStyle, TableSectionKind, TextVariant,
+    table_row_columns, tree_access_semantics, AccessChecked, AccessRole, ActionId, AppTree,
+    ButtonVariant, ColorRole, FieldSlot, Node, NodeId, NodeKind, ResolvedStyle, TableSectionKind,
+    TextVariant,
 };
 
 /// Console-side projection of a runtime `Button` node.
@@ -1548,22 +1549,28 @@ fn dim_if_transparent(line: Line, opacity: f32) -> Line {
 // long tokens only at grapheme boundaries, before scroll pagination.
 fn field_lines(text: &str, width: usize, style: RowStyle, layout: &mut Vec<Line>) {
     for line in text.lines() {
-        let mut rest = line.trim();
-        while !rest.is_empty() {
-            let fit = crate::terminal_text::clip_to_columns(rest, width);
-            if fit.is_empty() {
-                break;
-            }
-            let end =
-                if fit.len() == rest.len() || rest[fit.len()..].starts_with(char::is_whitespace) {
-                    fit.len()
-                } else {
-                    fit.rfind(char::is_whitespace).unwrap_or(fit.len())
-                };
-            layout.push(style.apply(Line::Body(style.align_start(rest[..end].trim_end(), width))));
-            rest = rest[end..].trim_start();
+        for part in wrap_to_columns(line, width) {
+            layout.push(style.apply(Line::Body(style.align_start(part, width))));
         }
     }
+}
+
+fn wrap_to_columns(line: &str, width: usize) -> impl Iterator<Item = &str> {
+    let mut rest = line.trim();
+    std::iter::from_fn(move || {
+        let fit = crate::terminal_text::clip_to_columns(rest, width);
+        if fit.is_empty() {
+            return None;
+        }
+        let end = if fit.len() == rest.len() || rest[fit.len()..].starts_with(char::is_whitespace) {
+            fit.len()
+        } else {
+            fit.rfind(char::is_whitespace).unwrap_or(fit.len())
+        };
+        let part = rest[..end].trim_end();
+        rest = rest[end..].trim_start();
+        Some(part)
+    })
 }
 
 /// Whether `node` is the caption of a required Field.
@@ -2740,6 +2747,8 @@ fn walk_children(
             // earlier cut dropped it on the floor, so a `Table` under a
             // faded ancestor rendered at full brightness while every
             // sibling around it dimmed.
+            // A table prints its own caption.
+            NodeKind::TableCaption(_) => {}
             NodeKind::Table(_) => {
                 push_table_lines(tree, *child_id, node, layout, stats.term_width, opacity);
             }
@@ -3329,6 +3338,13 @@ fn push_table_lines(
             .is_some_and(|n| !n.resolved.at_viewport(viewport_width_px).hidden)
     };
 
+    let caption = table_node.children.iter().copied().find(|&id| {
+        is_visible(id)
+            && tree
+                .get(id)
+                .is_some_and(|n| matches!(n.kind, NodeKind::TableCaption(_)))
+    });
+
     let mut sections = Vec::new();
     for &section_id in &table_node.children {
         if !is_visible(section_id) {
@@ -3368,10 +3384,11 @@ fn push_table_lines(
     let column_count = sections
         .iter()
         .flat_map(|s| s.rows.iter())
-        .map(Vec::len)
+        .filter_map(|row| table_row_columns(tree, row).last())
+        .map(|(_, first, span)| first + span)
         .max()
         .unwrap_or(0);
-    if column_count == 0 {
+    if column_count == 0 && caption.is_none() {
         return;
     }
 
@@ -3477,14 +3494,24 @@ fn push_table_lines(
     // mid-separator truncation rather than a clean per-cell one.
     let row_width = (total + total_sep_width).min(term_width);
 
-    for section in &sections {
+    // Rows without a visible cell print no line, even under a caption.
+    for section in sections.iter().filter(|_| column_count > 0) {
         for row in &section.rows {
-            let cells: Vec<_> = row
-                .iter()
-                .zip(&widths)
-                .map(|(&id, &width)| table_cell_text(tree, id, viewport_width_px, width))
-                .collect();
-            let formatted = clamp_line_width(format_table_row(&cells, &widths), term_width);
+            // A cell over several columns takes theirs and the separators
+            // between them.
+            let mut cells = Vec::with_capacity(row.len());
+            let mut taken = Vec::with_capacity(widths.len());
+            for (id, first, span) in table_row_columns(tree, row) {
+                let width =
+                    widths[first..first + span].iter().sum::<usize>() + sep_width * (span - 1);
+                cells.push(table_cell_text(tree, id, viewport_width_px, width));
+                taken.push(width);
+            }
+            let used = table_row_columns(tree, row)
+                .last()
+                .map_or(0, |(_, first, span)| first + span);
+            taken.extend_from_slice(&widths[used..]);
+            let formatted = clamp_line_width(format_table_row(&cells, &taken), term_width);
             let line = match section.kind {
                 TableSectionKind::Header => Line::TableHeaderRow(formatted),
                 TableSectionKind::Footer => Line::TableFooterRow(formatted),
@@ -3504,6 +3531,26 @@ fn push_table_lines(
                 Line::TableRule("─".repeat(row_width)),
                 opacity,
             ));
+        }
+    }
+    if let Some(caption) = caption {
+        // Without columns, the table is as wide as its box.
+        let width = if column_count > 0 {
+            row_width
+        } else {
+            ((box_width / crate::measure::COLUMN_PX) as usize).min(term_width)
+        };
+        let text = sanitize_cell_text(&cell_display_text(tree, caption, &|_| width));
+        let before = layout.len();
+        for part in wrap_to_columns(&text, width) {
+            let pad = " ".repeat(width.saturating_sub(column_width(part)) / 2);
+            layout.push(dim_if_transparent(
+                Line::Muted(format!("{pad}{part}")),
+                opacity,
+            ));
+        }
+        if column_count == 0 && layout.len() == before {
+            return;
         }
     }
     layout.push(Line::Spacer);
@@ -6515,6 +6562,51 @@ mod tests {
     // DEBUG_PROBE_1
 
     #[test]
+    fn a_cell_over_several_columns_takes_them_and_the_separators_between() {
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let row = |texts: &[(&str, u16)]| {
+            texts
+                .iter()
+                .fold(CoreTableRow::new(), |row, &(text, span)| {
+                    row.cell(TableCell::text(text).col_span(span))
+                })
+        };
+        let app = Mikui::new().child(
+            Table::new()
+                .row(row(&[("one", 1), ("two", 1), ("three", 1), ("x", 1)]))
+                .row(row(&[("Total", 3), ("9", 1)]))
+                .row(row(&[("a", 1), ("spanning text", 2)])),
+        );
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            80,
+        );
+        let rows: Vec<&str> = layout
+            .iter()
+            .filter_map(|line| match line {
+                Line::TableRow(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        // It asks for nothing, so its text is cut to the columns it takes,
+        // and the columns past a short row stay empty.
+        assert_eq!(
+            rows,
+            [
+                "one │ two │ three │ x",
+                "Total             │ 9",
+                "a   │ spanning t… │  ",
+            ]
+        );
+    }
+
+    #[test]
     fn an_explicit_w_20_table_negotiates_its_columns_against_20_columns_not_the_terminal() {
         // #274 review round 9: `push_table_lines` used to pass the
         // terminal's own ambient budget to `mikui_layout::
@@ -6797,6 +6889,129 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn captioned(app: &Mikui, width: usize) -> Vec<String> {
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            width,
+        );
+        layout
+            .iter()
+            .map(|line| match line {
+                Line::TableRow(s) => format!("row     {s}"),
+                Line::Muted(s) => format!("caption {s}"),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    fn invoices(caption: impl Into<mikui_core::components::TableCaption>) -> Mikui {
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        Mikui::new().child(
+            Table::new()
+                .caption(caption)
+                .row(CoreTableRow::new().cell(TableCell::text("abcdefghij"))),
+        )
+    }
+
+    #[test]
+    fn a_tables_caption_is_centred_under_its_rows() {
+        assert_eq!(
+            captioned(&invoices("Paid"), 10),
+            ["row     abcdefghij", "caption    Paid", "Spacer"]
+        );
+    }
+
+    #[test]
+    fn a_long_caption_wraps_within_the_table() {
+        assert_eq!(
+            captioned(&invoices("Recent invoices of ours, unquestionably"), 10),
+            [
+                "row     abcdefghij",
+                "caption   Recent",
+                "caption  invoices",
+                "caption  of ours,",
+                "caption unquestion",
+                "caption    ably",
+                "Spacer",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_captions_wide_characters_take_two_columns() {
+        assert_eq!(
+            captioned(&invoices("請求書 一覧表示中"), 10),
+            [
+                "row     abcdefghij",
+                "caption   請求書",
+                "caption 一覧表示中",
+                "Spacer",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_caption_with_an_unknown_terminal_width_stays_within_the_table() {
+        let lines = captioned(&invoices("Paid"), usize::MAX);
+        assert_eq!(lines[1], "caption    Paid", "{lines:?}");
+    }
+
+    #[test]
+    fn a_table_with_only_a_caption_prints_it() {
+        use mikui_core::components::Table;
+
+        let app = Mikui::new().child(Table::new().caption("Paid"));
+        assert_eq!(captioned(&app, 10), ["caption    Paid", "Spacer"]);
+        let empty = Mikui::new().child(Table::new().caption(""));
+        assert_eq!(captioned(&empty, 10), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_captioned_table_without_a_visible_cell_prints_only_its_caption() {
+        use mikui_core::components::{Table, TableRow as CoreTableRow};
+
+        let app = |caption: &str| {
+            Mikui::new().child(
+                Table::new()
+                    .header(CoreTableRow::new())
+                    .row(CoreTableRow::new())
+                    .caption(caption),
+            )
+        };
+        assert_eq!(captioned(&app("Paid"), 10), ["caption    Paid", "Spacer"]);
+        assert_eq!(captioned(&app(""), 10), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_hidden_caption_prints_nothing() {
+        use mikui_core::components::{Table, TableCaption};
+
+        // 10 columns are 80px, below `md`.
+        for class in ["hidden", "hidden md:block"] {
+            let caption = || TableCaption::text("Paid").class(class);
+            assert_eq!(
+                captioned(&invoices(caption()), 10),
+                ["row     abcdefghij", "Spacer"]
+            );
+            let alone = Mikui::new().child(Table::new().caption(caption()));
+            assert_eq!(captioned(&alone, 10), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn a_dimmed_tables_caption_is_dimmed() {
+        let mut app = invoices("Paid");
+        let table = app.tree().get(app.tree().root()).unwrap().children[0];
+        app.tree_mut().set_opacity(table, 0.5);
+        assert!(captioned(&app, 10)[1].starts_with("Dimmed(Muted("));
     }
 
     #[test]
@@ -7148,6 +7363,99 @@ mod tests {
             5,
             "the max-w-10 cell's one column must stay at its own 5-column \
              ceiling even though its content is wider, got {row:?}"
+        );
+    }
+
+    #[test]
+    fn a_plain_table_in_a_wide_terminal_keeps_its_columns_at_their_content() {
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let row = |cells: [&str; 3]| {
+            cells.iter().fold(CoreTableRow::new(), |row, text| {
+                row.cell(TableCell::new().child(Text::new(*text)))
+            })
+        };
+        let app = Mikui::new().child(
+            Table::new()
+                .header(row(["Name", "Role", "Id"]))
+                .row(row(["Ada Lovelace", "Owner", "1"]))
+                .row(row(["Grace", "Member", "200"])),
+        );
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            120,
+        );
+        let lines: Vec<&str> = layout
+            .iter()
+            .filter_map(|line| match line {
+                Line::TableHeaderRow(s) | Line::TableRow(s) | Line::TableRule(s) => {
+                    Some(s.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "Name         │ Role   │ Id ",
+                "───────────────────────────",
+                "Ada Lovelace │ Owner  │ 1  ",
+                "Grace        │ Member │ 200",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_table_with_a_header_a_footer_and_a_long_text_prints_the_same_lines() {
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let row = |cells: [&str; 2]| {
+            cells.iter().fold(CoreTableRow::new(), |row, text| {
+                row.cell(TableCell::new().child(Text::new(*text)))
+            })
+        };
+        let app = Mikui::new().child(
+            Table::new()
+                .header(row(["Name", "Note"]))
+                .row(row([
+                    "Ada",
+                    "wrote the first program for an engine that was never built",
+                ]))
+                .footer_row(row(["Total", "1"])),
+        );
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            40,
+        );
+        let lines: Vec<String> = layout
+            .iter()
+            .map(|line| match line {
+                Line::TableHeaderRow(s) => format!("header {s}"),
+                Line::TableRow(s) => format!("row    {s}"),
+                Line::TableRule(s) => format!("rule   {s}"),
+                Line::TableFooterRow(s) => format!("footer {s}"),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "header Name  │ Note                            ",
+                "rule   ────────────────────────────────────────",
+                "row    Ada   │ wrote the first program for an …",
+                "footer Total │ 1                               ",
+                "Spacer",
+            ]
         );
     }
 

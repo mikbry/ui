@@ -4,9 +4,9 @@ import { codeInspector } from './viewer-source.mjs';
 import { describe, installRowTexts, rowHeading, rowTexts } from './viewer-texts.mjs';
 
 const baseDocs = 'https://ui.shadcn.com/docs/components/base/';
-export const documented = ['accordion', 'alert', 'alert-dialog', 'aspect-ratio', 'attachment', 'avatar', 'badge', 'breadcrumb', 'bubble', 'button', 'calendar', 'card', 'carousel', 'chart', 'checkbox', 'code-block', 'collapsible', 'combobox', 'command', 'context-menu', 'data-table', 'date-picker', 'dialog', 'direction', 'drawer', 'dropdown-menu', 'empty', 'field', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'marker', 'menubar', 'message', 'message-scroller', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress', 'questionnaire', 'radio-group', 'resizable', 'scroll-area', 'select', 'separator', 'sheet', 'sidebar', 'skeleton', 'slider', 'switch', 'spinner', 'tabs'];
+export const documented = ['accordion', 'alert', 'alert-dialog', 'aspect-ratio', 'attachment', 'avatar', 'badge', 'breadcrumb', 'bubble', 'button', 'calendar', 'card', 'carousel', 'chart', 'checkbox', 'code-block', 'collapsible', 'combobox', 'command', 'context-menu', 'data-table', 'date-picker', 'dialog', 'direction', 'drawer', 'dropdown-menu', 'empty', 'field', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'marker', 'menubar', 'message', 'message-scroller', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress', 'questionnaire', 'radio-group', 'resizable', 'scroll-area', 'select', 'separator', 'sheet', 'sidebar', 'skeleton', 'slider', 'switch', 'spinner', 'table', 'tabs'];
 export const pendingExamples = {};
-const baseReferenceComponents = new Set([...documented, 'select', 'table']);
+const baseReferenceComponents = new Set([...documented, 'select']);
 export function documentationLinks(id) {
   // The Button page also holds the Button Group examples.
   return (id === 'button' ? ['button', 'button-group'] : [id]).map(page => [

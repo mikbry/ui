@@ -503,6 +503,11 @@ pub struct WgpuApp {
     /// renderer or action closure).
     #[cfg(not(target_arch = "wasm32"))]
     hit_tests: Vec<HitTestEntry>,
+    /// The Table rows of the last walk, and those under the pointer.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    row_areas: Vec<crate::walker::RowArea>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    hovered_rows: Vec<mikui_runtime::NodeId>,
     #[cfg(not(target_arch = "wasm32"))]
     menubars: menubar::Menubars,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1244,6 +1249,8 @@ impl WgpuApp {
             headless: false,
             #[cfg(not(target_arch = "wasm32"))]
             hit_tests: Vec::new(),
+            row_areas: Vec::new(),
+            hovered_rows: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             menubars: menubar::Menubars::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2420,8 +2427,13 @@ impl WgpuApp {
                 (None, None) => 1.0,
             };
             let scale = self.effective_scale_factor_for(os_scale) as f32;
+            #[cfg(not(target_arch = "wasm32"))]
+            let context_trigger = self.open_context_trigger();
             if let Some(registry) = self.registry.as_mut() {
+                #[cfg(not(target_arch = "wasm32"))]
+                registry.set_host_expanded(context_trigger);
                 registry.set_device_pixel_ratio(scale);
+                registry.set_hovered_rows(self.hovered_rows.clone());
             }
             let registry = self.registry.as_ref().expect("checked Some above");
             let ring = self
@@ -2710,6 +2722,7 @@ impl WgpuApp {
                 *snapshot = pass_snapshot;
             }
             self.hit_tests = output.hit_tests;
+            self.row_areas = output.row_areas;
             self.hover_cards
                 .reconcile(core.borrow_mut().tree_mut(), &self.hit_tests);
             self.layouts = output.layouts;
@@ -4410,13 +4423,41 @@ impl WgpuApp {
                 || mikui_core::components::overlay::routed(core_ref.tree(), id)
                 || node.resolved.hover.is_some()
         });
-        if filtered_hover == self.interaction.hovered_node {
+        let rows = self.rows_hovered(scale);
+        if filtered_hover == self.interaction.hovered_node && rows == self.hovered_rows {
             self.tree_repaint |= passive;
             return passive;
         }
+        self.hovered_rows = rows;
         self.interaction.hovered_node = filtered_hover;
         self.tree_repaint = true;
         true
+    }
+
+    /// The Table rows under the pointer, where [`Self::page_hover`] would
+    /// hover at all.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn rows_hovered(&self, scale: f64) -> Vec<NodeId> {
+        if self.row_areas.is_empty()
+            || !self.pointer.is_cursor_present()
+            || self.over_toast()
+            || self.dragging_text()
+            || self.on_scroll_bar(scale)
+        {
+            return Vec::new();
+        }
+        let (Some(point), Some(core)) = (self.pointer.cursor_logical(scale), &self.core) else {
+            return Vec::new();
+        };
+        if self.over_combobox_popup(point) {
+            return Vec::new();
+        }
+        crate::walker::rows_under(
+            core.borrow().tree(),
+            &self.row_areas,
+            &self.hit_tests,
+            point,
+        )
     }
 
     /// The box hovered beside `hovered_node`, which takes no pointer.
@@ -10631,6 +10672,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn caret_on_toggles_every_half_period() {
+        let _lock = crate::transitions::tests::preference();
         use mikui_runtime::animation::{caret_visible, CARET_BLINK_HALF_PERIOD_MS};
         use std::time::Duration;
 
@@ -10779,6 +10821,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn update_frame_keeps_a_steady_caret_with_no_live_window() {
+        let _lock = crate::transitions::tests::preference();
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("hi"));
         let registry = WgpuRendererRegistry::with_defaults();
@@ -16004,6 +16047,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn update_frame_reports_false_and_stays_dirty_on_a_walker_error() {
+        let _lock = crate::transitions::tests::preference();
         // #177 review P2: a custom renderer erroring out of `walk_app_tree`
         // must not make `update_frame` report "rebuilt" — the old scene
         // and hit-tests are left in place, and the tree must stay dirty
@@ -18714,6 +18758,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn clicking_to_a_new_caret_position_in_an_already_focused_field_restarts_the_blink() {
+        let _lock = crate::transitions::tests::preference();
         // The regression this issue exists for: `handle_text_field_focus_click`'s
         // own blink restart only fires on a genuine focus transition
         // (`changed && newly_focused`) — a second click elsewhere *within*
@@ -18828,6 +18873,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn double_clicking_in_an_already_focused_field_restarts_the_blink() {
+        let _lock = crate::transitions::tests::preference();
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("not-an-email"));
         let registry = WgpuRendererRegistry::with_defaults();
@@ -18871,6 +18917,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn triple_clicking_in_an_already_focused_field_restarts_the_blink() {
+        let _lock = crate::transitions::tests::preference();
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("not-an-email"));
         let registry = WgpuRendererRegistry::with_defaults();
@@ -18914,6 +18961,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn dragging_a_selection_restarts_the_blink_as_the_caret_moves() {
+        let _lock = crate::transitions::tests::preference();
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("hello world"));
         let registry = WgpuRendererRegistry::with_defaults();
@@ -20982,6 +21030,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn ctrl_x_restarts_the_caret_blink_once_the_delete_actually_applies() {
+        let _lock = crate::transitions::tests::preference();
         // The regression this issue exists for: neither
         // `apply_clipboard_paste_to_core` nor
         // `delete_focused_editable_selection_if_unchanged` ever touched
@@ -21015,6 +21064,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn ctrl_x_with_a_rejected_copy_does_not_restart_the_caret_blink() {
+        let _lock = crate::transitions::tests::preference();
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("hi"));
         let registry = WgpuRendererRegistry::with_defaults();
@@ -21043,6 +21093,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn ctrl_v_restarts_the_caret_blink_once_the_paste_actually_applies() {
+        let _lock = crate::transitions::tests::preference();
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("hi"));
         let registry = WgpuRendererRegistry::with_defaults();
@@ -21070,6 +21121,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn ctrl_v_with_an_empty_clipboard_does_not_restart_the_caret_blink() {
+        let _lock = crate::transitions::tests::preference();
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("hi"));
         let registry = WgpuRendererRegistry::with_defaults();
@@ -21098,6 +21150,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn ctrl_c_never_restarts_the_caret_blink() {
+        let _lock = crate::transitions::tests::preference();
         // Ctrl+C never mutates the field — nothing for the caret to have
         // visibly moved alongside, so unlike Ctrl+X/Ctrl+V it must not
         // restart the blink.
@@ -21206,6 +21259,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn ctrl_x_restarts_the_caret_blink_even_when_the_delete_callback_is_genuinely_deferred() {
+        let _lock = crate::transitions::tests::preference();
         // The regression this review follow-up exists for: the original
         // #459 fix only drained the pending-restart flag once, right
         // after dispatch — correct for every native `PlatformHost` this
@@ -21275,6 +21329,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn ctrl_v_restarts_the_caret_blink_even_when_the_paste_callback_is_genuinely_deferred() {
+        let _lock = crate::transitions::tests::preference();
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("hi"));
         let registry = WgpuRendererRegistry::with_defaults();

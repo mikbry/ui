@@ -4,7 +4,13 @@
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
 
-use mikui_core::components::{Mikui as CoreMikui, Table, TableCell, TableRow, Text};
+use mikui_core::components::{Mikui as CoreMikui, Table, TableCaption, TableCell, TableRow, Text};
+use mikui_runtime::TextVariant;
+use mikui_style::element::Paint;
+use mikui_style::measured::shadcn_nova::table_cell::{
+    CAPTION_FONT_SIZE, CAPTION_LINE_HEIGHT, CAPTION_MARGIN, CAPTION_TEXT_COLOR,
+};
+use mikui_style::recipe::{Color, Token};
 use mikui_web::measure::table_column_pixel_widths;
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
@@ -296,7 +302,7 @@ fn table_column_pixel_widths_matches_the_rendered_colgroup() {
     let core = CoreMikui::new().child(
         Table::new().row(
             TableRow::new()
-                .cell(TableCell::text("a long first column of text"))
+                .cell(TableCell::text("a long first column of text").class("flex-1"))
                 .cell(TableCell::text("a long second column of text")),
         ),
     );
@@ -358,7 +364,17 @@ fn table_column_pixel_widths_matches_the_rendered_colgroup() {
             .style()
             .get_property_value("width")
             .expect("get_property_value");
-        let expected_text = format!("{expected_width}px");
+        // As the browser stores it: it shortens a long fraction.
+        let stored = document().create_element("col").expect("create_element");
+        let stored = stored.dyn_into::<web_sys::HtmlElement>().expect("col");
+        stored
+            .style()
+            .set_property("width", &format!("{expected_width}px"))
+            .expect("set width");
+        let expected_text = stored
+            .style()
+            .get_property_value("width")
+            .expect("get_property_value");
         assert_eq!(
             rendered, expected_text,
             "<col> #{i}'s width must match table_column_pixel_widths's output exactly"
@@ -382,10 +398,19 @@ fn table_column_pixel_widths_matches_the_rendered_colgroup() {
 #[wasm_bindgen_test]
 fn rendered_cell_widths_match_f1_not_the_browsers_fixed_layout_redistribution() {
     let core = CoreMikui::new().child(
+        // `max-w-*` keeps these columns narrower than their container.
         Table::new().row(
             TableRow::new()
-                .cell(TableCell::new().class("w-10").child(Text::new("A")))
-                .cell(TableCell::new().class("w-20").child(Text::new("B"))),
+                .cell(
+                    TableCell::new()
+                        .class("w-10 max-w-10")
+                        .child(Text::new("A")),
+                )
+                .cell(
+                    TableCell::new()
+                        .class("w-20 max-w-20")
+                        .child(Text::new("B")),
+                ),
         ),
     );
     let (tree, _unused_registry) = core.into_parts();
@@ -457,6 +482,75 @@ fn rendered_cell_widths_match_f1_not_the_browsers_fixed_layout_redistribution() 
     }
 }
 
+/// Without `flex-1` or `max-w-*` the browser shares the table's width, which
+/// fills its container, among the written columns.
+#[wasm_bindgen_test]
+async fn a_plain_table_fills_its_container_with_its_columns_in_proportion() {
+    let core = CoreMikui::new().child(
+        Table::new().row(
+            TableRow::new()
+                .cell(TableCell::new().class("w-10").child(Text::new("A")))
+                .cell(TableCell::new().class("w-20").child(Text::new("B"))),
+        ),
+    );
+    let (tree, _unused_registry) = core.into_parts();
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    inject_default_css(&doc);
+    let utilities = doc.create_element("style").expect("create style element");
+    utilities.set_text_content(Some(".w-10 { width: 40px } .w-20 { width: 80px }"));
+    doc.head().unwrap().append_child(&utilities).unwrap();
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    // A 400px container, wider than the 120px the two columns write: they
+    // share it in proportion.
+    let container = doc.create_element("div").expect("create_element");
+    container
+        .dyn_ref::<web_sys::HtmlElement>()
+        .expect("div is an HtmlElement")
+        .style()
+        .set_property("width", "400px")
+        .expect("set width");
+    container.append_child(&wrapper).expect("append wrapper");
+    doc.body()
+        .expect("document body")
+        .append_child(&container)
+        .expect("append container");
+
+    let table_el = container
+        .query_selector("table")
+        .expect("query_selector")
+        .expect("Table must render a <table>")
+        .dyn_into::<web_sys::HtmlElement>()
+        .expect("table is an HtmlElement");
+    wait_until(
+        || (table_el.get_bounding_client_rect().width() - 400.0).abs() < 2.0,
+        "the <table> must fill its 400px container",
+    )
+    .await;
+
+    let cells = ["td:nth-of-type(1)", "td:nth-of-type(2)"];
+    for (selector, expected_width) in cells.iter().zip([400.0_f64 / 3.0, 800.0 / 3.0]) {
+        let cell = table_el
+            .query_selector(selector)
+            .expect("query_selector")
+            .unwrap_or_else(|| panic!("missing {selector}"))
+            .dyn_into::<web_sys::HtmlElement>()
+            .expect("cell is an HtmlElement");
+        let rendered = cell.get_bounding_client_rect().width();
+        assert!(
+            (rendered - expected_width).abs() < 2.0,
+            "{selector}'s rendered width must match F1's {expected_width}px \
+             (±2px for border-collapse rounding), got {rendered}px"
+        );
+    }
+    utilities.remove();
+    container.remove();
+}
+
 /// #274 review round 9: a `hidden` `TableCell` (no responsive breakpoint)
 /// used to still be emitted as an ordinary `<td>`, one column short of
 /// `table_column_pixel_widths`'s own F1-filtered plan — shifting every
@@ -472,10 +566,14 @@ fn rendered_cell_widths_match_f1_not_the_browsers_fixed_layout_redistribution() 
 fn a_hidden_cell_is_excluded_from_both_f1s_plan_and_the_rendered_column_count() {
     inject_default_css(&document());
     let core = CoreMikui::new().child(
-        Table::new().row(
+        Table::new().class("w-20").row(
             TableRow::new()
                 .cell(TableCell::new().class("hidden").child(Text::new("hidden")))
-                .cell(TableCell::new().class("w-20").child(Text::new("visible"))),
+                .cell(
+                    TableCell::new()
+                        .class("w-20 max-w-20")
+                        .child(Text::new("visible")),
+                ),
         ),
     );
     let (tree, _unused_registry) = core.into_parts();
@@ -495,10 +593,14 @@ fn a_hidden_cell_is_excluded_from_both_f1s_plan_and_the_rendered_column_count() 
 
     let wrapper = render(
         CoreMikui::new().child(
-            Table::new().row(
+            Table::new().class("w-20").row(
                 TableRow::new()
                     .cell(TableCell::new().class("hidden").child(Text::new("hidden")))
-                    .cell(TableCell::new().class("w-20").child(Text::new("visible"))),
+                    .cell(
+                        TableCell::new()
+                            .class("w-20 max-w-20")
+                            .child(Text::new("visible")),
+                    ),
             ),
         ),
     );
@@ -855,13 +957,17 @@ fn unstyled_table_cells_fit_a_wide_glyph_at_default_and_larger_root_font_sizes()
         .set_property("font-size", "16px")
         .expect("set initial root size");
 
+    // `max-w-*` asks for a column plan, which leaves the column at its content.
     let wrapper = render(
-        CoreMikui::new().child(Table::new().row(TableRow::new().cell(TableCell::text("W")))),
+        CoreMikui::new()
+            .child(Table::new().row(TableRow::new().cell(TableCell::text("W").class("max-w-40")))),
     );
     renderer
         .append_child(&wrapper)
         .expect("mount table in host");
     let cell = wrapper.query_selector("td").unwrap().expect("table cell");
+    let plan = wrapper.query_selector("table[data-mikui-columns] > colgroup");
+    assert!(plan.unwrap().is_some(), "the column must be a planned one");
     let text = cell.first_element_child().expect("text element");
     let text_range = doc.create_range().expect("create text range");
     text_range.select_node_contents(&text).expect("select text");
@@ -1014,4 +1120,407 @@ async fn clearing_and_remounting_releases_table_resize_subscriptions_synchronous
 
     host.remove();
     js_sys::eval("window.__mikuiTableResizeTest.restore();").expect("restore resize APIs");
+}
+
+/// `colspan` is written only above 1, follows the tree in place, and leaves
+/// each `<col>` as it was.
+#[wasm_bindgen_test]
+async fn a_cell_over_several_columns_has_a_colspan_that_follows_the_tree() {
+    let core = CoreMikui::new().child(
+        Table::new()
+            .row(
+                TableRow::new()
+                    .cell(TableCell::text("a").class("flex-1"))
+                    .cell(TableCell::text("b"))
+                    .cell(TableCell::text("c"))
+                    .cell(TableCell::text("d")),
+            )
+            .footer_row(
+                TableRow::new()
+                    .cell(TableCell::text("Total").col_span(3))
+                    .cell(TableCell::text("e")),
+            ),
+    );
+    let (tree, _unused_registry) = core.into_parts();
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    inject_default_css(&doc);
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = render_tree(&tree_rc.borrow(), &doc, &registry, "", &tree_rc).expect("render");
+    doc.body()
+        .expect("document body")
+        .append_child(&wrapper)
+        .expect("append wrapper");
+
+    let find = |selector: &str| {
+        wrapper
+            .query_selector(selector)
+            .expect("query_selector")
+            .expect("an element")
+    };
+    let table = find("table");
+    let total = find("tfoot td");
+    let last = find("tfoot td:nth-child(2)");
+    assert_eq!(total.get_attribute("colspan").as_deref(), Some("3"));
+    assert_eq!(last.get_attribute("colspan"), None);
+    assert_eq!(col_count(&table), 4);
+    let width = |el: &web_sys::Element| el.get_bounding_client_rect().width();
+    let spanned: f64 = (1..=3)
+        .map(|i| width(&find(&format!("tbody td:nth-child({i})"))))
+        .sum();
+    assert!((width(&total) - spanned).abs() < 0.1, "{}", width(&total));
+
+    let cell = {
+        let tree = tree_rc.borrow();
+        let found = tree.nodes().find_map(|node| match &node.kind {
+            mikui_runtime::NodeKind::TableCell(props) if props.col_span == 3 => Some(node.id),
+            _ => None,
+        });
+        found.expect("the spanning cell")
+    };
+    for (columns, attribute, cols) in [(1, None, 4), (3, Some("3"), 4), (5, Some("5"), 6)] {
+        tree_rc.borrow_mut().set_table_cell_col_span(cell, columns);
+        dispatch_window_resize();
+        wait_until(
+            || total.get_attribute("colspan").as_deref() == attribute && col_count(&table) == cols,
+            "the colspan and the columns follow the tree",
+        )
+        .await;
+    }
+    wrapper.remove();
+}
+
+/// A caption is the table's own `<caption>`, and takes no place among the
+/// columns or the rows.
+#[wasm_bindgen_test]
+async fn a_caption_leaves_the_columns_and_rows_alone() {
+    let core = CoreMikui::new().child(
+        Table::new()
+            .row(
+                TableRow::new()
+                    .cell(TableCell::text("a").class("flex-1"))
+                    .cell(TableCell::text("b")),
+            )
+            .caption("Invoices"),
+    );
+    inject_default_css(&document());
+    let wrapper = render(core);
+    next_tick().await;
+
+    let find = |selector: &str| wrapper.query_selector(selector).expect("query_selector");
+    let table = find("table").expect("a table");
+    assert_eq!(col_count(&table), 2);
+    assert_eq!(children(&table), ["CAPTION", "COLGROUP", "TBODY"]);
+    let caption = find("table > caption[data-slot=table-caption]").expect("a caption");
+    assert_eq!(caption.text_content().as_deref(), Some("Invoices"));
+    // The element names the table: a copy of its text would go stale.
+    assert_eq!(table.get_attribute("aria-label"), None);
+    let cells = wrapper.query_selector_all("tbody td").expect("cells");
+    assert_eq!(cells.length(), 2);
+    wrapper.remove();
+}
+
+fn children(el: &web_sys::Element) -> Vec<String> {
+    let all = el.children();
+    (0..all.length())
+        .filter_map(|i| all.item(i))
+        .map(|child| child.tag_name())
+        .collect()
+}
+
+#[wasm_bindgen_test]
+fn a_caption_stays_first_through_every_change_of_a_mounted_table() {
+    let (tree, _) = CoreMikui::new()
+        .child(
+            Table::new()
+                .header(TableRow::new().cell(TableCell::text("head").class("flex-1")))
+                .row(TableRow::new().cell(TableCell::text("body"))),
+        )
+        .into_parts();
+    let tree = Rc::new(RefCell::new(tree));
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper =
+        render_tree(&tree.borrow(), &document(), &registry, "", &tree).expect("render_tree");
+    document().body().unwrap().append_child(&wrapper).unwrap();
+    let table = wrapper.query_selector("table").unwrap().expect("a table");
+    let root = tree.borrow().root();
+    let table_id = tree.borrow().get(root).unwrap().children[0];
+
+    let plain = ["COLGROUP", "THEAD", "TBODY"];
+    let captioned = ["CAPTION", "COLGROUP", "THEAD", "TBODY"];
+    let caption = || table.query_selector(":scope > caption").unwrap();
+    let replan = |expected: &[&str], step: &str| {
+        // Twice: the second plan meets what the first one left.
+        for _ in 0..2 {
+            dispatch_window_resize();
+            assert_eq!(children(&table), expected, "{step}");
+        }
+        assert_eq!(col_count(&table), 1, "{step}");
+        for section in ["thead", "tbody"] {
+            let row = table.query_selector(&format!("{section} > tr")).unwrap();
+            assert!(!row.expect("a row").has_attribute("hidden"), "{step}");
+        }
+    };
+    replan(&plain, "no caption");
+
+    let id = {
+        let mut tree = tree.borrow_mut();
+        // Pushed last, so the tree has it behind the sections.
+        let id = tree.push_table_caption(table_id, "").unwrap();
+        tree.push_text(id, "added", TextVariant::Body, "").unwrap();
+        id
+    };
+    replan(&captioned, "added");
+    let element = caption().expect("a caption");
+    assert_eq!(element.text_content().as_deref(), Some("added"));
+
+    tree.borrow_mut().set_class(id, "text-lg").unwrap();
+    replan(&captioned, "class changed");
+    assert_eq!(
+        caption().unwrap().get_attribute("class").as_deref(),
+        Some("text-lg")
+    );
+
+    tree.borrow_mut().set_class(id, "hidden").unwrap();
+    replan(&captioned, "hidden");
+    assert!(caption().unwrap().has_attribute("hidden"));
+
+    tree.borrow_mut().set_class(id, "").unwrap();
+    replan(&captioned, "shown");
+    let element = caption().unwrap();
+    assert!(!element.has_attribute("hidden") && !element.has_attribute("class"));
+
+    tree.borrow_mut().remove_node(id);
+    replan(&plain, "removed");
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_tables_own_name_is_its_label_over_the_caption() {
+    let mut core = CoreMikui::new().child(Table::new().caption("Invoices"));
+    let table_id = core.tree().get(core.tree().root()).unwrap().children[0];
+    core.tree_mut().set_presentation(
+        table_id,
+        mikui_runtime::view_geometry::ElementAttributes(vec![("aria-label", "Bills".into())]),
+    );
+    let wrapper = render(core);
+    let table = wrapper.query_selector("table").unwrap().expect("a table");
+    assert_eq!(table.get_attribute("aria-label").as_deref(), Some("Bills"));
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_table_with_only_a_caption_has_it_first() {
+    let wrapper = render(CoreMikui::new().child(Table::new().caption("alone")));
+    let table = wrapper.query_selector("table").unwrap().expect("a table");
+    for _ in 0..2 {
+        dispatch_window_resize();
+        assert_eq!(children(&table), ["CAPTION"]);
+    }
+    assert_eq!(table.text_content().as_deref(), Some("alone"));
+    wrapper.remove();
+}
+
+/// What an application's utility layer says, which follows `mikui-defaults`.
+const UTILITIES: &str = "@layer utilities {
+  .mt-2 { margin-top: 8px; }
+  .text-left { text-align: left; }
+  .text-right { text-align: right; }
+  .whitespace-normal { white-space: normal; }
+  .whitespace-nowrap { white-space: nowrap; }
+  .font-normal { font-weight: 400; }
+  .font-bold { font-weight: 700; }
+  .text-lg { font-size: 18px; line-height: 28px; }
+  .text-primary { color: rgb(7, 8, 9); }
+}";
+
+fn computed(el: &web_sys::Element, property: &str) -> String {
+    web_sys::window()
+        .unwrap()
+        .get_computed_style(el)
+        .unwrap()
+        .expect("a style")
+        .get_property_value(property)
+        .unwrap()
+}
+
+/// Table classes, caption classes, and what differs from a plain caption.
+type Case = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+#[wasm_bindgen_test]
+fn a_caption_has_the_measured_style_and_its_own_classes_win() {
+    assert!(matches!(
+        CAPTION_TEXT_COLOR,
+        Paint::Themed {
+            light: Color::Token(Token::MutedForeground),
+            dark: Color::Token(Token::MutedForeground),
+        }
+    ));
+    let doc = document();
+    inject_default_css(&doc);
+
+    // The sheet's own size rule, before an application says anything.
+    let wrapper = render(
+        CoreMikui::new()
+            .child(Table::new().caption(TableCaption::text("caption").class("text-lg"))),
+    );
+    for selector in ["caption", "caption p"] {
+        let el = wrapper.query_selector(selector).unwrap().expect(selector);
+        assert_eq!(computed(&el, "font-size"), "18px", "{selector}");
+        assert_eq!(computed(&el, "line-height"), "28px", "{selector}");
+    }
+    wrapper.remove();
+
+    let utilities = doc.create_element("style").unwrap();
+    utilities.set_text_content(Some(UTILITIES));
+    doc.head().unwrap().append_child(&utilities).unwrap();
+
+    let size = format!("{CAPTION_FONT_SIZE}px");
+    let line = format!("{CAPTION_LINE_HEIGHT}px");
+    let gap = format!("{}px", CAPTION_MARGIN.top);
+    let cases: &[Case] = &[
+        ("", "", &[]),
+        ("text-lg text-left text-primary", "", &[]),
+        ("text-right", "", &[]),
+        (
+            "font-bold whitespace-normal",
+            "",
+            &[("font-weight", "700"), ("white-space", "normal")],
+        ),
+        (
+            "font-bold whitespace-nowrap",
+            "mt-2 text-left font-normal whitespace-normal",
+            &[
+                ("margin-top", "8px"),
+                ("text-align", "left"),
+                ("white-space", "normal"),
+            ],
+        ),
+        ("", "text-right", &[("text-align", "right")]),
+        (
+            "",
+            "text-lg text-primary",
+            &[
+                ("font-size", "18px"),
+                ("line-height", "28px"),
+                ("color", "rgb(7, 8, 9)"),
+            ],
+        ),
+    ];
+    for (theme, muted) in [("", "rgb(1, 2, 3)"), ("dark", "rgb(4, 5, 6)")] {
+        for (table_class, class, differs) in cases {
+            let wrapper = render(
+                CoreMikui::new().child(
+                    Table::new()
+                        .class(*table_class)
+                        .row(TableRow::new().cell(TableCell::text("cell")))
+                        .caption(TableCaption::text("caption").class(*class)),
+                ),
+            );
+            wrapper.set_class_name(theme);
+            wrapper
+                .set_attribute("style", &format!("--muted-foreground: {muted}"))
+                .unwrap();
+            let caption = wrapper.query_selector("caption").unwrap().expect("caption");
+            let text = wrapper.query_selector("caption p").unwrap().expect("text");
+            let plain = [
+                ("margin-top", gap.as_str()),
+                ("font-size", size.as_str()),
+                ("line-height", line.as_str()),
+                ("color", muted),
+                ("text-align", "-webkit-center"),
+                ("font-weight", "400"),
+                ("white-space", "normal"),
+            ];
+            for (property, value) in plain {
+                let value = differs
+                    .iter()
+                    .find(|(name, _)| *name == property)
+                    .map_or(value, |(_, other)| other);
+                let case = format!("{theme} {table_class:?} {class:?} {property}");
+                assert_eq!(computed(&caption, property), value, "{case}");
+                if property != "margin-top" {
+                    assert_eq!(computed(&text, property), value, "text of {case}");
+                }
+            }
+            for property in ["margin-right", "margin-bottom", "margin-left"] {
+                assert_eq!(computed(&caption, property), "0px", "{property}");
+            }
+            assert_eq!(computed(&text, "margin-top"), "0px");
+            wrapper.remove();
+        }
+    }
+    utilities.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_caption_is_under_the_rows_as_wide_as_the_table_and_names_it() {
+    inject_default_css(&document());
+    let wrapper = render(
+        CoreMikui::new().child(
+            Table::new()
+                .header(TableRow::new().cell(TableCell::text("a head of some width")))
+                .row(TableRow::new().cell(TableCell::text("a cell")))
+                .caption("Invoices"),
+        ),
+    );
+    let find = |selector: &str| wrapper.query_selector(selector).unwrap().expect(selector);
+    let [table, caption, row] = ["table", "caption", "tbody tr"].map(find);
+    let table_box = table.get_bounding_client_rect();
+    let caption_box = caption.get_bounding_client_rect();
+    let row_box = row.get_bounding_client_rect();
+    let below = caption_box.top() - row_box.bottom();
+    assert!(
+        (below - f64::from(CAPTION_MARGIN.top)).abs() <= 0.5,
+        "{below}"
+    );
+    assert_eq!(caption_box.height(), f64::from(CAPTION_LINE_HEIGHT));
+    assert_eq!(caption_box.width(), table_box.width());
+    assert_eq!(caption_box.left(), table_box.left());
+
+    let named = js_sys::Reflect::get(&table, &"caption".into()).unwrap();
+    assert!(js_sys::Object::is(&named, &caption), "{named:?}");
+    assert!(!table.has_attribute("aria-label") && !table.has_attribute("aria-labelledby"));
+    wrapper.remove();
+}
+
+/// As on the canvas: a class above a head's cell leaves its type alone, and one
+/// on the table leaves the footer's weight.
+#[wasm_bindgen_test]
+fn a_head_and_the_footer_keep_their_type_under_classes_further_out() {
+    let doc = document();
+    inject_default_css(&doc);
+    let utilities = doc.create_element("style").unwrap();
+    utilities.set_text_content(Some(UTILITIES));
+    doc.head().unwrap().append_child(&utilities).unwrap();
+    let classes = "font-bold text-right text-primary";
+    let wrapper = render(
+        CoreMikui::new().child(
+            Table::new()
+                .class("font-bold")
+                .header(
+                    TableRow::new()
+                        .class(classes)
+                        .cell(TableCell::header_text("head"))
+                        .cell(TableCell::header_text("own").class(classes)),
+                )
+                .footer_row(TableRow::new().cell(TableCell::text("foot"))),
+        ),
+    );
+    let find = |selector: &str| wrapper.query_selector(selector).unwrap().expect(selector);
+    let head = find("thead th:first-child");
+    let own = find("thead th:last-child");
+    assert_eq!(computed(&head, "font-weight"), "500");
+    assert_eq!(computed(&head, "text-align"), "start");
+    assert_ne!(computed(&head, "color"), "rgb(7, 8, 9)");
+    assert_eq!(computed(&own, "font-weight"), "700");
+    assert_eq!(computed(&own, "text-align"), "right");
+    assert_eq!(computed(&own, "color"), "rgb(7, 8, 9)");
+    assert_eq!(computed(&find("tfoot td"), "font-weight"), "500");
+    wrapper.remove();
+    utilities.remove();
 }

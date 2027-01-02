@@ -13,13 +13,13 @@ use crate::types::Primitive;
 
 const ROWS: usize = 300;
 
-struct Fonts {
-    system: Arc<CompositeTextSystem>,
-    ids: [FontId; 3],
+pub(super) struct Fonts {
+    pub(super) system: Arc<CompositeTextSystem>,
+    pub(super) ids: [FontId; 3],
 }
 
 impl Fonts {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let fonts = crate::default_fonts();
         let ids = [fonts.regular, fonts.bold, fonts.medium];
         let system = Arc::new(fonts.text_system);
@@ -31,7 +31,7 @@ impl Fonts {
         self.system.layout_store().unwrap()
     }
 
-    fn app(&self, core: Mikui) -> WgpuApp {
+    pub(super) fn app(&self, core: Mikui) -> WgpuApp {
         let mut app = WgpuApp::with_app_tree_and_text_system(
             core,
             WgpuRendererRegistry::with_defaults(),
@@ -46,7 +46,7 @@ impl Fonts {
     }
 
     /// Layouts done by `work`, and the different texts among them.
-    fn counted<T>(&self, work: impl FnOnce() -> T) -> (u64, usize) {
+    pub(super) fn counted<T>(&self, work: impl FnOnce() -> T) -> (u64, usize) {
         self.store().count_layouts();
         work();
         self.store().counted()
@@ -55,12 +55,18 @@ impl Fonts {
 
 /// The walk, then the text layout of the draw. What the walk painted and the
 /// glyphs the draw made of it.
-fn redraw(app: &mut WgpuApp, fonts: &Fonts) -> [Vec<Primitive>; 2] {
+pub(super) fn redraw(app: &mut WgpuApp, fonts: &Fonts) -> [Vec<Primitive>; 2] {
     edit(app, |tree| tree.mark_dirty());
     app.rebuild_scene_from_tree();
+    let glyphs = draw(app, fonts);
+    [app.scene.primitives.clone(), glyphs]
+}
+
+/// The text layout of the draw: the glyphs it makes of the scene.
+pub(super) fn draw(app: &mut WgpuApp, fonts: &Fonts) -> Vec<Primitive> {
     let _text = app.text_draw_scope();
     let [regular, bold, medium] = fonts.ids;
-    let glyphs = crate::slug_text::expand_slug_text(
+    crate::slug_text::expand_slug_text(
         &app.scene.primitives,
         Some(regular),
         Some(bold),
@@ -69,11 +75,10 @@ fn redraw(app: &mut WgpuApp, fonts: &Fonts) -> [Vec<Primitive>; 2] {
         1.0,
         fonts.system.as_ref(),
         &mut SlugBlobCache::new(SlugConfig::new(4, 4, 1)),
-    );
-    [app.scene.primitives.clone(), glyphs]
+    )
 }
 
-fn edit<T>(app: &WgpuApp, change: impl FnOnce(&mut mikui_runtime::AppTree) -> T) -> T {
+pub(super) fn edit<T>(app: &WgpuApp, change: impl FnOnce(&mut mikui_runtime::AppTree) -> T) -> T {
     change(app.core().unwrap().borrow_mut().tree_mut())
 }
 
@@ -123,8 +128,8 @@ fn ten_cells_of_new_values_lay_out_ten_texts() {
     });
     println!("10 changed cells: {layouts} layouts of {texts} texts");
     assert_eq!(texts, 10);
-    // Unbounded and at the column's width to measure, and once to draw.
-    assert_eq!(layouts, 30);
+    // Unbounded to measure, as a cell's text does not wrap, and once to draw.
+    assert_eq!(layouts, 20);
 }
 
 #[test]

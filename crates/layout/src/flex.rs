@@ -123,8 +123,12 @@ use mikui_runtime::conversation::{
 };
 use mikui_runtime::{AppTree, ImageProps, Node, NodeId, NodeKind, ResolvedStyle};
 
+use mikui_runtime::view_geometry::ElementAttributes;
+
 use crate::geometry::{Insets, Point, Rect, Size};
 use crate::measure::LeafMeasure;
+use crate::table_box::{self, CellPadding, PassGuard};
+use mikui_style::measured::shadcn_nova::table_cell::CAPTION_MARGIN;
 
 /// Tailwind's spacing scale: 1 unit = 0.25rem = 4px at the standard 16px
 /// root font size. Every numeric `ResolvedStyle` field (padding, margin,
@@ -197,6 +201,9 @@ pub struct LayoutResult {
     text_content_widths: HashMap<NodeId, f32>,
     text_wrap_widths: HashMap<NodeId, f32>,
     text_aligns: HashMap<NodeId, HeaderAlign>,
+    table_texts: HashMap<NodeId, table_box::TextFill>,
+    table_lines: HashMap<NodeId, Vec<table_box::TableRowLines>>,
+    text_clips: HashMap<NodeId, NodeId>,
     custom_content_offsets: HashMap<NodeId, Point>,
 }
 
@@ -239,6 +246,33 @@ impl LayoutResult {
     /// leaf's own classes.
     pub fn text_align(&self, id: NodeId) -> Option<HeaderAlign> {
         self.text_aligns.get(&id).copied()
+    }
+
+    /// The style the text `id` was measured with, to paint it with: `style`,
+    /// and in a Table what the text inherits there.
+    pub fn text_style<'a>(
+        &self,
+        id: NodeId,
+        style: &'a ResolvedStyle,
+    ) -> std::borrow::Cow<'a, ResolvedStyle> {
+        self.table_texts
+            .get(&id)
+            .map_or(std::borrow::Cow::Borrowed(style), |fill| {
+                std::borrow::Cow::Owned(fill.apply(style))
+            })
+    }
+
+    /// The lines of the visible rows of the table `id`, in order. Empty for
+    /// any other node and on a character grid.
+    pub fn table_row_lines(&self, id: NodeId) -> &[table_box::TableRowLines] {
+        self.table_lines.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The Table cell whose box clips the text `id`: a line that does not wrap
+    /// and is wider than the inside of a cell that cannot widen for it. Also
+    /// set for the cell and every node between the two.
+    pub fn text_clip_cell(&self, id: NodeId) -> Option<NodeId> {
+        self.text_clips.get(&id).copied()
     }
 
     /// The resolved content origin of an opted-in custom container.
@@ -300,6 +334,7 @@ impl LayoutResult {
         id: NodeId,
         bounds: Rect,
     ) {
+        let _pass = PassGuard::new();
         self.insert_fixed_subtree(
             LayoutTree::Read(tree),
             measure,
@@ -321,6 +356,7 @@ impl LayoutResult {
         id: NodeId,
         bounds: Rect,
     ) {
+        let _pass = PassGuard::new();
         let parent = tree.get(id).and_then(|node| node.parent);
         if !is_out_of_flow(tree, id)
             || parent.is_some_and(|parent| tree.is_hidden_at_viewport(parent, viewport_width))
@@ -352,6 +388,7 @@ impl LayoutResult {
         id: NodeId,
         bounds: Rect,
     ) -> Result<(), mikui_runtime::ClassParseError> {
+        let _pass = PassGuard::new();
         self.insert_fixed_subtree(
             LayoutTree::Write(tree, offsets),
             measure,
@@ -448,6 +485,7 @@ impl LayoutResult {
         width: f32,
         place: impl FnOnce(Size) -> Rect,
     ) {
+        let _pass = PassGuard::new();
         let Some(index) = self.order.iter().position(|&id| id == trigger) else {
             return;
         };
@@ -485,6 +523,7 @@ impl LayoutResult {
         panel: NodeId,
         visible: Rect,
     ) -> Option<(Rect, f32)> {
+        let _pass = PassGuard::new();
         let panel_node = tree.get(panel)?;
         let [title, description, cancel, action, extra @ ..] = panel_node.children.as_slice()
         else {
@@ -603,6 +642,7 @@ impl LayoutResult {
         panel: NodeId,
         visible: Rect,
     ) -> Option<(Rect, Option<f32>)> {
+        let _pass = PassGuard::new();
         let node = tree.get(panel)?;
         let [title, description, body, footer, tail @ ..] = node.children.as_slice() else {
             return None;
@@ -780,6 +820,7 @@ pub fn measure_fixed_width(
     viewport_width: f32,
     root: NodeId,
 ) -> f32 {
+    let _pass = PassGuard::new();
     natural_width(tree, measure, viewport_width, root)
 }
 
@@ -792,6 +833,7 @@ pub fn measure_fixed_height(
     root: NodeId,
     width: f32,
 ) -> f32 {
+    let _pass = PassGuard::new();
     layout_subtree_inner(
         tree,
         measure,
@@ -885,6 +927,7 @@ fn layout_tree(
     measure: &dyn LeafMeasure,
     overlay: Option<(NodeId, Rect)>,
 ) -> Result<LayoutResult, mikui_runtime::ClassParseError> {
+    let _pass = PassGuard::new();
     let root_id = source.tree().root();
     let viewport_width = viewport_width.max(0.0);
     let mut computed = layout_subtree(
@@ -1002,6 +1045,12 @@ fn flatten(
     }
     out.order.push(id);
     out.rects.insert(id, Rect::new(origin, computed.size));
+    if let Some(fill) = table_box::text_fill(tree, id) {
+        out.table_texts.insert(id, fill);
+    }
+    if let Some(lines) = table_box::row_lines(tree, id) {
+        out.table_lines.insert(id, lines);
+    }
     if let Some(w) = computed.text_content_width {
         out.text_content_widths.insert(id, w);
     }
@@ -1010,6 +1059,9 @@ fn flatten(
     }
     if let Some(offset) = computed.custom_content_offset {
         out.custom_content_offsets.insert(id, offset);
+    }
+    if table_box::holds_its_width(tree, id) {
+        note_text_clips(tree, id, computed, &mut out.text_clips);
     }
     for (child_id, rel_origin, child) in &computed.children {
         // Resolve logical x once, after wrapping, shrink and alignment.
@@ -1020,6 +1072,44 @@ fn flatten(
             offset.x = computed.size.width - offset.x - child.size.width;
         }
         flatten(tree, *child_id, child, origin + offset, rtl, out);
+    }
+}
+
+/// Fill [`LayoutResult::text_clip_cell`] for the cell `cell`.
+fn note_text_clips(
+    tree: &AppTree,
+    cell: NodeId,
+    computed: &ComputedNode,
+    clips: &mut HashMap<NodeId, NodeId>,
+) {
+    let Some(node) = tree.get(cell) else {
+        return;
+    };
+    let (start, end) = inline_padding(tree, node, &node.resolved);
+    let inner = computed.size.width - start - end + 2.0 * WIDTH_RECOVERY_EPSILON_PX;
+    let mut pending: Vec<_> = computed.children.iter().map(|c| (c.0, &c.2)).collect();
+    while let Some((id, child)) = pending.pop() {
+        let Some(node) = tree.get(id) else {
+            continue;
+        };
+        // A nested table's cells are noted for themselves.
+        if matches!(node.kind, NodeKind::Table(_)) {
+            continue;
+        }
+        pending.extend(child.children.iter().map(|c| (c.0, &c.2)));
+        let Some(line) = child.text_content_width else {
+            continue;
+        };
+        if table_box::unwrapped(tree, id) && line + 2.0 * leaf_padding_px(&node.resolved).0 > inner
+        {
+            let mut at = Some(id);
+            while let Some(on_path) = at {
+                clips.insert(on_path, cell);
+                at = (on_path != cell)
+                    .then(|| tree.get(on_path).and_then(|n| n.parent))
+                    .flatten();
+            }
+        }
     }
 }
 
@@ -1210,23 +1300,7 @@ fn intrinsic_horizontal_padding_px(
     custom_insets: Option<Insets>,
     viewport_width: f32,
 ) -> f32 {
-    let (start, end) = if let Some(edges) =
-        tree.presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id)
-    {
-        (edges.start as f32, edges.end as f32)
-    } else {
-        let geometry = view_geometry::for_node(tree, node.id);
-        let padding = match geometry.padding_inline.or(geometry.padding) {
-            Some(px) => px as f32,
-            None if matches!(node.kind, NodeKind::TableCell(_))
-                && style.padding_x.or(style.padding).is_none() =>
-            {
-                measure.table_cell_padding()
-            }
-            None => padding_x_px(style),
-        };
-        (padding, padding)
-    };
+    let (start, end) = inline_padding(tree, node, style);
     let border = scroll_area_inset_px(tree, node, measure);
     let insets = custom_insets.unwrap_or_default();
     let extra = tree
@@ -1299,6 +1373,17 @@ fn separator_cap(node: &Node, viewport_width: f32, measure: &dyn LeafMeasure) ->
         .max_height
         .filter(|_| upright_separator(node, measure) == Some(true))
         .map_or(f32::INFINITY, |limit| limit as f32 * TAILWIND_UNIT_PX)
+}
+
+/// A Table with no width of its own is `w-full`, as the reference's is. On a
+/// character grid it is as wide as its content.
+fn fills_as_table(node: &Node, viewport_width: f32, measure: &dyn LeafMeasure) -> bool {
+    let style = node.resolved.at_viewport(viewport_width);
+    matches!(node.kind, NodeKind::Table(_))
+        && !measure.is_character_grid()
+        && style.width.is_none()
+        && style.width_fraction.is_none()
+        && !class_has_token(node, "w-max")
 }
 
 /// The share of `inner` a child asks for. A horizontal separator without a
@@ -1439,7 +1524,8 @@ fn is_container(node: &Node, measure: &dyn LeafMeasure) -> bool {
         | NodeKind::Table(_)
         | NodeKind::TableSection(_)
         | NodeKind::TableRow(_)
-        | NodeKind::TableCell(_) => true,
+        | NodeKind::TableCell(_)
+        | NodeKind::TableCaption(_) => true,
         NodeKind::Custom { .. } => measure.custom_container_insets(node).is_some(),
         _ => false,
     }
@@ -1530,6 +1616,7 @@ fn measure_node_text(
     style: &ResolvedStyle,
     width: Option<f32>,
 ) -> crate::Measured {
+    let style = &*table_box::text_style(tree, id, style);
     match tree.rich_text(id) {
         Some(rich) => measure.measure_rich_text_leaf(tree, id, rich, text.variant, style, width),
         None => measure.measure_text_leaf(tree, id, text, style, width),
@@ -1665,6 +1752,7 @@ fn natural_width(
         | NodeKind::TableSection(_)
         | NodeKind::TableRow(_)
         | NodeKind::TableCell(_)
+        | NodeKind::TableCaption(_)
         | NodeKind::Custom { .. } => {
             let resolved = node.resolved.at_viewport(viewport_width);
             let style = resolved.as_ref();
@@ -1677,48 +1765,7 @@ fn natural_width(
                     None => w,
                 };
             }
-            // #513 review round 11: a `ScrollArea`'s own border inset must
-            // widen its auto-width basis the same way `layout_container`
-            // already widens its final box — otherwise an auto-width
-            // ScrollArea's intrinsic contribution to a Row parent stays at
-            // its children's un-inset width, and the border clips into
-            // content final layout correctly left room for.
-            let geometry = view_geometry::for_node(tree, id);
-            let padding = intrinsic_horizontal_padding_px(
-                tree,
-                node,
-                style,
-                measure,
-                custom_insets,
-                viewport_width,
-            );
-            let kids = visible_children(tree, measure, viewport_width, node);
-            // #473: `sm:flex-row` and the like resolve against `viewport_width`.
-            let dir = direction(&node.kind, style);
-            let inner = match dir {
-                Direction::Row => {
-                    let gap = geometry
-                        .gap
-                        .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
-                    let sum: f32 = kids
-                        .iter()
-                        .map(|id| natural_width(tree, measure, viewport_width, *id))
-                        .sum();
-                    sum + gap * kids.len().saturating_sub(1) as f32
-                }
-                Direction::Column => kids
-                    .iter()
-                    .map(|id| natural_width(tree, measure, viewport_width, *id))
-                    .fold(0.0_f32, f32::max),
-            };
-            let mut width = inner + padding;
-            if matches!(node.class.conversation(), Some(Slot::Attachment(..))) {
-                width = width.max(160.0);
-            }
-            if let Some(max) = container_cap(tree, id, style) {
-                width = width.min(max);
-            }
-            width
+            box_natural_width(tree, measure, viewport_width, node)
         }
         // #432: a `Text` leaf's own `px-*`/`p-*` padding (see `leaf_padding_px`)
         // widens its box the same way a container's does — this is a basis
@@ -1747,6 +1794,55 @@ fn natural_width(
         NodeKind::Image(img) => image_width(measure, img, &node.resolved, None),
         NodeKind::Icon(icon) => measure.measure_icon(icon.size, icon.fallback).width,
     }
+}
+
+/// [`natural_width`] of a box from its content alone, its own `w-*` aside.
+fn box_natural_width(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    node: &Node,
+) -> f32 {
+    let id = node.id;
+    let custom_insets = custom_container_insets(node, measure);
+    let resolved = node.resolved.at_viewport(viewport_width);
+    let style = resolved.as_ref();
+    // #513 review round 11: a `ScrollArea`'s own border inset must
+    // widen its auto-width basis the same way `layout_container`
+    // already widens its final box — otherwise an auto-width
+    // ScrollArea's intrinsic contribution to a Row parent stays at
+    // its children's un-inset width, and the border clips into
+    // content final layout correctly left room for.
+    let geometry = view_geometry::for_node(tree, id);
+    let padding =
+        intrinsic_horizontal_padding_px(tree, node, style, measure, custom_insets, viewport_width);
+    let kids = visible_children(tree, measure, viewport_width, node);
+    // #473: `sm:flex-row` and the like resolve against `viewport_width`.
+    let dir = direction(&node.kind, style);
+    let inner = match dir {
+        Direction::Row => {
+            let gap = geometry
+                .gap
+                .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
+            let sum: f32 = kids
+                .iter()
+                .map(|id| natural_width(tree, measure, viewport_width, *id))
+                .sum();
+            sum + gap * kids.len().saturating_sub(1) as f32
+        }
+        Direction::Column => kids
+            .iter()
+            .map(|id| natural_width(tree, measure, viewport_width, *id))
+            .fold(0.0_f32, f32::max),
+    };
+    let mut width = inner + padding;
+    if matches!(node.class.conversation(), Some(Slot::Attachment(..))) {
+        width = width.max(160.0);
+    }
+    if let Some(max) = container_cap(tree, id, style) {
+        width = width.min(max);
+    }
+    width
 }
 
 /// A Column-direction child's contribution to its *parent's* min-content
@@ -1809,6 +1905,80 @@ fn row_child_min_width_contribution(
     } else {
         min_content_width(tree, measure, viewport_width, id)
     }
+}
+
+/// [`min_content_width`] of a box from its content alone, its own `w-*` and
+/// `max-w-*` aside.
+fn box_min_content_width(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    node: &Node,
+) -> f32 {
+    let id = node.id;
+    let custom_insets = custom_container_insets(node, measure);
+    let resolved = node.resolved.at_viewport(viewport_width);
+    let style = resolved.as_ref();
+    // #513 review round 11: same ScrollArea border-inset widening
+    // as `natural_width`'s matching arm — a ScrollArea's shrink
+    // floor must leave room for its own border too.
+    let padding =
+        intrinsic_horizontal_padding_px(tree, node, style, measure, custom_insets, viewport_width);
+    let kids = visible_children(tree, measure, viewport_width, node);
+    // #473: resolve direction against `viewport_width` — see
+    // `natural_width`'s matching comment.
+    let dir = direction(
+        &node.kind,
+        node.resolved.at_viewport(viewport_width).as_ref(),
+    );
+    let inner = match dir {
+        // `flex-wrap` changes a Row's own min-content contribution:
+        // with it, a line break can always fall between any two
+        // children, so the narrowest this box can get is bounded
+        // only by its single widest child (every other child drops
+        // onto its own line) — same as the Column case below, not
+        // a sum. Without it, nothing may drop to a new line, so
+        // every child's own floor adds up, same as `natural_width`.
+        // Either way each child's contribution goes through
+        // `row_child_min_width_contribution` rather than plain
+        // `min_content_width`, so a `shrink-0` grandchild's
+        // never-shrinks floor and a `ScrollArea`'s zero floor stay
+        // consistent with `layout_row_children`'s own `line_min`
+        // computation at every nesting depth, not just the top one.
+        Direction::Row if style.flex_wrap => kids
+            .iter()
+            .map(|id| row_child_min_width_contribution(tree, measure, viewport_width, *id))
+            .fold(0.0_f32, f32::max),
+        Direction::Row => {
+            let gap = view_geometry::for_node(tree, id)
+                .gap
+                .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
+            let sum: f32 = kids
+                .iter()
+                .map(|id| row_child_min_width_contribution(tree, measure, viewport_width, *id))
+                .sum();
+            sum + gap * kids.len().saturating_sub(1) as f32
+        }
+        // A Column's cross axis never shrinks a child below its own
+        // explicit `w-*` (`layout_container`'s stretch-override
+        // precedence: the non-forced path always lets an explicit
+        // width win over whatever the column offers) — so each
+        // child's *contribution* to the wrapper's own min-content
+        // floor is its real rendered width, not the automatic-
+        // minimum-size formula below (that formula only applies to
+        // a node's own main-axis shrink, which a Column's cross
+        // axis never performs on its children). Using the shrink
+        // floor here instead let a `w-80` grandchild's contribution
+        // collapse to its empty content floor (0) while it still
+        // rendered at 320px, letting the column's own wrapper agree
+        // to shrink narrower than content it couldn't actually
+        // compress — the #380 review's sibling-overlap regression.
+        Direction::Column => kids
+            .iter()
+            .map(|id| column_child_min_width_contribution(tree, measure, viewport_width, *id))
+            .fold(0.0_f32, f32::max),
+    };
+    inner + padding
 }
 
 /// Min-content width of `id`'s subtree: the width at which the widest
@@ -1883,79 +2053,11 @@ fn min_content_width(
         | NodeKind::TableSection(_)
         | NodeKind::TableRow(_)
         | NodeKind::TableCell(_)
+        | NodeKind::TableCaption(_)
         | NodeKind::Custom { .. } => {
             let resolved = node.resolved.at_viewport(viewport_width);
             let style = resolved.as_ref();
-            // #513 review round 11: same ScrollArea border-inset widening
-            // as `natural_width`'s matching arm — a ScrollArea's shrink
-            // floor must leave room for its own border too.
-            let padding = intrinsic_horizontal_padding_px(
-                tree,
-                node,
-                style,
-                measure,
-                custom_insets,
-                viewport_width,
-            );
-            let kids = visible_children(tree, measure, viewport_width, node);
-            // #473: resolve direction against `viewport_width` — see
-            // `natural_width`'s matching comment.
-            let dir = direction(
-                &node.kind,
-                node.resolved.at_viewport(viewport_width).as_ref(),
-            );
-            let inner = match dir {
-                // `flex-wrap` changes a Row's own min-content contribution:
-                // with it, a line break can always fall between any two
-                // children, so the narrowest this box can get is bounded
-                // only by its single widest child (every other child drops
-                // onto its own line) — same as the Column case below, not
-                // a sum. Without it, nothing may drop to a new line, so
-                // every child's own floor adds up, same as `natural_width`.
-                // Either way each child's contribution goes through
-                // `row_child_min_width_contribution` rather than plain
-                // `min_content_width`, so a `shrink-0` grandchild's
-                // never-shrinks floor and a `ScrollArea`'s zero floor stay
-                // consistent with `layout_row_children`'s own `line_min`
-                // computation at every nesting depth, not just the top one.
-                Direction::Row if style.flex_wrap => kids
-                    .iter()
-                    .map(|id| row_child_min_width_contribution(tree, measure, viewport_width, *id))
-                    .fold(0.0_f32, f32::max),
-                Direction::Row => {
-                    let gap = view_geometry::for_node(tree, id)
-                        .gap
-                        .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
-                    let sum: f32 = kids
-                        .iter()
-                        .map(|id| {
-                            row_child_min_width_contribution(tree, measure, viewport_width, *id)
-                        })
-                        .sum();
-                    sum + gap * kids.len().saturating_sub(1) as f32
-                }
-                // A Column's cross axis never shrinks a child below its own
-                // explicit `w-*` (`layout_container`'s stretch-override
-                // precedence: the non-forced path always lets an explicit
-                // width win over whatever the column offers) — so each
-                // child's *contribution* to the wrapper's own min-content
-                // floor is its real rendered width, not the automatic-
-                // minimum-size formula below (that formula only applies to
-                // a node's own main-axis shrink, which a Column's cross
-                // axis never performs on its children). Using the shrink
-                // floor here instead let a `w-80` grandchild's contribution
-                // collapse to its empty content floor (0) while it still
-                // rendered at 320px, letting the column's own wrapper agree
-                // to shrink narrower than content it couldn't actually
-                // compress — the #380 review's sibling-overlap regression.
-                Direction::Column => kids
-                    .iter()
-                    .map(|id| {
-                        column_child_min_width_contribution(tree, measure, viewport_width, *id)
-                    })
-                    .fold(0.0_f32, f32::max),
-            };
-            let mut width = inner + padding;
+            let mut width = box_min_content_width(tree, measure, viewport_width, node);
             // #380: CSS's automatic-minimum-size rule for a flex item with a
             // definite main size — the floor is the *smaller* of its own
             // specified size and its content-based minimum, not the
@@ -1982,15 +2084,21 @@ fn min_content_width(
         // padding on top, same as a container's min-content floor does.
         NodeKind::Text(t) => {
             let pad_x = padding_x_px(&node.resolved);
-            if let Some(text) = tree.rich_text(id) {
-                return measure.min_content_rich_text_width(text, t.variant, &node.resolved)
+            let style = &*table_box::text_style(tree, id, &node.resolved);
+            if table_box::unwrapped(tree, id) {
+                return measure_node_text(tree, id, measure, t, &node.resolved, None)
+                    .size
+                    .width
                     + pad_x * 2.0;
+            }
+            if let Some(text) = tree.rich_text(id) {
+                return measure.min_content_rich_text_width(text, t.variant, style) + pad_x * 2.0;
             }
             t.content
                 .split_whitespace()
                 .map(|word| {
                     measure
-                        .measure_text(word, t.variant, &node.resolved, None)
+                        .measure_text(word, t.variant, style, None)
                         .size
                         .width
                 })
@@ -2235,6 +2343,7 @@ fn layout_subtree_inner(
         | NodeKind::TableSection(_)
         | NodeKind::TableRow(_)
         | NodeKind::TableCell(_)
+        | NodeKind::TableCaption(_)
         | NodeKind::Custom { .. } => layout_container(
             tree,
             measure,
@@ -2292,7 +2401,23 @@ fn layout_subtree_inner(
                 (square_side(tree, node, viewport_width).unwrap_or(avail_width) - pad_x * 2.0
                     + WIDTH_RECOVERY_EPSILON_PX)
                     .max(0.0);
-            let m = measure_node_text(tree, id, measure, t, style, Some(inner_avail_width));
+            let one_line = table_box::unwrapped(tree, id);
+            let wrap_at = (!one_line).then_some(inner_avail_width);
+            let mut m = measure_node_text(tree, id, measure, t, style, wrap_at);
+            // Never narrower than the line, so that the painter does not wrap it.
+            let inner_avail_width = if one_line {
+                let line = m.size.width + WIDTH_RECOVERY_EPSILON_PX;
+                let width = if inner_avail_width.is_finite() {
+                    inner_avail_width.max(line)
+                } else {
+                    line
+                };
+                // A box spans what it is offered, as a wrapped one does.
+                m.size.width = m.size.width.max(width - WIDTH_RECOVERY_EPSILON_PX);
+                width
+            } else {
+                inner_avail_width
+            };
             let height = if matches!(
                 node.class.conversation(),
                 Some(Slot::AttachmentTitle | Slot::AttachmentDescription)
@@ -2316,8 +2441,11 @@ fn layout_subtree_inner(
                 }
             }
             let mut computed = ComputedNode::text_leaf(size, inner_avail_width);
-            computed.text_wrap_width =
-                measure.balanced_wrap_width(tree, id, t, style, inner_avail_width);
+            if !one_line {
+                let style = &table_box::text_style(tree, id, style);
+                computed.text_wrap_width =
+                    measure.balanced_wrap_width(tree, id, t, style, inner_avail_width);
+            }
             computed
         }
         NodeKind::Button(b) => {
@@ -2584,33 +2712,63 @@ fn own_padding(
     limit: f32,
 ) -> OwnPadding {
     let geometry = view_geometry::for_node(tree, node.id);
-    let inline = (geometry
-        .padding_inline
-        .or(geometry.padding)
-        .map_or_else(|| padding_x_px(style), |px| px as f32)
-        + border)
-        .min(limit);
-    let block = |explicit: Option<u32>| {
+    let cell = cell_default(tree, node);
+    let (start, end) = inline_padding(tree, node, style);
+    let (start, end) = if tree
+        .presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id)
+        .is_some()
+    {
+        (start + border, end + border)
+    } else {
+        ((start + border).min(limit), (end + border).min(limit))
+    };
+    let block = |explicit: Option<u32>, default: f32| {
         explicit.map_or_else(
             || {
-                geometry
-                    .padding
-                    .map_or_else(|| padding_y_px(style), |px| px as f32)
+                geometry.padding.map_or_else(
+                    || {
+                        style
+                            .padding_y
+                            .or(style.padding)
+                            .map_or(default, |value| value as f32 * TAILWIND_UNIT_PX)
+                    },
+                    |px| px as f32,
+                )
             },
             |value| value as f32 * TAILWIND_UNIT_PX,
         ) + border
     };
-    let (start, end) = tree
-        .presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id)
-        .map_or((inline, inline), |edges| {
-            (edges.start as f32 + border, edges.end as f32 + border)
-        });
     OwnPadding {
         start,
         end,
-        top: block(style.padding_top),
-        bottom: block(style.padding_bottom),
+        top: block(style.padding_top, cell.top),
+        bottom: block(style.padding_bottom, cell.bottom),
     }
+}
+
+/// A Table cell's default padding; nothing for any other node.
+fn cell_default(tree: &AppTree, node: &Node) -> CellPadding {
+    if !matches!(node.kind, NodeKind::TableCell(_)) {
+        return CellPadding::default();
+    }
+    table_box::default_padding(tree, node.id).unwrap_or_default()
+}
+
+/// A node's own inline-start and inline-end padding.
+fn inline_padding(tree: &AppTree, node: &Node, style: &ResolvedStyle) -> (f32, f32) {
+    if let Some(edges) = tree.presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id) {
+        return (edges.start as f32, edges.end as f32);
+    }
+    let geometry = view_geometry::for_node(tree, node.id);
+    if let Some(px) = geometry.padding_inline.or(geometry.padding) {
+        return (px as f32, px as f32);
+    }
+    if let Some(value) = style.padding_x.or(style.padding) {
+        let px = value as f32 * TAILWIND_UNIT_PX;
+        return (px, px);
+    }
+    let cell = cell_default(tree, node);
+    (cell.start, cell.end)
 }
 
 /// The inline-end and bottom padding of a node, without its border. A scroll
@@ -3169,7 +3327,32 @@ fn place_along(
 /// width each cell is forced to is table-specific.
 struct TableRowInfo {
     id: NodeId,
-    cells: Vec<NodeId>,
+    /// Each visible cell with its first column and its number of columns.
+    cells: Vec<(NodeId, usize, usize)>,
+}
+
+impl TableRowInfo {
+    /// The cell that takes column `j` and no other.
+    fn single(&self, j: usize) -> Option<NodeId> {
+        let found = self
+            .cells
+            .iter()
+            .find(|&&(_, first, span)| first == j && span == 1);
+        found.map(|&(cell, ..)| cell)
+    }
+}
+
+/// The cells over several columns, those over the fewest first, which is the
+/// order a browser gives them their width in.
+fn spanning_cells(section_rows: &[(NodeId, Vec<TableRowInfo>)]) -> Vec<(NodeId, usize, usize)> {
+    let rows = section_rows.iter().flat_map(|(_, rows)| rows);
+    let mut cells: Vec<_> = rows
+        .flat_map(|row| &row.cells)
+        .filter(|&&(.., span)| span > 1)
+        .copied()
+        .collect();
+    cells.sort_by_key(|&(.., span)| span);
+    cells
 }
 
 /// Every row's cells, plus each column's negotiated *inputs* — basis
@@ -3199,6 +3382,8 @@ struct TableRowInfo {
 /// overflowing the table's own box.
 struct TableColumnPlan {
     section_rows: Vec<(NodeId, Vec<TableRowInfo>)>,
+    /// Shown under the sections, and part of no column.
+    caption: Option<NodeId>,
     max_cols: usize,
     col_gap: f32,
     sec_pad_x: f32,
@@ -3206,6 +3391,21 @@ struct TableColumnPlan {
     basis: Vec<f32>,
     grow: Vec<bool>,
     ceiling: Vec<f32>,
+    /// `Some` when the columns follow a browser's automatic table layout:
+    /// no cell is `flex-1` or `max-w-*`. `basis` is then each column's
+    /// written width, or its content on one line.
+    automatic: Option<Vec<AutomaticColumn>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct AutomaticColumn {
+    /// The widest `w-*` among the column's cells.
+    written: Option<f32>,
+    /// The widest of its `shrink-0` cells, which neither wrap nor give up a
+    /// written width.
+    unshrunk: f32,
+    /// Its narrowest, where the plan already had to find it.
+    narrowest: Option<f32>,
 }
 
 fn table_column_plan(
@@ -3214,7 +3414,11 @@ fn table_column_plan(
     viewport_width: f32,
     node: &Node,
 ) -> TableColumnPlan {
-    let sections = visible_children(tree, measure, viewport_width, node);
+    let mut sections = visible_children(tree, measure, viewport_width, node);
+    let caption = sections.iter().copied().find(|&id| is_caption(tree, id));
+    sections.retain(|&id| !is_caption(tree, id));
+    // A character grid has no room for it.
+    let caption = caption.filter(|_| !measure.is_character_grid());
     let section_rows: Vec<(NodeId, Vec<TableRowInfo>)> = sections
         .iter()
         .map(|&sec_id| {
@@ -3224,6 +3428,7 @@ fn table_column_plan(
                 .map(|row_id| {
                     let row_node = tree.get(row_id).expect("visible row must exist");
                     let cells = visible_children(tree, measure, viewport_width, row_node);
+                    let cells = mikui_runtime::table_row_columns(tree, &cells).collect();
                     TableRowInfo { id: row_id, cells }
                 })
                 .collect();
@@ -3236,7 +3441,12 @@ fn table_column_plan(
         .flat_map(|(_, rows)| rows.iter())
         .collect();
 
-    let max_cols = all_rows.iter().map(|r| r.cells.len()).max().unwrap_or(0);
+    let max_cols = all_rows
+        .iter()
+        .filter_map(|r| r.cells.last())
+        .map(|&(_, first, span)| first + span)
+        .max()
+        .unwrap_or(0);
 
     // Every row shares one column-width table, so it only makes sense to
     // negotiate one shared gap too — the max across rows errs toward more
@@ -3258,11 +3468,54 @@ fn table_column_plan(
         .map(|r| padding_x_px(&tree.get(r.id).expect("row must exist").resolved))
         .fold(0.0_f32, f32::max);
 
+    let follows_browser = !measure.is_character_grid()
+        && all_rows
+            .iter()
+            .flat_map(|r| &r.cells)
+            .all(|&(cell, ..)| leaves_width_to_the_table(tree, cell));
+    for &(section, ref rows) in &section_rows {
+        for row in rows {
+            // A cell's own default beats a `whitespace-normal` above it.
+            let nowrap = follows_browser
+                || inherited_nowrap(tree, viewport_width, [row.id, section, node.id]) == Some(true);
+            for &(cell, ..) in &row.cells {
+                let above = Some([row.id, section, node.id]);
+                table_box::note_cell(tree, measure, viewport_width, cell, nowrap, above);
+            }
+        }
+    }
+    if follows_browser {
+        let (basis, columns) = automatic_columns(
+            tree,
+            measure,
+            viewport_width,
+            &section_rows,
+            max_cols,
+            col_gap,
+        );
+        return TableColumnPlan {
+            section_rows,
+            caption,
+            max_cols,
+            col_gap,
+            sec_pad_x,
+            row_pad_x,
+            basis,
+            grow: vec![false; max_cols],
+            ceiling: vec![f32::INFINITY; max_cols],
+            automatic: Some(columns),
+        };
+    }
+
     let mut basis = vec![0.0_f32; max_cols];
     let mut grow = vec![false; max_cols];
     let mut ceiling = vec![f32::INFINITY; max_cols];
+    // A cell over several columns asks for nothing here.
     for row in &all_rows {
-        for (j, &cell_id) in row.cells.iter().enumerate() {
+        for &(cell_id, j, span) in &row.cells {
+            if span > 1 {
+                continue;
+            }
             let w = natural_width(tree, measure, viewport_width, cell_id);
             basis[j] = basis[j].max(w);
             let cell_style = &tree.get(cell_id).expect("cell must exist").resolved;
@@ -3315,6 +3568,7 @@ fn table_column_plan(
 
     TableColumnPlan {
         section_rows,
+        caption,
         max_cols,
         col_gap,
         sec_pad_x,
@@ -3322,7 +3576,184 @@ fn table_column_plan(
         basis,
         grow,
         ceiling,
+        automatic: None,
     }
+}
+
+fn is_caption(tree: &AppTree, id: NodeId) -> bool {
+    tree.get(id)
+        .is_some_and(|node| matches!(node.kind, NodeKind::TableCaption(_)))
+}
+
+fn leaves_width_to_the_table(tree: &AppTree, cell: NodeId) -> bool {
+    let style = &tree.get(cell).expect("cell must exist").resolved;
+    !style.flex_grow && max_width_px(style).is_none()
+}
+
+/// The nearest `whitespace-*` among `above`, from the row up.
+fn inherited_nowrap(tree: &AppTree, viewport_width: f32, above: [NodeId; 3]) -> Option<bool> {
+    above.into_iter().find_map(|id| {
+        tree.get(id)?
+            .resolved
+            .at_viewport(viewport_width)
+            .whitespace_nowrap
+    })
+}
+
+/// Every column's preferred width, and what [`automatic_widths`] needs.
+fn automatic_columns(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    section_rows: &[(NodeId, Vec<TableRowInfo>)],
+    max_cols: usize,
+    col_gap: f32,
+) -> (Vec<f32>, Vec<AutomaticColumn>) {
+    let mut content = vec![0.0_f32; max_cols];
+    let mut columns = vec![AutomaticColumn::default(); max_cols];
+    for row in section_rows.iter().flat_map(|(_, rows)| rows) {
+        for &(cell_id, j, span) in &row.cells {
+            if span > 1 {
+                continue;
+            }
+            let node = tree.get(cell_id).expect("cell must exist");
+            let style = node.resolved.at_viewport(viewport_width);
+            let width = box_natural_width(tree, measure, viewport_width, node);
+            content[j] = content[j].max(width);
+            let written = explicit_width_px(&style);
+            if style.shrink_0 {
+                columns[j].unshrunk = columns[j].unshrunk.max(width).max(written.unwrap_or(0.0));
+            }
+            if let Some(w) = written {
+                columns[j].written = Some(columns[j].written.map_or(w, |old| old.max(w)));
+            }
+        }
+    }
+    let mut basis: Vec<f32> = (0..max_cols)
+        .map(|j| match columns[j].written {
+            None => content[j],
+            Some(w) if w >= content[j] => w,
+            // A written width is never below the column's narrowest.
+            Some(w) => {
+                let narrowest =
+                    automatic_narrowest(tree, measure, viewport_width, section_rows, j, columns[j]);
+                columns[j].narrowest = Some(narrowest);
+                w.max(narrowest)
+            }
+        })
+        .collect();
+    for (cell_id, first, span) in spanning_cells(section_rows) {
+        let node = tree.get(cell_id).expect("cell must exist");
+        let written = explicit_width_px(&node.resolved.at_viewport(viewport_width));
+        let width = box_natural_width(tree, measure, viewport_width, node);
+        let asked = width.max(written.unwrap_or(0.0)) - col_gap * (span - 1) as f32;
+        let range = first..first + span;
+        if asked > basis[range.clone()].iter().sum() {
+            let shares = shared_widths(&basis[range.clone()], &columns[range.clone()], asked);
+            for (width, share) in basis[range].iter_mut().zip(shares) {
+                *width = width.max(share);
+            }
+        }
+    }
+    (basis, columns)
+}
+
+/// The narrowest a column gets: its longest unbreakable content and padding,
+/// whatever width its cells write, and no less than its `shrink-0` cells.
+fn automatic_narrowest(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    section_rows: &[(NodeId, Vec<TableRowInfo>)],
+    j: usize,
+    column: AutomaticColumn,
+) -> f32 {
+    column.narrowest.unwrap_or_else(|| {
+        section_rows
+            .iter()
+            .flat_map(|(_, rows)| rows)
+            .filter_map(|row| row.single(j))
+            .map(|cell_id| tree.get(cell_id).expect("cell must exist"))
+            .filter(|node| !node.resolved.at_viewport(viewport_width).shrink_0)
+            .map(|node| box_min_content_width(tree, measure, viewport_width, node))
+            .fold(column.unshrunk, f32::max)
+    })
+}
+
+/// A browser's column widths for `available` pixels of cells.
+fn automatic_widths(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    plan: &TableColumnPlan,
+    columns: &[AutomaticColumn],
+    available: f32,
+) -> Vec<f32> {
+    let preferred = &plan.basis;
+    if available >= preferred.iter().sum() {
+        return shared_widths(preferred, columns, available);
+    }
+    let narrowest = table_column_floor(tree, measure, viewport_width, plan);
+    between_widths(&narrowest, preferred, columns, available)
+}
+
+/// The widths where `available` is no less than the preferred ones: written
+/// columns keep theirs and the others share the rest, unless every column is
+/// written.
+fn shared_widths(preferred: &[f32], columns: &[AutomaticColumn], available: f32) -> Vec<f32> {
+    let total: f32 = preferred.iter().sum();
+    let all_written = columns.iter().all(|c| c.written.is_some());
+    let shares = |c: &AutomaticColumn| all_written || c.written.is_none();
+    let sharing: Vec<usize> = (0..columns.len())
+        .filter(|&j| shares(&columns[j]))
+        .collect();
+    let weight: f32 = sharing.iter().map(|&j| preferred[j]).sum();
+    let rest = available - (total - weight);
+    let mut widths = preferred.to_vec();
+    for &j in &sharing {
+        widths[j] = if weight > 0.0 {
+            rest * preferred[j] / weight
+        } else {
+            rest / sharing.len() as f32
+        };
+    }
+    widths
+}
+
+/// The widths where `available` is less than the preferred ones.
+fn between_widths(
+    narrowest: &[f32],
+    preferred: &[f32],
+    columns: &[AutomaticColumn],
+    available: f32,
+) -> Vec<f32> {
+    let total: f32 = preferred.iter().sum();
+    let least: f32 = narrowest.iter().sum();
+    if available <= least {
+        return narrowest.to_vec();
+    }
+    // The written columns reach their width first, then the others grow.
+    let first: Vec<f32> = (0..columns.len())
+        .map(|j| {
+            if columns[j].written.is_some() {
+                preferred[j]
+            } else {
+                narrowest[j]
+            }
+        })
+        .collect();
+    let middle: f32 = first.iter().sum();
+    let (from, to, from_total, to_total) = if available >= middle {
+        (&first[..], preferred, middle, total)
+    } else {
+        (narrowest, &first[..], least, middle)
+    };
+    // `from_total <= available < to_total`, so the divisor is positive.
+    let share = (available - from_total) / (to_total - from_total);
+    from.iter()
+        .zip(to)
+        .map(|(&from, &to)| from + (to - from) * share)
+        .collect()
 }
 
 /// One column's shrink floor (#274 review round 4's P2): a cell's own
@@ -3348,7 +3779,7 @@ fn column_content_floor(
     section_rows
         .iter()
         .flat_map(|(_, rows)| rows.iter())
-        .filter_map(|row| row.cells.get(j).copied())
+        .filter_map(|row| row.single(j))
         .map(|cell_id| {
             let cell_style = &tree.get(cell_id).expect("cell must exist").resolved;
             if cell_style.shrink_0 {
@@ -3370,9 +3801,47 @@ fn table_column_floor(
     viewport_width: f32,
     plan: &TableColumnPlan,
 ) -> Vec<f32> {
-    (0..plan.max_cols)
-        .map(|j| column_content_floor(tree, measure, viewport_width, &plan.section_rows, j))
-        .collect()
+    let rows = &plan.section_rows;
+    let mut floor: Vec<f32> = (0..plan.max_cols)
+        .map(|j| match &plan.automatic {
+            Some(columns) => {
+                automatic_narrowest(tree, measure, viewport_width, rows, j, columns[j])
+            }
+            None => column_content_floor(tree, measure, viewport_width, rows, j),
+        })
+        .collect();
+    let Some(columns) = &plan.automatic else {
+        return floor;
+    };
+    for (cell_id, first, span) in spanning_cells(rows) {
+        let node = tree.get(cell_id).expect("cell must exist");
+        let style = node.resolved.at_viewport(viewport_width);
+        let narrowest = if style.shrink_0 {
+            let width = box_natural_width(tree, measure, viewport_width, node);
+            width.max(explicit_width_px(&style).unwrap_or(0.0))
+        } else {
+            box_min_content_width(tree, measure, viewport_width, node)
+        };
+        let asked = narrowest - plan.col_gap * (span - 1) as f32;
+        let range = first..first + span;
+        if asked > floor[range.clone()].iter().sum() {
+            let preferred = &plan.basis[range.clone()];
+            let shares = if asked >= preferred.iter().sum() {
+                shared_widths(preferred, &columns[range.clone()], asked)
+            } else {
+                between_widths(
+                    &floor[range.clone()],
+                    preferred,
+                    &columns[range.clone()],
+                    asked,
+                )
+            };
+            for (width, share) in floor[range].iter_mut().zip(shares) {
+                *width = width.max(share);
+            }
+        }
+    }
+    floor
 }
 
 /// Resolves a `Table`'s own outer box width down to the per-column
@@ -3463,6 +3932,7 @@ pub fn table_column_widths(
     table_id: NodeId,
     available_width: f32,
 ) -> Vec<f32> {
+    let _pass = PassGuard::new();
     let Some(node) = tree.get(table_id) else {
         return Vec::new();
     };
@@ -3484,11 +3954,13 @@ pub fn table_cell_layout(
     cell_id: NodeId,
     column_width: f32,
 ) -> LayoutResult {
+    let _pass = PassGuard::new();
     let mut result = LayoutResult::default();
     if matches!(
         tree.get(cell_id).map(|n| &n.kind),
         Some(NodeKind::TableCell(_))
     ) {
+        note_lone_cell(tree, measure, viewport_width, cell_id);
         let cell =
             layout_subtree_forced_width(tree, measure, viewport_width, cell_id, column_width, None);
         flatten(
@@ -3501,6 +3973,30 @@ pub fn table_cell_layout(
         );
     }
     result
+}
+
+/// [`table_box::note_cell`] for a cell laid out without its table's plan.
+fn note_lone_cell(tree: &AppTree, measure: &dyn LeafMeasure, viewport_width: f32, cell: NodeId) {
+    if measure.is_character_grid() {
+        return;
+    }
+    let parent = |id: NodeId| tree.get(id).and_then(|node| node.parent);
+    let above = parent(cell).and_then(|row| {
+        let section = parent(row)?;
+        Some([row, section, parent(section)?])
+    });
+    let follows_browser = above.is_none_or(|[_, _, table]| {
+        let children = |id: NodeId| tree.get(id).map_or(&[][..], |node| &node.children[..]);
+        children(table)
+            .iter()
+            .filter(|&&section| !is_caption(tree, section))
+            .flat_map(|&section| children(section))
+            .flat_map(|&row| children(row))
+            .all(|&cell| leaves_width_to_the_table(tree, cell))
+    });
+    let nowrap = follows_browser
+        || above.and_then(|above| inherited_nowrap(tree, viewport_width, above)) == Some(true);
+    table_box::note_cell(tree, measure, viewport_width, cell, nowrap, above);
 }
 
 /// Resolves the `Table` at `table_id`'s own outer box width — the step
@@ -3533,6 +4029,7 @@ pub fn table_outer_width(
     table_id: NodeId,
     offered: Option<f32>,
 ) -> f32 {
+    let _pass = PassGuard::new();
     let Some(node) = tree.get(table_id) else {
         return 0.0;
     };
@@ -3573,6 +4070,10 @@ fn resolve_table_column_widths(
     }
 
     let gaps_total = plan.col_gap * plan.max_cols.saturating_sub(1) as f32;
+    if let Some(columns) = &plan.automatic {
+        let available = (budget - gaps_total).max(0.0);
+        return automatic_widths(tree, measure, viewport_width, plan, columns, available);
+    }
     let free = budget - plan.basis.iter().sum::<f32>() - gaps_total;
 
     let floor = if free < 0.0 {
@@ -3595,10 +4096,12 @@ fn resolve_table_column_widths(
     // shrink *floor* each column gets is `floor` above, not this flag.
     let col_plans: Vec<ChildPlan> = (0..plan.max_cols)
         .map(|j| {
+            // A column may have no cell of its own, only part of a wider one.
             let placeholder = all_rows
                 .iter()
-                .find_map(|r| r.cells.get(j).copied())
-                .expect("every column index below max_cols has at least one cell");
+                .find_map(|r| r.cells.first())
+                .map(|&(cell, ..)| cell)
+                .expect("a table with columns has a cell");
             ChildPlan {
                 id: placeholder,
                 is_view: true,
@@ -3692,8 +4195,6 @@ fn layout_table(
         avail_width,
         force_width,
     );
-    let inner_width = (box_width - pad_x * 2.0).max(0.0);
-
     let explicit = explicit_height_px(style);
     let definite_target = if force_height {
         avail_height
@@ -3707,11 +4208,50 @@ fn layout_table(
 
     let col_widths = resolve_table_column_widths(tree, measure, viewport_width, &plan, budget);
     let col_gap = plan.col_gap;
+    if plan.automatic.is_none() && !measure.is_character_grid() {
+        let rows = plan.section_rows.iter().flat_map(|(_, rows)| rows);
+        for &(cell, ..) in rows.flat_map(|row| &row.cells) {
+            table_box::note_held_width(tree, cell);
+        }
+    }
+
+    // A browser's table is wider than its box rather than narrower than its
+    // columns.
+    let mut box_width = box_width;
+    if plan.automatic.is_some() {
+        let needed = col_widths.iter().sum::<f32>()
+            + col_gap * col_widths.len().saturating_sub(1) as f32
+            + (pad_x + plan.sec_pad_x + plan.row_pad_x) * 2.0;
+        if needed > box_width + WIDTH_RECOVERY_EPSILON_PX {
+            box_width = needed;
+        }
+    }
+    let inner_width = (box_width - pad_x * 2.0).max(0.0);
 
     let mut children: Vec<(NodeId, Point, ComputedNode)> =
         Vec::with_capacity(plan.section_rows.len());
     let mut cursor_y = pad_y;
     let section_gap = gap_px(&style.at_viewport(viewport_width), Direction::Column);
+    // A character grid has no lines, no least height and no middle.
+    let grid = measure.is_character_grid();
+    let row_counts: Vec<(NodeId, usize)> = plan
+        .section_rows
+        .iter()
+        .map(|(id, rows)| (*id, rows.len()))
+        .collect();
+    let lines = if grid {
+        Vec::new()
+    } else {
+        table_box::lines(tree, &row_counts)
+    };
+    if !grid {
+        let rows = plan.section_rows.iter().flat_map(|(_, rows)| rows);
+        table_box::note_lines(tree, node.id, rows.map(|row| row.id), &lines);
+    }
+    // As in a browser, the table also holds the outer half of its outer lines.
+    let outer = |line: Option<&table_box::Line>| line.map_or(0.0, |line| line.width / 2.0);
+    cursor_y += outer(lines.first());
+    let mut edges = lines.windows(2);
     for (idx, (sec_id, rows)) in plan.section_rows.into_iter().enumerate() {
         if idx > 0 && section_gap > 0.0 {
             cursor_y += section_gap;
@@ -3736,7 +4276,10 @@ fn layout_table(
             // see the `budget` comment above for why the two must agree.
             let mut cursor_x = plan.row_pad_x;
             let mut row_content_height = 0.0_f32;
-            for (j, &cell_id) in row.cells.iter().enumerate() {
+            let (line_above, line_below) = edges.next().map_or((0.0, 0.0), |edge| {
+                (edge[0].width / 2.0, edge[1].width / 2.0)
+            });
+            for (j, &(cell_id, first, span)) in row.cells.iter().enumerate() {
                 // #274 review round 4's P2: the gap used *here* must be
                 // the same shared `col_gap` the budget above negotiated
                 // columns against — a row with its own, different `gap-*`
@@ -3746,10 +4289,16 @@ fn layout_table(
                 if j > 0 && col_gap > 0.0 {
                     cursor_x += col_gap;
                 }
-                let w = col_widths.get(j).copied().unwrap_or(0.0);
+                let columns = col_widths.get(first..first + span);
+                let w = columns.map_or(0.0, |widths| widths.iter().sum::<f32>())
+                    + col_gap * (span - 1) as f32;
                 let computed =
                     layout_subtree_forced_width(tree, measure, viewport_width, cell_id, w, None);
-                row_content_height = row_content_height.max(computed.size.height);
+                let mut height = computed.size.height + line_above + line_below;
+                if !grid {
+                    height = height.max(table_box::least_height(tree, cell_id));
+                }
+                row_content_height = row_content_height.max(height);
                 cell_children.push((cell_id, Point::new(cursor_x, row_pad_y), computed));
                 cursor_x += w;
             }
@@ -3766,6 +4315,23 @@ fn layout_table(
             // height instead of the full 64px the class asked for.
             let row_height =
                 explicit_height_px(row_style).unwrap_or(row_content_height + row_pad_y * 2.0);
+            if !grid {
+                let height = (row_height - row_pad_y * 2.0).max(0.0);
+                for (cell_id, _, computed) in &mut cell_children {
+                    stretch_cell(
+                        tree,
+                        measure,
+                        viewport_width,
+                        *cell_id,
+                        computed,
+                        height,
+                        (line_above, line_below),
+                    );
+                    let rtl = tree.direction(*cell_id) == mikui_runtime::Direction::Rtl;
+                    let align = table_box::cell_align(tree, *cell_id);
+                    align_controls(tree, viewport_width, *cell_id, computed, align, rtl);
+                }
+            }
             row_children.push((
                 row.id,
                 Point::new(0.0, row_cursor_y),
@@ -3804,8 +4370,29 @@ fn layout_table(
         cursor_y += section_height;
     }
 
+    cursor_y += outer(lines.last());
+
     for (_, origin, _) in children.iter_mut() {
         origin.x += pad_x;
+    }
+
+    if let Some(id) = plan.caption {
+        table_box::note_caption(tree, viewport_width, id, style);
+        let mut computed =
+            layout_subtree_forced_width(tree, measure, viewport_width, id, box_width, None);
+        let rtl = tree.direction(id) == mikui_runtime::Direction::Rtl;
+        let align = table_box::cell_align(tree, id);
+        align_controls(tree, viewport_width, id, &mut computed, align, rtl);
+        let own = &tree.get(id).expect("caption must exist").resolved;
+        let own = own.at_viewport(viewport_width);
+        let above = own
+            .margin_top
+            .map_or(CAPTION_MARGIN.top, |_| margin_top_px(&own));
+        cursor_y += pad_y + above;
+        let height = computed.size.height;
+        // First, as in the tree, though it is shown last.
+        children.insert(0, (id, Point::new(0.0, cursor_y), computed));
+        cursor_y += height + margin_bottom_px(&own) - pad_y;
     }
 
     let content_height = cursor_y - pad_y;
@@ -3818,6 +4405,133 @@ fn layout_table(
         text_wrap_width: None,
         custom_content_offset: None,
     }
+}
+
+/// Move a cell's inline controls to the side its text is aligned to, as a
+/// browser places inline content. A flex row keeps its own arrangement.
+fn align_controls(
+    tree: &AppTree,
+    viewport_width: f32,
+    id: NodeId,
+    computed: &mut ComputedNode,
+    align: Option<table_box::Align>,
+    rtl: bool,
+) {
+    let Some(node) = tree.get(id) else {
+        return;
+    };
+    let style = node.resolved.at_viewport(viewport_width);
+    let menu = is_trigger_wrapper(tree, node);
+    if style.flex && !menu && !matches!(node.kind, NodeKind::TableCell(_)) {
+        return;
+    }
+    let arranged = style.flex && !menu;
+    // Offsets are logical here; the sides are physical.
+    let share = match align {
+        Some(table_box::Align::Center) => 0.5,
+        Some(table_box::Align::Right) if !rtl => 1.0,
+        Some(table_box::Align::Left) if rtl => 1.0,
+        _ => 0.0,
+    };
+    let padding = own_padding(tree, node, &style, 0.0, f32::INFINITY);
+    let inner = computed.size.width - padding.start - padding.end;
+    for (child_id, at, child) in &mut computed.children {
+        let Some(child_node) = tree.get(*child_id) else {
+            continue;
+        };
+        let inline = match &child_node.kind {
+            NodeKind::Button(_) => true,
+            NodeKind::Custom { type_name, .. } => matches!(
+                type_name.as_str(),
+                "badge" | "checkbox" | "switch" | "toggle" | "toggle_button" | "kbd" | "kbd_group"
+            ),
+            NodeKind::View(_) => {
+                let align =
+                    table_box::align_of(&child_node.resolved.at_viewport(viewport_width)).or(align);
+                align_controls(tree, viewport_width, *child_id, child, align, rtl);
+                false
+            }
+            _ => false,
+        };
+        // A menu centres its trigger, which a browser places as inline content.
+        if inline && !arranged && (share > 0.0 || menu) && inner > child.size.width {
+            at.x = padding.start + (inner - child.size.width) * share;
+        }
+    }
+}
+
+/// The box a menu or a popover puts around its trigger.
+fn is_trigger_wrapper(tree: &AppTree, node: &Node) -> bool {
+    node.resolved.flex_column
+        && node.resolved.items_center
+        && node.children.first().is_some_and(|&first| {
+            tree.presentation::<ElementAttributes>(first)
+                .is_some_and(|attributes| {
+                    attributes
+                        .0
+                        .iter()
+                        .any(|(name, value)| *name == "data-slot" && value.ends_with("-trigger"))
+                })
+        })
+}
+
+/// Make a cell as high as its row and stand its content in the middle, inside
+/// its padding and its share of the lines.
+fn stretch_cell(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    id: NodeId,
+    cell: &mut ComputedNode,
+    height: f32,
+    (line_above, line_below): (f32, f32),
+) {
+    let Some(node) = tree.get(id) else {
+        return;
+    };
+    let style = node.resolved.at_viewport(viewport_width);
+    let inner = (height - line_above - line_below).max(0.0);
+    let taller = inner > cell.size.height;
+    let fills = table_box::fills_own_height(&style)
+        || node.children.iter().any(|&child| {
+            is_full_height(tree, viewport_width, child)
+                || view_geometry::for_node(tree, child).fill
+                || tree.get(child).is_some_and(|child| {
+                    child.resolved.flex_grow
+                        || child.resolved.mt_auto
+                        || class_has_token(child, "h-full")
+                })
+        });
+    if fills && taller {
+        *cell = layout_subtree_inner(
+            tree,
+            measure,
+            viewport_width,
+            id,
+            cell.size.width,
+            Some(inner),
+            true,
+            true,
+        );
+    }
+    // A `flex-col` cell is a flex box, whose content starts at its top.
+    let centred = !fills && !style.flex_column;
+    let mut shift = line_above;
+    if centred {
+        let bottom = cell
+            .children
+            .iter()
+            .map(|(_, at, child)| at.y + child.size.height)
+            .reduce(f32::max);
+        if let Some(bottom) = bottom {
+            let padding = own_padding(tree, node, &style, 0.0, f32::INFINITY);
+            shift += ((inner - padding.bottom - bottom) / 2.0).max(0.0);
+        }
+    }
+    for (_, at, _) in &mut cell.children {
+        at.y += shift;
+    }
+    cell.size.height = height;
 }
 
 /// One visible child's precomputed box-model inputs, shared by the row and
@@ -4100,7 +4814,8 @@ fn layout_column_children(
             let child = tree.get(p.id).expect("visible child");
             let stretch = matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some())
                 || view_geometry::for_node(tree, p.id).full_width
-                || class_has_token(child, "w-full");
+                || class_has_token(child, "w-full")
+                || fills_as_table(child, viewport_width, measure);
             let resolved = child.resolved.at_viewport(viewport_width);
             // As wide as its content, also past the column's width.
             if class_has_token(child, "w-max") {
@@ -4449,10 +5164,15 @@ fn layout_row_children(
             let resolved = child.resolved.at_viewport(viewport_width);
             // Only a container or a leaf that takes its slot starts from a
             // share of the row; `w-full` on any other leaf keeps its content.
-            let shared =
-                p.grow == 0 && (p.allotted || (p.is_view && resolved.width_fraction.is_some()));
+            // A `shrink-0` table keeps its content rather than push the others out.
+            let table = !p.shrink_0 && fills_as_table(child, viewport_width, measure);
+            let shared = p.grow == 0
+                && (p.allotted || table || (p.is_view && resolved.width_fraction.is_some()));
             if let Some(share) = shared
-                .then(|| asked_width(child, &resolved, inner_width, measure))
+                .then(|| {
+                    asked_width(child, &resolved, inner_width, measure)
+                        .or(table.then_some(inner_width))
+                })
                 .flatten()
             {
                 let cap = container_cap(tree, p.id, &resolved);

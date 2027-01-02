@@ -7,7 +7,7 @@ use mikui_core::headless::TextVariant;
 pub enum Block {
     Text(Text),
     Quote(Text),
-    Table(Table),
+    Table(Box<Table>),
     List([&'static str; 3]),
 }
 
@@ -69,7 +69,7 @@ pub fn examples() -> [Block; 13] {
         ),
         Block::Text(paragraph),
         Block::Quote(quote),
-        Block::Table(table),
+        Block::Table(Box::new(table)),
         Block::List([
             "1st level of puns: 5 gold coins",
             "2nd level of jokes: 10 gold coins",
@@ -106,7 +106,7 @@ pub fn preview() -> View {
             ),
             Block::Text(text) => view.child(text),
             Block::Quote(text) => view.child(text.class("px-6")),
-            Block::Table(table) => view.child(table),
+            Block::Table(table) => view.child(*table),
             Block::List(items) => {
                 let mut list = View::new().class("flex flex-col gap-2");
                 for item in items {

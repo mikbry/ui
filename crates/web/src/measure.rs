@@ -296,33 +296,10 @@ impl LeafMeasure for WebMeasure {
 /// resulting width back out.
 const UNCONSTRAINED_HEIGHT_PX: f32 = 10_000.0;
 
-/// The pure half of #274 review round 8's Web column-sizing fix — no
-/// `web_sys`, so it compiles and is testable on a plain native target,
-/// not just `wasm32`. `render.rs`'s `apply_table_plan` is the only
-/// caller (from both a `Table`'s initial mount and its own
-/// `ResizeObserver`), via [`table_column_pixel_widths_with_root_width`]
-/// below — this function is the pre-attachment special case of that one,
-/// where the whole tree's own root has no real, better-than-`viewport_
-/// width` measurement available yet (see that function's own doc for why
-/// a real post-attachment measurement, once one exists, must be kept
-/// separate from `viewport_width` rather than substituted for it —
-/// review round 10).
-///
-/// Mirrors `mikui-graphics`'s own entry point exactly: runs the *whole* tree
-/// through `compute_layout` (picking up every ancestor's padding and
-/// `w-*`/`max-w-*` class the same way `mikui-graphics`'s real layout pass
-/// does, rather than assuming the table owns the full viewport width
-/// itself) with `WebMeasure` standing in for a real glyph-shaping
-/// measurer, reads the `Table` node's own settled rect width back out,
-/// then calls [`table_column_widths`] against that — the same shared F1
-/// entry point `mikui-console`'s `push_table_lines` calls. Returns an
-/// empty `Vec` if `table_id` doesn't resolve to a live `Table` node
-/// (mirrors `table_column_widths`'s own empty-`Vec` contract).
-///
-/// `pub` (not `pub(crate)`) so `crates/web/tests/table_cells.rs`'s own
-/// wasm browser test can assert the `<colgroup>` `render.rs` actually
-/// emits matches this function's output exactly, not just that some
-/// `<col>` width is present.
+/// The column widths of a Table that has a column plan (`render.rs`): the
+/// whole tree goes through `compute_layout` with `WebMeasure`, then the
+/// Table's width through [`table_column_widths`]. Empty where `table_id` is no
+/// Table. It needs no browser, so it also runs natively.
 pub fn table_column_pixel_widths(
     tree: &AppTree,
     viewport_width: f32,
@@ -502,8 +479,17 @@ mod tests {
             View::new().class("max-w-40").child(
                 Table::new().row(
                     CoreTableRow::new()
-                        .cell(TableCell::new().child(Text::new("a long first column of text")))
-                        .cell(TableCell::new().child(Text::new("a long second column of text"))),
+                        // Text on one line would keep the columns at its width.
+                        .cell(
+                            TableCell::new()
+                                .class("whitespace-normal")
+                                .child(Text::new("a long first column of text")),
+                        )
+                        .cell(
+                            TableCell::new()
+                                .class("whitespace-normal")
+                                .child(Text::new("a long second column of text")),
+                        ),
                 ),
             ),
         );

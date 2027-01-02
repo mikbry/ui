@@ -85,7 +85,7 @@ fn paint(
             NodeKind::Icon(icon) => {
                 let inherited = ctx.current_foreground;
                 ctx.current_foreground = theme.tokens.muted_foreground;
-                super::icon::render_icon(child, icon, ctx, child_rect, layouts);
+                super::icon::render_icon(child, &child.resolved, icon, ctx, child_rect, layouts);
                 ctx.current_foreground = inherited;
             }
             NodeKind::View(_) if has_class(child, "avatar-badge") => {
@@ -155,7 +155,7 @@ fn paint_badge(
             icon_rect.origin.y += offset_y;
             let inherited = ctx.current_foreground;
             ctx.current_foreground = tone(theme.tokens.button_default_idle_label);
-            super::icon::render_icon(child, icon, ctx, icon_rect, layouts);
+            super::icon::render_icon(child, &child.resolved, icon, ctx, icon_rect, layouts);
             ctx.current_foreground = inherited;
         }
     }

@@ -51,10 +51,8 @@ test('the committed files match the data', () => {
 test('a value changed by hand fails and names the file', () => {
   const [skeleton, control] = ['skeleton', 'switch'].map(name => `${data}/${systems[0]}/${name}.json`);
   const skeletonRust = generated.find(path => path.endsWith('/skeleton.rs'));
-  const region = text => {
-    const at = text.indexOf('/* generated:');
-    return text.slice(0, at) + raise(/(border-radius: [^\n]*?)(\d+)/)(text.slice(at));
-  };
+  // Inside a region: one without a radius is not followed into the text after it.
+  const region = raise(/(\/\* generated: [\w-]+, start \*\/(?:(?!, end \*\/)[^])*?border-radius: [^\n]*?)(\d+)/);
   for (const [path, edit, named] of [
     [skeletonRust, raise(/(radius: )(\d+)/), skeletonRust],
     [rust, raise(/(Size::Default => )(\d+)/), rust],

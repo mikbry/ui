@@ -457,6 +457,14 @@ that is one finding, `reaction`. Where the pixel result has no control, the reas
 is the same here; where it takes a control of another kind elsewhere for the
 reference's, the reason says so.
 
+**Rows of tables** are compared although the canvas names none: a row is found
+by the texts of its cells. At rest, each row's ground and the line at its lower
+edge are read in the pictures of both panes. The states `hover-row-0` and
+`hover-row-1` put the pointer on a text of the first body row and of the footer
+row, and say which rows react, and with what ground; they are structure only,
+with no pixel result. A change of 3 of 255 or less is not seen, and is listed as
+not compared. The measure is [viewer-tables.mjs](viewer-tables.mjs).
+
 `table.md` has the counts per component and the worst findings in words, and
 `result.json` every finding in `structure`. `--reads` writes what was read to
 `<out>/reads/`; the fixtures of

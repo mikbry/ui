@@ -170,6 +170,10 @@ mod viewer_switch;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_switch_specimens;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_table;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_table_specimens;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_tabs;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_tabs_specimens;
@@ -1447,6 +1451,11 @@ mod web {
                     .register::<super::viewer_button_specimens::Marked>()
                     .child(super::viewer::scene(&id));
                 mikui_web::Mikui::from_core(core)?
+            } else if id == "table-specimens" {
+                let core = mikui_core::components::Mikui::new()
+                    .register::<super::viewer_table_specimens::Rows>()
+                    .child(super::viewer::scene(&id));
+                mikui_web::Mikui::from_core(core)?
             } else {
                 app.child(super::viewer::scene(&id))
             };
@@ -1485,6 +1494,10 @@ mod web {
                 super::viewer_card_specimens::mount(false)?;
             } else if id == "card-placed" {
                 super::viewer_card_specimens::mount(true)?;
+            } else if id == "table-specimens" {
+                super::viewer_table_specimens::mount(false)?;
+            } else if id == "table-placed" {
+                super::viewer_table_specimens::mount(true)?;
             } else if id == "slider-specimens" {
                 super::viewer_slider_specimens::mount(false)?;
             } else if id == "slider-placed" {
@@ -2407,6 +2420,17 @@ mod canvas_demo {
         })
     }
 
+    /// Each Table's parts and the shapes painted for it.
+    #[wasm_bindgen]
+    pub fn debug_painted_tables() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref().map_or_else(
+                || "null".into(),
+                |canvas| serde_json::Value::Array(canvas.debug_painted_tables()).to_string(),
+            )
+        })
+    }
+
     /// Each Select list's state, as the canvas holds it.
     #[wasm_bindgen]
     pub fn debug_select_lists() -> String {
@@ -2899,6 +2923,7 @@ mod canvas_demo {
         };
         let mut core = mikui_core::components::Mikui::new()
             .register::<super::viewer_button_specimens::Marked>()
+            .register::<super::viewer_table_specimens::Rows>()
             .child(root);
         if selected.as_deref() == Some("tabs-placed") {
             super::viewer_tabs_specimens::size_boxes(core.tree_mut());
@@ -2995,6 +3020,7 @@ mod canvas_demo {
                     | "scroll-area"
                     | "select"
                     | "separator"
+                    | "table"
                     | "sheet"
                     | "sidebar"
                     | "skeleton"
@@ -4918,14 +4944,9 @@ mod tests {
             // against — walker's own current value only, same convention
             // as `toggle-row`/`slider-row` above.
             ("menu-triggers", RowParity::KnownGap(36.0)),
-            // #274: `render_table_row`'s hairline border + `render_view`'s
-            // plain flex-column stacking of 5 rows (header + 3 body + 1
-            // footer) is the walker's own internally-consistent value, not
-            // verified against `mikui-web`'s real `.table-head`/
-            // `.table-cell` (`h-10 px-2` / `p-2`) CSS recipe — same
-            // "walker-only regression guard" posture as `toggle-row`/
-            // `slider-row` above, not a DOM-parity claim.
-            ("table-row", RowParity::KnownGap(100.0)),
+            // The height of the DOM pane's table: a head row of 40, four rows
+            // of 36, and the lines between them, 3.5 in collapsed borders.
+            ("table-row", RowParity::DomMatch(187.5)),
             // #581 added seven new rows total (checkbox/radio-group/
             // separator/label/textarea/tabs/select). Five of those seven
             // (every one except separator and select, which get their own
@@ -5004,7 +5025,7 @@ mod tests {
         // The sum of the pinned rows and their margins.
         let natural_height = mikui_graphics::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 2847.0).abs() < 0.5,
+            (natural_height - 2934.5).abs() < 0.5,
             "natural content height must reflect every pinned row height \
              above plus its own mt-6 margin, plus the #483 p-6 top/bottom \
              page margin — got {natural_height}"

@@ -60,7 +60,7 @@ pub(super) fn wire(
     let outputs = binding
         .outputs
         .iter()
-        .map(|&target| Output::mount(tree, id, root, target).ok_or_else(missing))
+        .map(|&target| Output::mount(tree, owner, id, root, target).ok_or_else(missing))
         .collect::<Result<Vec<_>, _>>()?;
     let wake = binding.wake.clone();
     let owner = Rc::downgrade(owner);

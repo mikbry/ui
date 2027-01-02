@@ -307,6 +307,10 @@ pub struct WgpuRendererRegistry {
     pub(crate) held_thumb: std::cell::Cell<Option<NodeId>>,
     /// What moves from one scene to the next.
     pub(crate) transitions: std::cell::RefCell<crate::transitions::Transitions>,
+    /// The Table rows under the pointer, for the walks of the host's frame.
+    pub(crate) hovered_rows: std::cell::RefCell<Vec<NodeId>>,
+    /// The trigger of a menu that the host holds open itself.
+    pub(crate) host_expanded: std::cell::Cell<Option<NodeId>>,
     /// A test makes every plain Button ask for a transition value.
     #[cfg(test)]
     pub(crate) motion_probe: std::cell::RefCell<Option<crate::transitions_cache_tests::Probe>>,
@@ -418,6 +422,17 @@ impl WgpuRendererRegistry {
         self.transitions.borrow_mut().commit();
     }
 
+    /// Say which Table rows are under the pointer, as
+    /// [`crate::rows_under`] found them.
+    pub fn set_hovered_rows(&self, rows: Vec<NodeId>) {
+        *self.hovered_rows.borrow_mut() = rows;
+    }
+
+    /// Say what a menu that the host holds is open on.
+    pub fn set_host_expanded(&self, trigger: Option<NodeId>) {
+        self.host_expanded.set(trigger);
+    }
+
     /// Whether the last frame has to be followed by another.
     pub fn motion_running(&self) -> bool {
         self.transitions.borrow().running()
@@ -458,6 +473,8 @@ impl WgpuRendererRegistry {
             device_pixel_ratio: 1.0,
             held_thumb: Default::default(),
             transitions: Default::default(),
+            hovered_rows: Default::default(),
+            host_expanded: Default::default(),
             #[cfg(test)]
             motion_probe: Default::default(),
             #[cfg(native_shell)]

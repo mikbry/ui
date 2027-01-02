@@ -322,6 +322,25 @@ fn cells_of_one_row_are_separated_by_tabs() {
 }
 
 #[test]
+fn a_tables_caption_is_copied_first_as_in_the_tree() {
+    let mut app = Mikui::new().child(
+        View::new().selectable(true).child(
+            Table::new()
+                .row(
+                    TableRow::new()
+                        .cell(TableCell::text("a"))
+                        .cell(TableCell::text("b")),
+                )
+                .caption("Invoices"),
+        ),
+    );
+    let tree = app.tree_mut();
+    let container = first_child(tree);
+    let state = all(tree, container);
+    assert_eq!(state.copied_text(tree).as_deref(), Some("Invoices\na\tb"));
+}
+
+#[test]
 fn hidden_rows_and_cells_are_not_copied() {
     let cell = |content: &str| TableCell::new().child(Text::new(content));
     let mut app = Mikui::new().child(
@@ -1072,4 +1091,28 @@ fn an_anchor_in_a_row_that_is_away_can_still_be_extended() {
     tree.set_text(node, "another");
     let to = text(&tree, "name 3");
     assert!(!state.extend(&mut tree, at(to, 1)));
+}
+
+#[test]
+fn a_cell_over_several_columns_copies_as_one_cell() {
+    use crate::components::{Table, TableCell, TableRow};
+
+    let app = crate::components::Mikui::new().child(
+        Table::new()
+            .row(
+                TableRow::new()
+                    .cell(TableCell::text("a"))
+                    .cell(TableCell::text("b"))
+                    .cell(TableCell::text("c")),
+            )
+            .row(
+                TableRow::new()
+                    .cell(TableCell::text("Total").col_span(2))
+                    .cell(TableCell::text("d")),
+            ),
+    );
+    let mut copied = CopiedText::new(None);
+    copied.push(app.tree(), app.tree().root(), (0, 0)..(END, END));
+    // One tab for each cell boundary, whatever the columns.
+    assert_eq!(copied.finish().as_deref(), Some("a\tb\tc\nTotal\td"));
 }
