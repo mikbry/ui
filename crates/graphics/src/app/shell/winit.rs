@@ -180,7 +180,7 @@ pub(super) fn run_on_winit(
     if let Some(host) = host {
         platform.set_platform_host(host);
     }
-    if let Some(measure) = crate::measure::take() {
+    if let Some(measure) = mikui_native::loop_parts::measure::take() {
         platform.measure(measure);
     }
     match OBSERVER.with(RefCell::take) {

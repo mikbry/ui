@@ -3,7 +3,7 @@
 use mikui_core::error::MikuiError;
 use mikui_core::platform::{PlatformError, PlatformHost};
 
-pub(crate) fn no_clipboard() -> PlatformError {
+pub fn no_clipboard() -> PlatformError {
     PlatformError::Unsupported("clipboard")
 }
 
@@ -12,7 +12,7 @@ fn failed(error: MikuiError) -> PlatformError {
 }
 
 /// Read the clipboard of `host`. Without a host there is none.
-pub(crate) fn read_from(
+pub fn read_from(
     host: Option<&dyn PlatformHost>,
     done: Box<dyn FnOnce(Result<String, PlatformError>)>,
 ) {
@@ -25,7 +25,7 @@ pub(crate) fn read_from(
 }
 
 /// Write `text` to the clipboard of `host`.
-pub(crate) fn write_to(
+pub fn write_to(
     host: Option<&dyn PlatformHost>,
     text: &str,
     done: Box<dyn FnOnce(Result<(), PlatformError>)>,

@@ -30,11 +30,11 @@ use winit::event::{
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{CursorIcon, ImePurpose, Window, WindowId as NativeId, WindowLevel};
 
-use crate::host_clipboard::{read_from, write_to};
+use mikui_native::loop_parts::host_clipboard::{read_from, write_to};
 #[doc(hidden)]
-pub use crate::measure::{DebugInput, Delivered};
-use crate::measure::{Measure, Timed};
-use crate::turns::{Step, Turns};
+pub use mikui_native::loop_parts::measure::{DebugInput, Delivered};
+use mikui_native::loop_parts::measure::{Measure, Timed};
+use mikui_native::loop_parts::turns::{Step, Turns};
 
 /// The title and content size of a window whose options give none.
 const TITLE: &str = "mikui";
@@ -50,32 +50,30 @@ pub(crate) enum Native {
     Typed(String),
 }
 
-impl DebugInput {
-    /// The window event a system reports for it; text has none.
-    fn into_event(self, scale: f64) -> Result<WindowEvent, String> {
-        let device_id = DeviceId::dummy();
-        let button = |state| WindowEvent::MouseInput {
+/// The window event a system reports for a test's input; text has none.
+fn into_event(input: DebugInput, scale: f64) -> Result<WindowEvent, String> {
+    let device_id = DeviceId::dummy();
+    let button = |state| WindowEvent::MouseInput {
+        device_id,
+        state,
+        button: MouseButton::Left,
+    };
+    Ok(match input {
+        DebugInput::Move { x, y } => WindowEvent::CursorMoved {
             device_id,
-            state,
-            button: MouseButton::Left,
-        };
-        Ok(match self {
-            Self::Move { x, y } => WindowEvent::CursorMoved {
-                device_id,
-                position: LogicalPosition::new(x, y).to_physical(scale),
-            },
-            Self::Press => button(ElementState::Pressed),
-            Self::Release => button(ElementState::Released),
-            Self::Wheel { lines } => WindowEvent::MouseWheel {
-                device_id,
-                delta: MouseScrollDelta::LineDelta(0.0, -lines),
-                phase: TouchPhase::Moved,
-            },
-            Self::Type(text) => return Err(text),
-            Self::Redraw => WindowEvent::RedrawRequested,
-            Self::Close => WindowEvent::CloseRequested,
-        })
-    }
+            position: LogicalPosition::new(x, y).to_physical(scale),
+        },
+        DebugInput::Press => button(ElementState::Pressed),
+        DebugInput::Release => button(ElementState::Released),
+        DebugInput::Wheel { lines } => WindowEvent::MouseWheel {
+            device_id,
+            delta: MouseScrollDelta::LineDelta(0.0, -lines),
+            phase: TouchPhase::Moved,
+        },
+        DebugInput::Type(text) => return Err(text),
+        DebugInput::Redraw => WindowEvent::RedrawRequested,
+        DebugInput::Close => WindowEvent::CloseRequested,
+    })
 }
 
 /// What the platform and the Graphics renderer's handler share.
@@ -516,7 +514,7 @@ impl Driver<'_> {
         let Some(((id, scale), input)) = next else {
             return false;
         };
-        match input.into_event(scale) {
+        match into_event(input, scale) {
             Ok(event) => self.window_event(event_loop, id, event),
             Err(text) => {
                 let ids = self.window_ids();
@@ -645,7 +643,7 @@ mod tests {
     use mikui_core::platform::NoopPlatformHost;
 
     use super::*;
-    use crate::host_clipboard::no_clipboard;
+    use mikui_native::loop_parts::host_clipboard::no_clipboard;
 
     type Seen<T> = Rc<RefCell<Option<Result<T, PlatformError>>>>;
     type Done<T> = Box<dyn FnOnce(Result<T, PlatformError>)>;

@@ -782,7 +782,7 @@ mod appkit {
             // Inside a character: no answer rather than a wrong one.
             (6, 0..1),
         ];
-        assert_eq!(publish(&nodes, &ranges), [], "new elements");
+        assert_eq!(publish(&nodes, &ranges), [0u64; 0], "new elements");
         let live = elements(&owned);
         assert_eq!(selected(live[0]), answer("ab", 5, 2));
         assert_eq!(selected(live[1]), answer("Héading", 0, 7));
@@ -818,17 +818,17 @@ mod appkit {
             assert!(!yes(settable));
         }
 
-        assert_eq!(publish(&nodes, &ranges), [], "unchanged");
+        assert_eq!(publish(&nodes, &ranges), [0u64; 0], "unchanged");
         let mut changed = ranges.clone();
         changed[0].1 = after_emoji..text.len();
         changed[2].1 = 0..2;
         assert_eq!(publish(&nodes, &changed), [1, 3]);
         assert_eq!(selected(elements(&owned)[0]), answer("abc", 5, 3));
-        assert_eq!(publish(&nodes, &changed), [], "once");
+        assert_eq!(publish(&nodes, &changed), [0u64; 0], "once");
         let cleared = [(1, 0..0), (2, 0..0), (3, 0..0)];
         assert_eq!(publish(&nodes, &cleared), [1, 2, 3]);
         assert_eq!(selected(elements(&owned)[0]), answer("", 0, 0));
-        assert_eq!(publish(&nodes, &cleared), []);
+        assert_eq!(publish(&nodes, &cleared), [0u64; 0]);
         // An element that loses its answer says so too, one that leaves cannot.
         assert_eq!(publish(&nodes, &ranges), [1, 2]);
         assert_eq!(publish(&nodes[1..], &[]), [2]);

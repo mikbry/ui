@@ -33,9 +33,9 @@ use mikui_native::appkit::{
 use mikui_native::{install_menu_bar, poll_actions, KeyEquivalent, MenuBar, MenuItem, Modifiers};
 
 use crate::appkit_host::{AppKitHostOptions, PasteboardHost};
-use crate::host_clipboard::{read_from, write_to};
-use crate::measure::{DebugInput, Measure, Timed};
-use crate::turns::{Step, Turns};
+use mikui_native::loop_parts::host_clipboard::{read_from, write_to};
+use mikui_native::loop_parts::measure::{DebugInput, Measure, Timed};
+use mikui_native::loop_parts::turns::{Step, Turns};
 
 const QUIT: u64 = 1;
 /// The title and content size of a window whose options give none.

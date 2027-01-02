@@ -171,10 +171,6 @@ pub mod editor_line;
 mod fade;
 #[cfg(test)]
 mod focus_paint_tests;
-#[cfg(native_shell)]
-mod host_clipboard;
-#[cfg(native_shell)]
-mod measure;
 #[cfg(all(test, feature = "slug"))]
 mod modal_panel_tests;
 mod rich_text;
@@ -182,8 +178,6 @@ mod tessellation;
 #[cfg(all(test, feature = "slug"))]
 mod text_line_height_tests;
 mod text_selection;
-#[cfg(native_shell)]
-mod turns;
 
 #[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]
@@ -238,10 +232,10 @@ mod no_window;
 pub use high_level::Mikui;
 #[cfg(native_shell)]
 #[doc(hidden)]
-pub use measure::{__debug_measure_next_run, DebugInput, Delivered};
+pub use mikui_core::platform::frame_probe::FrameOutcome;
 #[cfg(native_shell)]
 #[doc(hidden)]
-pub use mikui_core::platform::frame_probe::FrameOutcome;
+pub use mikui_native::loop_parts::measure::{__debug_measure_next_run, DebugInput, Delivered};
 #[cfg(not(any(native_shell, target_arch = "wasm32")))]
 pub use no_window::{run_application, run_application_with_host};
 pub use pointer::{

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use mikui_core::platform::TimerToken;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Step {
+pub enum Step {
     Wake,
     Timer(TimerToken),
     Waiting,
@@ -33,7 +33,7 @@ enum Phase {
 }
 
 #[derive(Default)]
-pub(super) struct Turns {
+pub struct Turns {
     timers: Vec<Timer>,
     order: u64,
     phase: Phase,
@@ -42,7 +42,7 @@ pub(super) struct Turns {
 impl Turns {
     /// Setting a pending token replaces it. A delay that the clock cannot
     /// hold never ends.
-    pub(super) fn set_timer(&mut self, now: Instant, delay: Duration, token: TimerToken) {
+    pub fn set_timer(&mut self, now: Instant, delay: Duration, token: TimerToken) {
         self.timers.retain(|timer| timer.token != token);
         let Some(due) = now.checked_add(delay) else {
             return;
@@ -58,7 +58,7 @@ impl Turns {
     /// The next step of the turn; `Sleep` ends it. `take_wake` is asked once
     /// a turn, so a wake that asks for another waits for the next one, and so
     /// does a timer set during the turn.
-    pub(super) fn next(&mut self, now: Instant, take_wake: impl FnOnce() -> bool) -> Step {
+    pub fn next(&mut self, now: Instant, take_wake: impl FnOnce() -> bool) -> Step {
         if let Phase::Idle = self.phase {
             self.phase = Phase::Timers {
                 now,

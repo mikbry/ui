@@ -13,6 +13,8 @@ categories = ["gui"]
 include = ["/src/**", "/README.md", "/LICENSE-*"]
 
 [dependencies]
+# The platform contract that the loops implement (#1166).
+mikui-core = { version = "0.10.0", path = "../core" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-core = "=0.62.2"

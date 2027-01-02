@@ -3172,6 +3172,7 @@ dependencies = [
 name = "mikui-native"
 version = "0.10.0"
 dependencies = [
+ "mikui-core",
  "windows",
  "windows-core",
  "windows-numerics",

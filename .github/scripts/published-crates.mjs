@@ -2,7 +2,6 @@
 // comes after those that it needs. `packages.mjs` checks this.
 export const PUBLISHED = [
   'mikui-color',
-  'mikui-native',
   'mikui-text',
   'mikui-style',
   'mikui-vector',
@@ -12,6 +11,7 @@ export const PUBLISHED = [
   'mikui-layout',
   'mikui-wgpu',
   'mikui-a11y',
+  'mikui-native',
   'mikui-console',
   'mikui-graphics',
   'mikui-web',

@@ -77,13 +77,13 @@ mod tests {
             .item(MenuItem::copy("Copy"))
             .item(MenuItem::select_all("Select All"));
         install_menu_bar(&MenuBar::new().menu(edit));
-        assert_eq!(poll_actions(), Vec::new());
+        assert_eq!(poll_actions(), Vec::<MenuItemId>::new());
     }
 
     #[test]
     fn install_status_item_returns_a_handle_and_poll_actions_stays_empty() {
         let _handle = install_status_item(&StatusItem::new().title("42%"));
-        assert_eq!(poll_actions(), Vec::new());
+        assert_eq!(poll_actions(), Vec::<MenuItemId>::new());
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]

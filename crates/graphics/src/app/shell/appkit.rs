@@ -445,7 +445,7 @@ fn run_shell(
         let app = retained.app.take();
         retained.app = app.map(|app| Box::new(app.on_graphics_lost(handler)));
     }
-    if let Some(measure) = crate::measure::take() {
+    if let Some(measure) = mikui_native::loop_parts::measure::take() {
         platform.measure(measure);
     }
     let shared = platform.shared();

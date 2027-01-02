@@ -26,9 +26,9 @@ use mikui_core::platform::{
     ShareRequest, TimerToken, WakeHandle, WakeSource, WindowId, WindowOptions,
 };
 
-use crate::host_clipboard::{read_from, write_to};
 use crate::platform::{DeviceId, PhysicalPosition, Touch, TouchPhase};
-use crate::turns::{Step, Turns};
+use mikui_native::loop_parts::host_clipboard::{read_from, write_to};
+use mikui_native::loop_parts::turns::{Step, Turns};
 
 /// The window of the system. It lives as long as the process.
 pub(crate) trait UiWindow: 'static {

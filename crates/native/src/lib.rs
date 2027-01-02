@@ -75,6 +75,8 @@
 //! their default spot) is a separate, still-unimplemented concern,
 //! explicitly out of #557's own scope too.
 
+#[doc(hidden)]
+pub mod loop_parts;
 mod model;
 pub use model::*;
 

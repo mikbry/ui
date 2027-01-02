@@ -22,7 +22,7 @@ pub struct Delivered {
 }
 
 /// Sees each delivered event; the input it returns is delivered next.
-pub(crate) type Measure = Box<dyn FnMut(&Delivered) -> Option<DebugInput>>;
+pub type Measure = Box<dyn FnMut(&Delivered) -> Option<DebugInput>>;
 
 /// What a user does to the window, for tests: it takes the same way as what
 /// the window system reports.
@@ -55,7 +55,7 @@ thread_local! {
     static MEASURE: RefCell<Option<Measure>> = const { RefCell::new(None) };
 }
 
-/// Time each event of the next [`run_application`](crate::run_application) on
+/// Time each event of the next run of an application on
 /// this thread that opens a window. The window is shown as usual, and stays on
 /// top. The input `measure` returns is delivered next; see [`DebugInput`] for
 /// what the AppKit window takes.
@@ -65,7 +65,7 @@ pub fn __debug_measure_next_run(measure: impl FnMut(&Delivered) -> Option<DebugI
 }
 
 /// The hook of the run that is about to open a window.
-pub(crate) fn take() -> Option<Measure> {
+pub fn take() -> Option<Measure> {
     MEASURE.with(RefCell::take)
 }
 
@@ -85,7 +85,7 @@ fn kind(event: &PlatformEvent) -> &'static str {
 }
 
 /// An event that is being timed.
-pub(crate) struct Timed {
+pub struct Timed {
     kind: &'static str,
     started: Instant,
 }
@@ -93,7 +93,7 @@ pub(crate) struct Timed {
 impl Timed {
     /// Call just before `event` is delivered, and only with a hook: without
     /// one no clock is read.
-    pub(crate) fn start(event: &PlatformEvent) -> Self {
+    pub fn start(event: &PlatformEvent) -> Self {
         frame_probe::start();
         Self {
             kind: kind(event),
@@ -102,7 +102,7 @@ impl Timed {
     }
 
     /// Tell the recorder about the event that just returned.
-    pub(crate) fn report(self, measure: &mut Measure) -> Option<DebugInput> {
+    pub fn report(self, measure: &mut Measure) -> Option<DebugInput> {
         let total = self.started.elapsed();
         let probe = frame_probe::finish();
         measure(&Delivered {
