@@ -1,9 +1,7 @@
 use std::f32::consts::TAU;
-use std::time::Duration;
 
 use mikui_core::{components::Spinner, error::MikuiError};
 use mikui_runtime::{IconDocument, Node};
-use mikui_style::measured::shadcn_nova::spinner::ROOT_ANGLE;
 
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
 use crate::types::{Color, NodeTransform, Point, Rect, Scene, Size};
@@ -33,8 +31,11 @@ impl WgpuRenderable for SpinnerRenderer {
     }
 }
 
-/// The measured turn at `elapsed`, in radians.
-pub(crate) fn rotation(elapsed: Duration) -> f32 {
+/// The measured turn at `elapsed`, in radians. An embedder without a window of
+/// ours turns nothing, so the function exists only where a clock calls it.
+#[cfg(any(native_shell, target_arch = "wasm32"))]
+pub(crate) fn rotation(elapsed: std::time::Duration) -> f32 {
+    use mikui_style::measured::shadcn_nova::spinner::ROOT_ANGLE;
     ROOT_ANGLE.value_at(elapsed, 0.0).to_radians()
 }
 
