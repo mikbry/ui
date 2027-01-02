@@ -203,6 +203,7 @@ pub struct LayoutResult {
     text_aligns: HashMap<NodeId, HeaderAlign>,
     table_texts: HashMap<NodeId, table_box::TextFill>,
     table_lines: HashMap<NodeId, Vec<table_box::TableRowLines>>,
+    text_clips: HashMap<NodeId, NodeId>,
     custom_content_offsets: HashMap<NodeId, Point>,
 }
 
@@ -265,6 +266,13 @@ impl LayoutResult {
     /// any other node and on a character grid.
     pub fn table_row_lines(&self, id: NodeId) -> &[table_box::TableRowLines] {
         self.table_lines.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The Table cell whose box clips the text `id`: a line that does not wrap
+    /// and is wider than the inside of a cell that cannot widen for it. Also
+    /// set for the cell and every node between the two.
+    pub fn text_clip_cell(&self, id: NodeId) -> Option<NodeId> {
+        self.text_clips.get(&id).copied()
     }
 
     /// The resolved content origin of an opted-in custom container.
@@ -1052,6 +1060,9 @@ fn flatten(
     if let Some(offset) = computed.custom_content_offset {
         out.custom_content_offsets.insert(id, offset);
     }
+    if table_box::holds_its_width(tree, id) {
+        note_text_clips(tree, id, computed, &mut out.text_clips);
+    }
     for (child_id, rel_origin, child) in &computed.children {
         // Resolve logical x once, after wrapping, shrink and alignment.
         // The parent places the child even when that child starts a new
@@ -1061,6 +1072,44 @@ fn flatten(
             offset.x = computed.size.width - offset.x - child.size.width;
         }
         flatten(tree, *child_id, child, origin + offset, rtl, out);
+    }
+}
+
+/// Fill [`LayoutResult::text_clip_cell`] for the cell `cell`.
+fn note_text_clips(
+    tree: &AppTree,
+    cell: NodeId,
+    computed: &ComputedNode,
+    clips: &mut HashMap<NodeId, NodeId>,
+) {
+    let Some(node) = tree.get(cell) else {
+        return;
+    };
+    let (start, end) = inline_padding(tree, node, &node.resolved);
+    let inner = computed.size.width - start - end + 2.0 * WIDTH_RECOVERY_EPSILON_PX;
+    let mut pending: Vec<_> = computed.children.iter().map(|c| (c.0, &c.2)).collect();
+    while let Some((id, child)) = pending.pop() {
+        let Some(node) = tree.get(id) else {
+            continue;
+        };
+        // A nested table's cells are noted for themselves.
+        if matches!(node.kind, NodeKind::Table(_)) {
+            continue;
+        }
+        pending.extend(child.children.iter().map(|c| (c.0, &c.2)));
+        let Some(line) = child.text_content_width else {
+            continue;
+        };
+        if table_box::unwrapped(tree, id) && line + 2.0 * leaf_padding_px(&node.resolved).0 > inner
+        {
+            let mut at = Some(id);
+            while let Some(on_path) = at {
+                clips.insert(on_path, cell);
+                at = (on_path != cell)
+                    .then(|| tree.get(on_path).and_then(|n| n.parent))
+                    .flatten();
+            }
+        }
     }
 }
 
@@ -4159,6 +4208,12 @@ fn layout_table(
 
     let col_widths = resolve_table_column_widths(tree, measure, viewport_width, &plan, budget);
     let col_gap = plan.col_gap;
+    if plan.automatic.is_none() && !measure.is_character_grid() {
+        let rows = plan.section_rows.iter().flat_map(|(_, rows)| rows);
+        for &(cell, ..) in rows.flat_map(|row| &row.cells) {
+            table_box::note_held_width(tree, cell);
+        }
+    }
 
     // A browser's table is wider than its box rather than narrower than its
     // columns.

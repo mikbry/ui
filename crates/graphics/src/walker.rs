@@ -888,6 +888,8 @@ struct CacheKey {
     /// `None` except on the path to the focused node, where it is what the open
     /// clips leave: the form of a focus ring depends on it.
     ring_clip: Option<Rect>,
+    /// A cell can change width around a line that keeps its own box.
+    text_clip: Option<Rect>,
 }
 
 /// One cached subtree: the exact context it was built under (`CacheKey`)
@@ -5448,6 +5450,7 @@ fn walk_node_or_cached(
             .contains(&node.id)
             .then(|| open_clip(ctx.scene))
             .flatten(),
+        text_clip: text_clip(layout.geometry, node.id),
     };
 
     if let Some(entry) = cache.entries.get(&node.id) {
@@ -5567,12 +5570,12 @@ fn walk_node(
     cache: Option<&mut WalkCache>,
     stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
-    let mut transform = node.transform;
-    let motion = tree.presentation::<mikui_style::element::PaintMotion>(node.id);
-    if let Some(frame) = motion {
-        transform.opacity *= frame.opacity;
-        transform.scale *= frame.scale;
-    }
+    // The pivot is fixed before the dispatch: the flow-position fallback
+    // moves as the subtree advances `ctx.cursor_y`, and hit testing must
+    // use the pivot paint used.
+    let bounds = rect
+        .unwrap_or_else(|| Rect::new(Point::new(ctx.content_x, ctx.cursor_y), Size::new(0.0, 0.0)));
+    let (transform, pivot) = effective_transform(tree, node, bounds);
     // A marked group over a flat backdrop takes the colours CSS gives it.
     // Fading each shape blends in the target's space and shows what lies under.
     let opacity = transform.opacity;
@@ -5583,20 +5586,6 @@ fn walk_node(
         faded.opacity = 1.;
     }
     let has_transform = !faded.is_identity();
-    // The pivot is fixed before the dispatch: the flow-position fallback
-    // moves as the subtree advances `ctx.cursor_y`, and hit testing must
-    // use the pivot paint used (#1205).
-    let bounds = rect
-        .unwrap_or_else(|| Rect::new(Point::new(ctx.content_x, ctx.cursor_y), Size::new(0.0, 0.0)));
-    let pivot = motion.map_or_else(
-        || bounds.center(),
-        |frame| {
-            Point::new(
-                bounds.origin.x + bounds.size.width * frame.origin[0],
-                bounds.origin.y + bounds.size.height * frame.origin[1],
-            )
-        },
-    );
     if has_transform {
         ctx.scene.push_transform(crate::types::NodeTransform {
             pivot,
@@ -5648,6 +5637,31 @@ fn walk_node(
         }
     }
     result
+}
+
+/// The transform `node` is painted under, its paint motion included, and the
+/// pivot of that transform for a node laid out at `bounds`.
+fn effective_transform(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    bounds: Rect,
+) -> (mikui_runtime::Transform, Point) {
+    let mut transform = node.transform;
+    let motion = tree.presentation::<mikui_style::element::PaintMotion>(node.id);
+    if let Some(frame) = motion {
+        transform.opacity *= frame.opacity;
+        transform.scale *= frame.scale;
+    }
+    let pivot = motion.map_or_else(
+        || bounds.center(),
+        |frame| {
+            Point::new(
+                bounds.origin.x + bounds.size.width * frame.origin[0],
+                bounds.origin.y + bounds.size.height * frame.origin[1],
+            )
+        },
+    );
+    (transform, pivot)
 }
 
 /// Record on every hit entry from `start` the transform scope `local` that
@@ -5836,7 +5850,14 @@ fn walk_node_dispatch(
                 // Animation time changes independently of the tree revision.
                 stats.saw_custom = true;
             }
-            render_text(node, t, ctx, rect, layout, layouts)
+            let clip = text_clip(layout.geometry, node.id);
+            if let Some(clip) = clip {
+                ctx.scene.push_clip(clip);
+            }
+            render_text(node, t, ctx, rect, layout, layouts);
+            if clip.is_some() {
+                ctx.scene.pop_clip();
+            }
         }
         NodeKind::Button(button)
             if node.class.conversation()
@@ -6886,6 +6907,13 @@ fn slot_below(tree: &AppTree, node: NodeId, slot: &str) -> Option<NodeId> {
     })
 }
 
+/// The box of the cell that clips the text `id`. Also set for the cell and the
+/// nodes between them, so their cache entries follow it.
+fn text_clip(geometry: &mikui_layout::LayoutResult, id: NodeId) -> Option<Rect> {
+    let cell = geometry.text_clip_cell(id)?;
+    geometry.get(cell).map(layout_rect_to_wgpu)
+}
+
 /// The part of the canvas that the open clips of `scene` leave, `None` without
 /// one.
 fn open_clip(scene: &Scene) -> Option<Rect> {
@@ -7357,6 +7385,7 @@ fn render_table_section(
 }
 
 /// The lines are painted after all the rows, so no row's ground covers one.
+/// Each is under the transform of the row that owns it.
 #[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
 fn render_table(
     tree: &AppTree,
@@ -7373,9 +7402,19 @@ fn render_table(
     let lines = layout.geometry.table_row_lines(node.id);
     let ratio = ctx.registry.device_pixel_ratio;
     for (index, line) in lines.iter().enumerate() {
-        let Some(row) = layout.geometry.get(line.row) else {
+        let (Some(row), Some(owner)) = (layout.geometry.get(line.row), tree.get(line.row)) else {
             continue;
         };
+        let (transform, pivot) = effective_transform(tree, owner, layout_rect_to_wgpu(row));
+        let transformed = !transform.is_identity();
+        if transformed {
+            ctx.scene.push_transform(crate::types::NodeTransform {
+                pivot,
+                rotation: transform.rotation,
+                scale: transform.scale,
+                opacity: transform.opacity,
+            });
+        }
         // A line is solved for what lies under the pixel it starts on: the row
         // on that side of its edge's ground, or the table's own past the rows.
         let on = |width: f32, edge: f32, before: Option<NodeId>, after: Option<NodeId>| {
@@ -7425,6 +7464,9 @@ fn render_table(
                 corner_radii: CornerRadii::all(0.0),
                 stroke: None,
             }));
+        }
+        if transformed {
+            ctx.scene.pop_transform();
         }
     }
     Ok(())

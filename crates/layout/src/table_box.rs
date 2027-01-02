@@ -150,6 +150,8 @@ struct Pass {
     depth: usize,
     cells: HashMap<Key, CellPadding>,
     unwrapped: HashSet<Key>,
+    /// Cells of a table whose columns do not widen for their content.
+    held: HashSet<Key>,
     texts: HashMap<Key, TextFill>,
     /// The alignment a cell passes to its inline content.
     aligns: HashMap<Key, Align>,
@@ -188,6 +190,7 @@ impl Drop for PassGuard {
             if pass.depth == 0 {
                 pass.cells.clear();
                 pass.unwrapped.clear();
+                pass.held.clear();
                 pass.texts.clear();
                 pass.aligns.clear();
                 pass.lines.clear();
@@ -408,6 +411,18 @@ pub(crate) fn unwrapped(tree: &AppTree, id: NodeId) -> bool {
     PASS.with(|pass| {
         let pass = pass.borrow();
         !pass.unwrapped.is_empty() && pass.unwrapped.contains(&key(tree, id))
+    })
+}
+
+pub(crate) fn note_held_width(tree: &AppTree, cell: NodeId) {
+    PASS.with(|pass| pass.borrow_mut().held.insert(key(tree, cell)));
+}
+
+/// Whether `id` is a cell that [`note_held_width`] has seen.
+pub(crate) fn holds_its_width(tree: &AppTree, id: NodeId) -> bool {
+    PASS.with(|pass| {
+        let pass = pass.borrow();
+        !pass.held.is_empty() && pass.held.contains(&key(tree, id))
     })
 }
 

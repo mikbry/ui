@@ -14,7 +14,7 @@ use mikui_text::{LayoutSpec, TextSystem};
 use super::super::layout_store_tests::{draw, edit, redraw, Fonts};
 use super::*;
 use crate::transitions::tests::preference;
-use crate::types::{Color, FontWeight, Primitive, Rect, Text};
+use crate::types::{Color, FontWeight, NodeTransform, Primitive, Rect, Text};
 
 /// The padding of a cell.
 const PAD: f32 = 8.0;
@@ -901,4 +901,173 @@ fn a_ground_ends_on_whole_device_pixels_and_a_line_is_solved_for_what_it_covers(
         let want = if ratio == 1.0 { on_page } else { on_selected };
         assert_eq!(line_at(&found, bottom(rows[0]), ratio), want, "{ratio}x");
     }
+}
+
+/// The transforms open at the one line on `edge`.
+fn transforms_at_line(app: &WgpuApp, edge: f32) -> Vec<NodeTransform> {
+    let hairline = app.theme().tokens.spacing.stroke_width_hairline;
+    let mut open = Vec::new();
+    let mut found = Vec::new();
+    for primitive in &app.scene.primitives {
+        match primitive {
+            Primitive::PushTransform(transform) => open.push(*transform),
+            Primitive::PopTransform => {
+                open.pop();
+            }
+            Primitive::Quad(quad)
+                if near(quad.rect.size.height, hairline)
+                    && quad.rect.size.width > 100.0
+                    && (quad.rect.origin.y - edge).abs() <= hairline + 0.5 =>
+            {
+                found.push(open.clone());
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(found.len(), 1, "setup: one line at {edge}");
+    found.remove(0)
+}
+
+fn row_ids(app: &WgpuApp) -> Vec<NodeId> {
+    let core = app.core().expect("setup: a core").borrow();
+    let rows = core.tree().nodes();
+    rows.filter(|node| matches!(node.kind, NodeKind::TableRow(_)))
+        .map(|node| node.id)
+        .collect()
+}
+
+#[test]
+fn a_row_s_line_is_under_its_row_s_transform() {
+    let fonts = Fonts::new();
+    let mut app = shown(&fonts, table(4));
+    let ids = row_ids(&app);
+    let rects = row_rects(&app);
+    // The second body row, which has one more after it.
+    let (row, rect) = (ids[2], rects[2]);
+    edit(&app, |tree| {
+        tree.set_opacity(row, 0.0);
+        tree.set_scale(row, 0.5);
+        tree.set_rotation(row, 0.1);
+    });
+    app.rebuild_scene_from_tree();
+    let want = NodeTransform {
+        pivot: rect.center(),
+        rotation: 0.1,
+        scale: 0.5,
+        opacity: 0.0,
+    };
+    assert_eq!(transforms_at_line(&app, bottom(rect)), vec![want]);
+    assert_eq!(transforms_at_line(&app, bottom(rects[1])), vec![]);
+    assert_eq!(transforms_at_line(&app, bottom(rects[3])), vec![]);
+    assert_eq!(transforms_at_line(&app, bottom(rects[0])), vec![]);
+
+    edit(&app, |tree| tree.set_opacity(row, 0.25));
+    app.rebuild_scene_from_tree();
+    let want = NodeTransform {
+        opacity: 0.25,
+        ..want
+    };
+    assert_eq!(transforms_at_line(&app, bottom(rect)), vec![want]);
+}
+
+#[test]
+fn the_line_over_a_footer_row_is_under_that_row_s_transform() {
+    let fonts = Fonts::new();
+    let mut app = shown(&fonts, table(2).footer_row(footer()));
+    let row = row_ids(&app)[3];
+    let rects = row_rects(&app);
+    edit(&app, |tree| tree.set_opacity(row, 0.5));
+    app.rebuild_scene_from_tree();
+    let want = NodeTransform {
+        pivot: rects[3].center(),
+        rotation: 0.0,
+        scale: 1.0,
+        opacity: 0.5,
+    };
+    assert_eq!(transforms_at_line(&app, rects[3].origin.y), vec![want]);
+    assert_eq!(transforms_at_line(&app, bottom(rects[1])), vec![]);
+}
+
+const LONG: &str = "An unbroken line that is far wider than its column";
+
+/// Two columns, the first cell of the one row of `class`.
+fn capped(text: &str, class: &str) -> Table {
+    Table::new().row(
+        TableRow::new()
+            .cell(TableCell::text(text.to_string()).class(class))
+            .cell(TableCell::text("next")),
+    )
+}
+
+/// The rect of the first cell and the plain clips open at its text.
+fn clips_at_text(app: &WgpuApp, content: &str) -> (Rect, Rect, Vec<Rect>) {
+    let cell = {
+        let core = app.core().expect("setup: a core").borrow();
+        node_of(core.tree(), |kind| matches!(kind, NodeKind::TableCell(_)))
+    };
+    let mut open = Vec::new();
+    for primitive in &app.scene.primitives {
+        match primitive {
+            Primitive::PushClip(rect) => open.push(Some(*rect)),
+            Primitive::PushClipRounded(..) | Primitive::PushSelectionPass(..) => open.push(None),
+            Primitive::PopClip => {
+                open.pop();
+            }
+            Primitive::Text(text) if text.content == content => {
+                let clips = open.into_iter().flatten().collect();
+                return (rect_of(app, cell), text.rect, clips);
+            }
+            _ => {}
+        }
+    }
+    panic!("setup: {content:?} not painted");
+}
+
+#[test]
+fn a_line_wider_than_its_capped_cell_is_clipped_to_the_cell() {
+    let fonts = Fonts::new();
+    let mut app = shown(&fonts, capped(LONG, "max-w-10 whitespace-nowrap"));
+    let (cell, text, clips) = clips_at_text(&app, LONG);
+    assert!(near(cell.size.width, 40.0), "setup: a cell of {cell:?}");
+    assert!(right(text) > right(cell), "setup: a line that spills");
+    assert_eq!(clips, vec![cell]);
+    assert_eq!(clips_at_text(&app, "next").2, vec![]);
+
+    // The clip follows a cell that widens around the same line.
+    let id = {
+        let core = app.core().expect("setup: a core").borrow();
+        node_of(core.tree(), |kind| matches!(kind, NodeKind::TableCell(_)))
+    };
+    edit(&app, |tree| {
+        tree.set_class(id, "max-w-20 whitespace-nowrap")
+            .expect("setup: a class");
+    });
+    app.rebuild_scene_from_tree();
+    let (cell, _, clips) = clips_at_text(&app, LONG);
+    assert!(near(cell.size.width, 80.0), "setup: a cell of {cell:?}");
+    assert_eq!(clips, vec![cell]);
+}
+
+#[test]
+fn a_clipped_line_keeps_its_start_right_to_left() {
+    let fonts = Fonts::new();
+    let mut app = shown(&fonts, capped(LONG, "max-w-10 whitespace-nowrap"));
+    edit(&app, |tree| {
+        let page = node_of(tree, |kind| matches!(kind, NodeKind::View(_)));
+        assert!(tree.set_direction(page, Some(mikui_runtime::Direction::Rtl)));
+    });
+    redraw(&mut app, &fonts);
+    let (cell, text, clips) = clips_at_text(&app, LONG);
+    assert!(text.origin.x < cell.origin.x, "setup: {text:?} in {cell:?}");
+    assert!(right(text) <= right(cell) + 0.5, "{text:?} in {cell:?}");
+    assert_eq!(clips, vec![cell]);
+}
+
+#[test]
+fn no_clip_where_the_line_fits_or_no_cell_is_capped() {
+    let fonts = Fonts::new();
+    let app = shown(&fonts, capped("ab", "max-w-10 whitespace-nowrap"));
+    assert_eq!(clips_at_text(&app, "ab").2, vec![]);
+    let app = shown(&fonts, capped(LONG, "whitespace-nowrap"));
+    assert_eq!(clips_at_text(&app, LONG).2, vec![]);
 }
