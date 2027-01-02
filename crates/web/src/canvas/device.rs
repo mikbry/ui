@@ -18,8 +18,8 @@
 //! An application that shows its own message cancels the event.
 
 use super::{supports_readable_srgb, CanvasApp, CanvasRenderMode, ReadableCanvas};
+use mikui_graphics::device_rules::{lost_reason, Attempts, LOST_MESSAGE, WAITS};
 use mikui_graphics::render::browser_present::OpaqueSrgbPresent;
-use mikui_graphics::render::device_rules::{lost_reason, Attempts, LOST_MESSAGE, WAITS};
 use mikui_graphics::{clamped_physical_size, EmbeddedColorSpace, EmbeddedRenderer};
 use mikui_text::FontId;
 use std::cell::{Cell, RefCell};

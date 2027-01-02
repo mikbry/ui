@@ -647,7 +647,7 @@ pub(crate) use cull::DrawSwitches;
 use cull::{vertex_box, ClipCull};
 
 #[doc(hidden)]
-pub mod device_rules;
+pub use crate::device_rules;
 
 /// Offscreen-layer-compositing GPU resources behind `Primitive::PushLayer`/
 /// `Primitive::PopLayer` composite disabled chrome at group opacity.
@@ -664,7 +664,8 @@ mod scrim;
 mod device_loss;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(any(native_shell, target_os = "macos")), allow(unused_imports))]
-pub(crate) use device_loss::{report, LostHandler};
+pub(crate) use crate::device_rules::{report, LostHandler};
+pub use crate::render_outcome::RenderOutcome;
 #[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]
 mod device_loss_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -849,26 +850,6 @@ const INTERMEDIATE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm
 /// shader sampling still operate in linear light.
 #[cfg(not(target_arch = "wasm32"))]
 const OPAQUE_INTERMEDIATE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-
-/// Outcome of a single `Renderer::render` call. Mirrors the upstream
-/// reference's contract so the event-loop shell knows when to reconfigure
-/// the surface vs. just drive another frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum RenderOutcome {
-    /// Frame was submitted and presented.
-    Drawn,
-    /// Frame was skipped because the surface was not ready
-    /// (timeout / occluded / validation). The next redraw should retry.
-    Skipped,
-    /// The surface is outdated or lost; caller must call `resize` (or
-    /// reconfigure) before the next render.
-    NeedsReconfigure,
-    /// The graphics device is lost and nothing was drawn. The renderer
-    /// replaces it as it goes on being drawn:
-    /// [`SurfaceRenderer::redraw_at`] says when to draw again.
-    DeviceLost,
-}
 
 /// Native renderer for a winit-owned window.
 #[cfg(all(winit_shell, not(target_arch = "wasm32")))]

@@ -84,6 +84,8 @@ pub mod appkit_host;
 pub use mikui_native::appkit_platform;
 pub mod bridge;
 pub mod components;
+#[doc(hidden)]
+pub mod device_rules;
 #[cfg(any(uikit_shell, all(test, native_shell)))]
 mod uikit_platform;
 // A real, hand-rolled caller of `input_router::InputRouter`'s modal-stack
@@ -160,6 +162,7 @@ pub mod latin_text;
 
 #[cfg(feature = "opentype-shaping")]
 pub mod bidi_text;
+mod render_outcome;
 #[cfg(feature = "opentype-shaping")]
 pub mod retained_label;
 #[cfg(winit_shell)]

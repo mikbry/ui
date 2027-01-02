@@ -2,7 +2,7 @@
 //! reset, sleep, another graphics card.
 //!
 //! The application keeps one device for all its windows and replaces it here,
-//! by the rules of [`super::device_rules`]. Each window drops everything that
+//! by the rules of [`crate::device_rules`]. Each window drops everything that
 //! belongs to the lost device and builds it again on the new one.
 //!
 //! A lost device is never polled: that is fatal when its fence cannot be read.
@@ -20,22 +20,9 @@ use mikui_core::error::MikuiError;
 #[cfg(feature = "slug")]
 use mikui_text::{FontId, HintingMode};
 
-use super::device_rules::{lost_reason, Attempts, LOST_MESSAGE};
 use super::shared::{lock, ApplicationGpu, ApplicationRenderer};
 use super::{buffer_init, NativeFrame, SurfaceRenderer};
-
-/// What the application gave to be told with.
-#[cfg_attr(not(any(native_shell, target_os = "macos")), allow(dead_code))]
-pub(crate) type LostHandler = std::rc::Rc<std::cell::RefCell<dyn FnMut(&str)>>;
-
-/// Tell the application, or a developer, why nothing is drawn any more.
-#[cfg_attr(not(any(native_shell, target_os = "macos")), allow(dead_code))]
-pub(crate) fn report(handler: Option<&LostHandler>, reason: &str) {
-    match handler {
-        Some(handler) => (handler.borrow_mut())(reason),
-        None => eprintln!("mikui-graphics: {LOST_MESSAGE} {reason}"),
-    }
-}
+use crate::device_rules::{lost_reason, Attempts};
 
 /// Whether one device is lost. The device's callbacks hold this and nothing
 /// else: holding the GPU state would keep it alive for ever.

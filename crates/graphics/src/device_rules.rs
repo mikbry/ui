@@ -76,6 +76,19 @@ impl Attempts {
     }
 }
 
+/// What the application gave to be told with.
+#[cfg_attr(not(any(native_shell, target_os = "macos")), allow(dead_code))]
+pub(crate) type LostHandler = std::rc::Rc<std::cell::RefCell<dyn FnMut(&str)>>;
+
+/// Tell the application, or a developer, why nothing is drawn any more.
+#[cfg_attr(not(any(native_shell, target_os = "macos")), allow(dead_code))]
+pub(crate) fn report(handler: Option<&LostHandler>, reason: &str) {
+    match handler {
+        Some(handler) => (handler.borrow_mut())(reason),
+        None => eprintln!("mikui-graphics: {LOST_MESSAGE} {reason}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
