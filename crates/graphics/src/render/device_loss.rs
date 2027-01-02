@@ -666,3 +666,61 @@ impl<W> SurfaceRenderer<'_, W> {
             .or_else(|| self.application.take_device_failure())
     }
 }
+
+impl<W> crate::window_renderer::WindowRenderer for SurfaceRenderer<'_, W> {
+    fn size(&self) -> (u32, u32) {
+        SurfaceRenderer::size(self)
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        SurfaceRenderer::resize(self, width, height);
+    }
+
+    fn is_transparent(&self) -> bool {
+        SurfaceRenderer::is_transparent(self)
+    }
+
+    fn set_clear_color(&mut self, color: crate::types::Color) {
+        SurfaceRenderer::set_clear_color(self, color);
+    }
+
+    fn set_vector_fonts(
+        &mut self,
+        regular: Option<mikui_text::FontId>,
+        bold: Option<mikui_text::FontId>,
+        medium: Option<mikui_text::FontId>,
+    ) {
+        #[cfg(feature = "slug")]
+        {
+            self.set_slug_font(regular);
+            self.set_slug_font_bold(bold);
+            self.set_slug_font_medium(medium);
+        }
+        #[cfg(not(feature = "slug"))]
+        let _ = (regular, bold, medium);
+    }
+
+    fn render(
+        &mut self,
+        scene: &crate::scene::Scene,
+        text_system: &dyn mikui_text::TextSystem,
+    ) -> Result<crate::render::RenderOutcome, MikuiError> {
+        SurfaceRenderer::render(self, scene, text_system)
+    }
+
+    fn has_device(&self) -> bool {
+        self.device().is_some()
+    }
+
+    fn redraw_at(&self) -> Option<Instant> {
+        SurfaceRenderer::redraw_at(self)
+    }
+
+    fn release_lost_device(&mut self) -> bool {
+        SurfaceRenderer::release_lost_device(self)
+    }
+
+    fn take_device_failure(&mut self) -> Option<String> {
+        SurfaceRenderer::take_device_failure(self)
+    }
+}

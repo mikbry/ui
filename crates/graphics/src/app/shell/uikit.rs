@@ -91,7 +91,7 @@ impl<W: UiWindow, P: Painter<W>> UIKitHost<W, P> {
         if let Some(reason) = self.painter.take_failure() {
             // Not borrowed while the application's own code runs.
             let handler = self.app.borrow().device_loss.handler.clone();
-            crate::render::report(handler.as_ref(), &reason);
+            crate::device_rules::report(handler.as_ref(), &reason);
         }
     }
 }

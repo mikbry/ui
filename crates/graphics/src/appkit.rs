@@ -3,9 +3,10 @@
 //! The standalone example owns application policy. This adapter borrows its
 //! window and pairs the last presented hit list with the native input session.
 use crate::components::{field_text_rect, line_left, shown_x};
+use crate::device_rules::{report, LostHandler};
 use crate::editor_line::EditorLine;
 use crate::input_router::appkit::AppKitInputRouter;
-use crate::render::{report, AppKitRenderer, LostHandler};
+use crate::render::AppKitRenderer;
 use crate::walker::{walk_app_tree_windowed_with_preedit, PreeditPaint};
 use crate::{
     text_field_caret_hit, BlendSpace, HitTestEntry, RenderOutcome, Size, TextEditState, WalkCache,

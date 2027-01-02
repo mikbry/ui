@@ -662,9 +662,6 @@ mod scrim;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod device_loss;
-#[cfg(not(target_arch = "wasm32"))]
-#[cfg_attr(not(any(native_shell, target_os = "macos")), allow(unused_imports))]
-pub(crate) use crate::device_rules::{report, LostHandler};
 pub use crate::render_outcome::RenderOutcome;
 #[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]
 mod device_loss_tests;

@@ -165,6 +165,8 @@ pub mod bidi_text;
 mod render_outcome;
 #[cfg(feature = "opentype-shaping")]
 pub mod retained_label;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod window_renderer;
 #[cfg(winit_shell)]
 pub use mikui_native::winit_platform;
 

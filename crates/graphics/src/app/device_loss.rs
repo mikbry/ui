@@ -12,9 +12,10 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use super::WgpuApp;
+use crate::device_rules::{report, LostHandler};
 #[cfg(owner_shell)]
-use crate::render::RenderOutcome;
-use crate::render::{report, LostHandler, SurfaceRenderer};
+use crate::render_outcome::RenderOutcome;
+use crate::window_renderer::WindowRenderer;
 #[cfg(owner_shell)]
 use mikui_core::error::MikuiError;
 
@@ -86,23 +87,23 @@ impl WgpuApp {
     /// Take over the state of a host's renderer. `visible` says whether the
     /// window can be drawn.
     #[cfg(owner_shell)]
-    pub(crate) fn note_renderer<W>(&self, renderer: &SurfaceRenderer<'_, W>, visible: bool) {
+    pub(crate) fn note_renderer(&self, renderer: &dyn WindowRenderer, visible: bool) {
         let wake = renderer.redraw_at().filter(|_| visible);
-        self.device_loss.note(renderer.device().is_none(), wake);
+        self.device_loss.note(!renderer.has_device(), wake);
     }
 
     /// Draw the scene with a host's renderer, in the app's fonts and colours.
     #[cfg(owner_shell)]
-    pub(crate) fn render_with<W>(
+    pub(crate) fn render_with(
         &self,
-        renderer: &mut SurfaceRenderer<'_, W>,
+        renderer: &mut dyn WindowRenderer,
     ) -> Result<RenderOutcome, MikuiError> {
         #[cfg(feature = "slug")]
-        {
-            renderer.set_slug_font(self.slug_font_id());
-            renderer.set_slug_font_bold(self.slug_font_id_bold());
-            renderer.set_slug_font_medium(self.slug_font_id_medium());
-        }
+        renderer.set_vector_fonts(
+            self.slug_font_id(),
+            self.slug_font_id_bold(),
+            self.slug_font_id_medium(),
+        );
         let _text = self.text_draw_scope();
         renderer.set_clear_color(self.clear_color_for_theme(renderer.is_transparent()));
         let outcome = renderer.render(self.scene(), self.text_system().as_ref());
@@ -117,10 +118,10 @@ impl WgpuApp {
         let Some(state) = self.state.as_mut() else {
             return;
         };
-        let renderer: &mut SurfaceRenderer<'_, _> = &mut state.renderer;
+        let renderer: &mut dyn WindowRenderer = &mut state.renderer;
         renderer.release_lost_device();
         let wake = renderer.redraw_at().filter(|_| visible);
-        self.device_loss.note(renderer.device().is_none(), wake);
+        self.device_loss.note(!renderer.has_device(), wake);
         if let Some(reason) = renderer.take_device_failure() {
             report(self.device_loss.handler.as_ref(), &reason);
         }

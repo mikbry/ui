@@ -6,7 +6,8 @@
 //! (for example the Catalogue) drive the same [`AppKitHost`] through
 //! [`AppKitHooks`].
 use crate::app::{AppKitAccessibility, AppKitFrame, AppKitRetainedInput};
-use crate::render::{report, AppKitRenderer, ApplicationRenderer};
+use crate::device_rules::report;
+use crate::render::{AppKitRenderer, ApplicationRenderer};
 use crate::{RenderOutcome, WgpuApp};
 use mikui_core::error::MikuiError;
 use mikui_native::appkit::{
