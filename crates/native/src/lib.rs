@@ -79,6 +79,9 @@
 pub mod appkit_platform;
 #[doc(hidden)]
 pub mod loop_parts;
+/// The keys of a Mac keyboard by their virtual key codes.
+#[cfg(target_os = "macos")]
+pub mod mac_keys;
 /// AppKit text input for a window of winit.
 #[cfg(all(feature = "winit", target_os = "macos"))]
 #[doc(hidden)]
